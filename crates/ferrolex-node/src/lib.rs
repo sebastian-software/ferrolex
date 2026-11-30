@@ -488,19 +488,22 @@ impl Task for InstallDictionary {
                 self.locale
             ))
         })?;
-        let encodings = catalog_encodings(source.encoding())?;
         let manifest = source.manifest().map_err(node_error)?;
         let installed = DictionaryInstaller::new(UreqFetcher)
             .install(&manifest, &self.cache_root)
             .map_err(node_error)?;
-        load_hunspell(installed.aff_path(), installed.dic_path(), encodings)
-            .map(|dictionary| {
-                SpellChecker::from_backend(
-                    CheckerBackend::Hunspell(Box::new(dictionary)),
-                    self.normalization,
-                )
-            })
-            .map_err(node_error)
+        load_hunspell(
+            installed.aff_path(),
+            installed.dic_path(),
+            catalog_encodings(source.encoding()),
+        )
+        .map(|dictionary| {
+            SpellChecker::from_backend(
+                CheckerBackend::Hunspell(Box::new(dictionary)),
+                self.normalization,
+            )
+        })
+        .map_err(node_error)
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -560,8 +563,8 @@ fn format_import_error(error: &ImportError) -> String {
         .join("\n")
 }
 
-fn catalog_encodings(encoding: SourceEncoding) -> Result<Option<ByteImportEncodings>> {
-    Ok(match encoding {
+const fn catalog_encodings(encoding: SourceEncoding) -> Option<ByteImportEncodings> {
+    match encoding {
         SourceEncoding::Iso8859_1 => Some(ByteImportEncodings::same(ByteEncoding::Iso8859_1)),
         SourceEncoding::Iso8859_2 => Some(ByteImportEncodings::same(ByteEncoding::Iso8859_2)),
         SourceEncoding::MixedUtf8AndIso8859_1 => Some(ByteImportEncodings::new(
@@ -573,13 +576,7 @@ fn catalog_encodings(encoding: SourceEncoding) -> Result<Option<ByteImportEncodi
             ByteEncoding::Utf8,
         )),
         SourceEncoding::Utf8 => None,
-        _ => {
-            return Err(node_error(format!(
-                "unsupported catalog encoding: {}",
-                encoding.label()
-            )));
-        }
-    })
+    }
 }
 
 fn node_error(error: impl std::fmt::Display) -> Error {

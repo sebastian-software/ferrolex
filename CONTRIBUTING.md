@@ -45,10 +45,13 @@ that permits source-breaking changes.
 
 When upgrading from 0.4 to 0.5, add a fallback arm to downstream matches over
 `WordListError`, `Completeness`, `ImportMode`, `ByteEncoding`, `Severity`,
-`CacheSource`, `RuntimeCacheError`, `SourceEncoding`, `ManifestError`, and
+`CacheSource`, `RuntimeCacheError`, `ManifestError`, and
 `FetchError`. Existing variants remain constructible and can still be matched
 individually. When you only need to distinguish a complete suggestion search,
 compare its status to `Completeness::Complete`.
+
+`SourceEncoding` stays exhaustive so the CLI, facade, and Node binding must
+select a decoding policy for each new catalog encoding.
 
 ## Developing
 

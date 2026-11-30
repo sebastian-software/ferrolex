@@ -91,7 +91,6 @@ static TEMPORARY_FILE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 /// this metadata to select a reviewed decoding policy while retaining the
 /// source digests for provenance.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum SourceEncoding {
     /// UTF-8 source bytes.
     Utf8,
