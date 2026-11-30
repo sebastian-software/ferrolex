@@ -56,8 +56,8 @@ pub use ferrolex_suggest::{
 /// Maps reviewed catalog encoding metadata to the byte-import policy.
 ///
 /// `Some` is required for catalog entries whose affix and dictionary files use
-/// different decoding rules. `None` means [`import_bytes`] can discover the
-/// shared encoding from the affix file's `SET` declaration.
+/// different decoding rules. Otherwise, [`import_bytes`] reads the encoding
+/// from the affix file's `SET` declaration.
 #[must_use]
 pub const fn catalog_import_encodings(encoding: SourceEncoding) -> Option<ByteImportEncodings> {
     match encoding {
@@ -69,6 +69,6 @@ pub const fn catalog_import_encodings(encoding: SourceEncoding) -> Option<ByteIm
             ByteEncoding::Utf8WithIso8859_2Fallback,
             ByteEncoding::Utf8,
         )),
-        SourceEncoding::Utf8 | SourceEncoding::Iso8859_1 | SourceEncoding::Iso8859_2 => None,
+        _ => None,
     }
 }

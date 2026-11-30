@@ -34,6 +34,22 @@ for the root package and every `@ferrolex/node-*` package before the first npm
 release. The experimental FFI, Python, and LSP packages remain explicitly
 unpublished.
 
+## Rust API evolution
+
+Use `#[non_exhaustive]` for public Rust enums whose variants may grow, such as
+operational errors, encoding policies, and results with an extensible set of
+outcomes. Use exhaustive enums for intentionally fixed sets, such as the affix
+kinds in the Hunspell intermediate representation. Add the attribute when
+introducing an extensible enum. Adding it to a released enum requires a release
+that permits source-breaking changes.
+
+When upgrading from 0.4 to 0.5, add a fallback arm to downstream matches over
+`WordListError`, `Completeness`, `ImportMode`, `ByteEncoding`, `Severity`,
+`CacheSource`, `RuntimeCacheError`, `SourceEncoding`, `ManifestError`, and
+`FetchError`. Existing variants remain constructible and can still be matched
+individually. When you only need to distinguish a complete suggestion search,
+compare its status to `Completeness::Complete`.
+
 ## Developing
 
 ### Rust toolchain and MSRV

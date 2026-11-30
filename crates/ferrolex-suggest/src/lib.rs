@@ -151,6 +151,7 @@ impl Suggestion {
 
 /// Whether a result includes every candidate permitted by configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Completeness {
     /// Every candidate permitted by the configuration was considered.
     Complete,

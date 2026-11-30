@@ -113,6 +113,7 @@ const MAX_MORPHOLOGY_FIELDS_PER_RECORD: usize = 256;
 // ==== Import configuration and diagnostics ====
 /// Selects whether importer diagnostics prevent a dictionary from loading.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ImportMode {
     /// Return supported content and all diagnostics.
     #[default]
@@ -127,6 +128,7 @@ pub enum ImportMode {
 /// affix file. [`import_bytes_with_encodings`] accepts an explicit pair for a
 /// reviewed source whose files use different encodings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ByteEncoding {
     /// UTF-8, decoded without replacement.
     Utf8,
@@ -200,12 +202,37 @@ impl ByteImportEncodings {
 }
 
 /// The severity assigned to an import diagnostic.
+///
+/// A match in a downstream crate needs a fallback arm for future severities.
+///
+/// ```compile_fail,E0004
+/// use ferrolex_hunspell::Severity;
+///
+/// fn is_error(severity: Severity) -> bool {
+///     match severity {
+///         Severity::Error => true,
+///         Severity::Warning => false,
+///     }
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Severity {
     /// The input cannot be interpreted safely with the supported subset.
     Error,
     /// A recognized but unsupported feature was omitted predictably.
     Warning,
+}
+
+impl Severity {
+    /// Returns the lowercase severity label used in diagnostic output.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warning => "warning",
+        }
+    }
 }
 
 /// A location-aware importer diagnostic.
@@ -252,10 +279,7 @@ impl Diagnostic {
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let severity = match self.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-        };
+        let severity = self.severity.as_str();
         write!(
             formatter,
             "{}:{}: {severity}[{}]: {}",

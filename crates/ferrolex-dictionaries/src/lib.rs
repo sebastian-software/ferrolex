@@ -91,6 +91,7 @@ static TEMPORARY_FILE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 /// this metadata to select a reviewed decoding policy while retaining the
 /// source digests for provenance.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum SourceEncoding {
     /// UTF-8 source bytes.
     Utf8,
@@ -803,6 +804,7 @@ impl InstalledDictionary {
 
 /// A rejected source or digest declaration.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ManifestError {
     /// Cache component was not a safe locale identifier.
     UnsafeLocale(String),
@@ -834,6 +836,7 @@ impl Error for ManifestError {}
 
 /// An acquisition, integrity, or cache failure.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum FetchError {
     /// The requested URL is not HTTPS.
     InsecureUrl(String),

@@ -110,15 +110,22 @@ pub enum SuggestionCompleteness {
     RelatedSeedTooLong,
 }
 
-impl From<Completeness> for SuggestionCompleteness {
-    fn from(completeness: Completeness) -> Self {
-        match completeness {
+impl TryFrom<Completeness> for SuggestionCompleteness {
+    type Error = Error;
+
+    fn try_from(completeness: Completeness) -> Result<Self> {
+        Ok(match completeness {
             Completeness::Complete => Self::Complete,
             Completeness::CandidateLimitReached => Self::CandidateLimitReached,
             Completeness::EditBudgetReached => Self::EditBudgetReached,
             Completeness::QueryTooLong => Self::QueryTooLong,
             Completeness::RelatedSeedTooLong => Self::RelatedSeedTooLong,
-        }
+            _ => {
+                return Err(node_error(format!(
+                    "unsupported suggestion completeness: {completeness:?}"
+                )));
+            }
+        })
     }
 }
 
@@ -351,9 +358,16 @@ impl SpellChecker {
     }
 
     /// Returns deterministic bounded spelling suggestions and completeness.
+    ///
+    /// # Errors
+    /// Returns an error if the engine reports a completeness state this
+    /// binding cannot represent.
     #[napi]
-    #[must_use]
-    pub fn suggest(&self, word: String, options: Option<SuggestionOptions>) -> SuggestionResult {
+    pub fn suggest(
+        &self,
+        word: String,
+        options: Option<SuggestionOptions>,
+    ) -> Result<SuggestionResult> {
         let normalized = self.normalization.normalize(&word);
         let source = CombinedCandidateSource {
             base: self.backend.candidate_source(),
@@ -372,7 +386,7 @@ impl SpellChecker {
                 .with_ranking_signals(dictionary.ranking_signals())
                 .suggest(normalized.as_ref()),
         };
-        SuggestionResult {
+        Ok(SuggestionResult {
             suggestions: result
                 .suggestions()
                 .iter()
@@ -381,8 +395,8 @@ impl SpellChecker {
                     distance: u32::try_from(suggestion.distance()).unwrap_or(u32::MAX),
                 })
                 .collect(),
-            completeness: result.completeness().into(),
-        }
+            completeness: result.completeness().try_into()?,
+        })
     }
 
     /// Adds one word to the live user-dictionary overlay.
@@ -474,22 +488,19 @@ impl Task for InstallDictionary {
                 self.locale
             ))
         })?;
+        let encodings = catalog_encodings(source.encoding())?;
         let manifest = source.manifest().map_err(node_error)?;
         let installed = DictionaryInstaller::new(UreqFetcher)
             .install(&manifest, &self.cache_root)
             .map_err(node_error)?;
-        load_hunspell(
-            installed.aff_path(),
-            installed.dic_path(),
-            catalog_encodings(source.encoding()),
-        )
-        .map(|dictionary| {
-            SpellChecker::from_backend(
-                CheckerBackend::Hunspell(Box::new(dictionary)),
-                self.normalization,
-            )
-        })
-        .map_err(node_error)
+        load_hunspell(installed.aff_path(), installed.dic_path(), encodings)
+            .map(|dictionary| {
+                SpellChecker::from_backend(
+                    CheckerBackend::Hunspell(Box::new(dictionary)),
+                    self.normalization,
+                )
+            })
+            .map_err(node_error)
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -544,25 +555,13 @@ fn format_import_error(error: &ImportError) -> String {
     error
         .diagnostics()
         .iter()
-        .map(|diagnostic| {
-            format!(
-                "{}:{}: {}[{}]: {}",
-                diagnostic.source(),
-                diagnostic.line(),
-                match diagnostic.severity() {
-                    ferrolex_hunspell::Severity::Error => "error",
-                    ferrolex_hunspell::Severity::Warning => "warning",
-                },
-                diagnostic.directive(),
-                diagnostic.message()
-            )
-        })
+        .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-const fn catalog_encodings(encoding: SourceEncoding) -> Option<ByteImportEncodings> {
-    match encoding {
+fn catalog_encodings(encoding: SourceEncoding) -> Result<Option<ByteImportEncodings>> {
+    Ok(match encoding {
         SourceEncoding::Iso8859_1 => Some(ByteImportEncodings::same(ByteEncoding::Iso8859_1)),
         SourceEncoding::Iso8859_2 => Some(ByteImportEncodings::same(ByteEncoding::Iso8859_2)),
         SourceEncoding::MixedUtf8AndIso8859_1 => Some(ByteImportEncodings::new(
@@ -574,7 +573,13 @@ const fn catalog_encodings(encoding: SourceEncoding) -> Option<ByteImportEncodin
             ByteEncoding::Utf8,
         )),
         SourceEncoding::Utf8 => None,
-    }
+        _ => {
+            return Err(node_error(format!(
+                "unsupported catalog encoding: {}",
+                encoding.label()
+            )));
+        }
+    })
 }
 
 fn node_error(error: impl std::fmt::Display) -> Error {
@@ -602,7 +607,9 @@ mod tests {
 
         assert!(checker.check("ferrolex".to_owned()));
         assert!(!checker.check("ferolex".to_owned()));
-        let result = checker.suggest("ferolex".to_owned(), None);
+        let result = checker
+            .suggest("ferolex".to_owned(), None)
+            .expect("completeness state is supported");
         assert_eq!(result.suggestions[0].word, "ferrolex");
         assert_eq!(result.suggestions[0].distance, 1);
         assert!(matches!(
@@ -642,16 +649,18 @@ mod tests {
     #[test]
     fn suggestion_options_expose_bounded_completeness() {
         let checker = SpellChecker::new("ferrolex\nferret\nforest".to_owned(), None);
-        let result = checker.suggest(
-            "ferolex".to_owned(),
-            Some(SuggestionOptions {
-                max_results: Some(1),
-                max_edit_distance: Some(2),
-                max_word_scalars: Some(64),
-                max_candidates: Some(1),
-                max_edit_cells: Some(1_000_000),
-            }),
-        );
+        let result = checker
+            .suggest(
+                "ferolex".to_owned(),
+                Some(SuggestionOptions {
+                    max_results: Some(1),
+                    max_edit_distance: Some(2),
+                    max_word_scalars: Some(64),
+                    max_candidates: Some(1),
+                    max_edit_cells: Some(1_000_000),
+                }),
+            )
+            .expect("completeness state is supported");
 
         assert_eq!(result.suggestions.len(), 1);
         assert!(matches!(
@@ -685,7 +694,11 @@ mod tests {
         .expect("fixture imports strictly");
         assert!(checker.check("receives".to_owned()));
         assert_eq!(
-            checker.suggest("recieve".to_owned(), None).suggestions[0].word,
+            checker
+                .suggest("recieve".to_owned(), None)
+                .expect("completeness state is supported")
+                .suggestions[0]
+                .word,
             "receive"
         );
         assert!(
