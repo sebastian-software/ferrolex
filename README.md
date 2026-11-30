@@ -291,28 +291,27 @@ Dictionary data is not bundled with the engine and has separate licensing.
 
 [Ferramenta](https://ferramenta.dev) — A family of Rust tools.
 
-**The content pipeline**
+**Engines**
 
 | Tool | Job |
 | --- | --- |
-| [ferroni](https://sebastian-software.github.io/ferroni/) | Oniguruma-compatible regex engine |
-| [ferriki](https://github.com/sebastian-software/ferriki) | Shiki-compatible syntax highlighting |
-| [ferromark](https://sebastian-software.github.io/ferromark/) | Markdown to HTML with a secure default and every GFM extension included. |
-
-**The language workshop**
-
-| Tool | Job |
-| --- | --- |
+| [ferroni](https://ferroni.dev) | Oniguruma-compatible regex engine |
+| [ferriki](https://ferriki.dev) | Shiki-compatible syntax highlighting |
+| [ferromark](https://ferromark.dev) | CommonMark and GitHub Flavored Markdown to HTML |
 | [ferrocat](https://ferrocat.dev) | Translation catalog engine |
-| [palamedes](https://palamedes.dev) | Internationalization for TypeScript applications |
+| [ferralk](https://ferralk.dev) | Glob matching and parallel filesystem walking |
+| [ferrugo](https://sebastian-software.github.io/ferrugo/) | PDF previews for untrusted files |
+| [ferrolink](https://ferrolink.dev) | Links, anchors and assets checked against the finished build |
+| [ferrigura](https://ferrigura.dev) | Mermaid diagrams to SVG without a browser |
+| [ferrisma](https://ferrisma.dev) | Image decoding, cropping, resizing and encoding in Rust |
 
-**On the workbench**
+**Applications**
 
 | Tool | Job |
 | --- | --- |
-| [ferrovia](https://github.com/sebastian-software/ferrovia) | SVGO-compatible SVG optimizer |
-| [ferralk](https://github.com/sebastian-software/ferralk) | Glob matching and parallel filesystem walking |
-| [ferrugo](https://github.com/sebastian-software/ferrugo) | PDF previews for untrusted files |
+| [palamedes](https://palamedes.dev) | Internationalization for TypeScript applications |
+| [dalo](https://dalo.sh) | Your team's agent setup, versioned like code |
+| [ardo](https://ardo-docs.dev) | Documentation sites built with React |
 
 ---
 

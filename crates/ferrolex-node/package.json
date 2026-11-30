@@ -2,7 +2,7 @@
   "name": "@ferrolex/node",
   "version": "0.4.0",
   "description": "Native Node.js bindings for the ferrolex spell-checking engine",
-  "homepage": "https://github.com/sebastian-software/ferrolex",
+  "homepage": "https://ferrolex.dev/",
   "bugs": "https://github.com/sebastian-software/ferrolex/issues",
   "license": "MIT OR Apache-2.0",
   "author": "Sebastian Software GmbH",
