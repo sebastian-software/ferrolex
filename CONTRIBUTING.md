@@ -43,7 +43,7 @@ kinds in the Hunspell intermediate representation. Add the attribute when
 introducing an extensible enum. Adding it to a released enum requires a release
 that permits source-breaking changes.
 
-When upgrading from 0.4 to 0.5, add a fallback arm to downstream matches over
+When adopting the release that introduces this change, add a fallback arm to downstream matches over
 `WordListError`, `Completeness`, `ImportMode`, `ByteEncoding`, `Severity`,
 `CacheSource`, `RuntimeCacheError`, `ManifestError`, and
 `FetchError`. Existing variants remain constructible and can still be matched
