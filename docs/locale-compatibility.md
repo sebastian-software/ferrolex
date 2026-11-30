@@ -140,7 +140,7 @@ compatibility review.
 ## Recognition scorecard
 
 The optional external Hunspell oracle produces a per-locale accept/reject
-scorecard. Reproduce it with:
+scorecard. Run these commands from the workspace root to reproduce it.
 
 ```sh
 scripts/fetch-compat-fixtures.sh --set scorecard /tmp/ferrolex-compat-fixtures
@@ -148,7 +148,7 @@ FERROLEX_COMPAT_FIXTURES=/tmp/ferrolex-compat-fixtures \
 FERROLEX_COMPAT_FIXTURE_SET=scorecard \
 FERROLEX_COMPAT_ORACLE=hunspell \
 FERROLEX_COMPAT_SCORECARD=/tmp/recognition-scorecard.tsv \
-FERROLEX_COMPAT_SCORECARD_BASELINE=crates/ferrolex-hunspell/tests/real_world/scorecard-baseline.tsv \
+FERROLEX_COMPAT_SCORECARD_BASELINE="$PWD/crates/ferrolex-hunspell/tests/real_world/scorecard-baseline.tsv" \
   cargo test -p ferrolex-hunspell --test real_world -- --nocapture
 ```
 

@@ -159,7 +159,7 @@ for diagnosis and artifact upload rather than claiming that the selected set
 has a shorter full-run measurement. The scorecard artifact uploads whenever
 the job is not cancelled, including when the baseline comparison fails.
 
-To reproduce the artifact locally:
+Run these commands from the workspace root to reproduce the artifact locally.
 
 ```sh
 scripts/fetch-compat-fixtures.sh --set scorecard /tmp/ferrolex-compat-fixtures
@@ -167,7 +167,7 @@ FERROLEX_COMPAT_FIXTURES=/tmp/ferrolex-compat-fixtures \
 FERROLEX_COMPAT_FIXTURE_SET=scorecard \
 FERROLEX_COMPAT_ORACLE=hunspell \
 FERROLEX_COMPAT_SCORECARD=/tmp/recognition-scorecard.tsv \
-FERROLEX_COMPAT_SCORECARD_BASELINE=crates/ferrolex-hunspell/tests/real_world/scorecard-baseline.tsv \
+FERROLEX_COMPAT_SCORECARD_BASELINE="$PWD/crates/ferrolex-hunspell/tests/real_world/scorecard-baseline.tsv" \
   cargo test -p ferrolex-hunspell --test real_world -- --nocapture
 ```
 

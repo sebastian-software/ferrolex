@@ -48,7 +48,7 @@ jobs:
           FERROLEX_COMPAT_FIXTURE_SET=scorecard
           FERROLEX_COMPAT_ORACLE=hunspell
           FERROLEX_COMPAT_SCORECARD="$RUNNER_TEMP/recognition-scorecard.tsv"
-          FERROLEX_COMPAT_SCORECARD_BASELINE="crates/ferrolex-hunspell/tests/real_world/scorecard-baseline.tsv"
+          FERROLEX_COMPAT_SCORECARD_BASELINE="$GITHUB_WORKSPACE/crates/ferrolex-hunspell/tests/real_world/scorecard-baseline.tsv"
           cargo test -p ferrolex-hunspell --test real_world -- --nocapture
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
