@@ -104,6 +104,7 @@ impl SourceDigests {
 
 /// The source component whose provenance did not match a cache artifact.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum CacheSource {
     /// The `.aff` file.
     Aff,
@@ -122,6 +123,7 @@ impl fmt::Display for CacheSource {
 
 /// A rejected Hunspell runtime-cache artifact.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum RuntimeCacheError {
     /// The artifact does not use the Hunspell runtime-cache format.
     InvalidMagic,

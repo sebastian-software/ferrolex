@@ -803,6 +803,7 @@ impl InstalledDictionary {
 
 /// A rejected source or digest declaration.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ManifestError {
     /// Cache component was not a safe locale identifier.
     UnsafeLocale(String),
@@ -834,6 +835,7 @@ impl Error for ManifestError {}
 
 /// An acquisition, integrity, or cache failure.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum FetchError {
     /// The requested URL is not HTTPS.
     InsecureUrl(String),

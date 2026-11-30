@@ -53,7 +53,13 @@ export declare class SpellChecker {
   static install(locale: string, cacheRoot: string, options?: CheckerOptions | undefined | null): Promise<SpellChecker>
   /** Returns whether this checker recognizes a word. */
   check(word: string): boolean
-  /** Returns deterministic bounded spelling suggestions and completeness. */
+  /**
+   * Returns deterministic bounded spelling suggestions and completeness.
+   *
+   * # Errors
+   * Returns an error if the engine reports a completeness state this
+   * binding cannot represent.
+   */
   suggest(word: string, options?: SuggestionOptions | undefined | null): SuggestionResult
   /**
    * Adds one word to the live user-dictionary overlay.
