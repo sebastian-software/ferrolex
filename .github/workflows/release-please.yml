@@ -4,51 +4,97 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to (re)publish, for example ferrolex-v0.4.0'
+        required: true
+        type: string
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
-  group: release-please-main
-  cancel-in-progress: false
+  group: publish-${{ github.repository }}
+  queue: max
 
 jobs:
   release-please:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     name: Prepare release
     runs-on: ubuntu-latest
-    outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
     steps:
       - id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      - name: Start publication on the release tag
+        if: >-
+          ${{ steps.release.outputs.releases_created == 'true' &&
+            steps.release.outputs.tag_name != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
+        run: gh workflow run release-please.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG" -f tag="$RELEASE_TAG"
+
+  verify-release:
+    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/ferrolex-v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - name: Require the exact release tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: '[[ "$RELEASE_TAG" == ferrolex-v* && "$GITHUB_REF" == "refs/tags/$RELEASE_TAG" ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tag is a published release from main
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' | grep -Fx false
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Require matching Rust and npm versions
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#ferrolex-v}"
+          jq -e --arg version "$version" '.version == $version' crates/ferrolex-node/package.json
+          cargo metadata --format-version 1 --no-deps --locked |
+            jq -e --arg version "$version" 'all(.packages[]; .version == $version)'
 
   compatibility-scorecard:
     name: Full Hunspell oracle scorecard
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
+    needs: verify-release
     uses: ./.github/workflows/hunspell-compatibility.yml
     with:
-      ref: ${{ needs.release-please.outputs.tag_name }}
+      ref: ${{ needs.verify-release.outputs.sha }}
     secrets: inherit
 
   publish-crates:
     name: Publish crates.io packages
-    needs: [release-please, compatibility-scorecard]
-    if: needs.release-please.outputs.release_created == 'true'
+    needs: [verify-release, compatibility-scorecard]
     runs-on: ubuntu-latest
+    environment: npm-release
     permissions:
       contents: read
       id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          ref: ${{ needs.verify-release.outputs.sha }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
         with:
           toolchain: stable
@@ -69,8 +115,7 @@ jobs:
 
   build-node-native:
     name: Build Node native package (${{ matrix.label }})
-    needs: [release-please, compatibility-scorecard]
-    if: needs.release-please.outputs.release_created == 'true'
+    needs: [verify-release, compatibility-scorecard]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -119,7 +164,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          ref: ${{ needs.verify-release.outputs.sha }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
         with:
           toolchain: stable
@@ -166,16 +212,17 @@ jobs:
 
   publish-node:
     name: Publish Node packages
-    needs: [release-please, build-node-native]
-    if: needs.release-please.outputs.release_created == 'true'
+    needs: [verify-release, build-node-native]
     runs-on: ubuntu-latest
+    environment: npm-release
     permissions:
       contents: read
       id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          ref: ${{ needs.verify-release.outputs.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
