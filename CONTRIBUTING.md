@@ -19,7 +19,8 @@ records and candidates instead of one coordinated product release.
 Merging the Release Please PR creates the GitHub release and automatically
 dispatches the release workflow on the exact `ferrolex-v*` tag. The workflow
 verifies that the dispatch input matches its ref, the commit is reachable
-from `main`, and the GitHub release is published. It then runs the full
+from `main`, and the GitHub release is published. The Rust workspace and
+npm package versions must match the tag. The workflow then runs the full
 Hunspell compatibility scorecard. After the scorecard passes, the workflow
 publishes the public workspace crates to crates.io in dependency order. The
 registry jobs run automatically in the tag-restricted `npm-release`
