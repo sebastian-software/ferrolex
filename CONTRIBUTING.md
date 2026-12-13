@@ -16,9 +16,14 @@ records and candidates instead of one coordinated product release.
 
 ## Releasing
 
-Merging the Release Please PR creates the GitHub release and tag. The release
-workflow then runs the full Hunspell compatibility scorecard and, only after it
-passes, publishes the public workspace crates to crates.io in dependency order.
+Merging the Release Please PR creates the GitHub release and automatically
+dispatches the release workflow on the exact `ferrolex-v*` tag. The workflow
+verifies that the dispatch input matches its ref, the commit is reachable
+from `main`, and the GitHub release is published. It then runs the full
+Hunspell compatibility scorecard. After the scorecard passes, the workflow
+publishes the public workspace crates to crates.io in dependency order. The
+registry jobs run automatically in the tag-restricted `npm-release`
+environment.
 The publish step exchanges the workflow's OIDC identity for a short-lived
 crates.io Trusted Publishing token. Configure the repository and exact release
 workflow as a trusted publisher for each of the nine public ferrolex crates;
@@ -26,7 +31,8 @@ no long-lived `CARGO_REGISTRY_TOKEN` secret is required.
 
 Publishing is resumable: the script skips an exact crate version already on
 crates.io and waits for every upload to reach Cargo's index before continuing.
-After a failed publish job, rerun that job rather than changing the release tag.
+If the crate publish job fails, rerun it on the same tag. To retry dispatch,
+select that tag as the workflow ref and enter it in the `tag` input.
 The release workflow builds the eight declared Node.js platform packages,
 publishes them with npm Trusted Publishing, and publishes `@ferrolex/node`
 last. Configure the exact `release-please.yml` workflow as a trusted publisher
