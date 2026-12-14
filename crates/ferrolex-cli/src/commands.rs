@@ -188,6 +188,7 @@ pub(crate) const fn completeness_code(completeness: Completeness) -> &'static st
         Completeness::EditBudgetReached => "edit-budget",
         Completeness::QueryTooLong => "query-too-long",
         Completeness::RelatedSeedTooLong => "related-seed-too-long",
+        _ => "unknown",
     }
 }
 
@@ -201,9 +202,7 @@ pub(crate) fn incomplete_suggestion_hint(
             config.max_candidates.saturating_mul(2),
             config.max_edit_cells.saturating_mul(2),
         )),
-        Completeness::Complete | Completeness::QueryTooLong | Completeness::RelatedSeedTooLong => {
-            None
-        }
+        _ => None,
     }
 }
 
@@ -214,6 +213,7 @@ pub(crate) const fn completeness_label(completeness: Completeness) -> &'static s
         Completeness::EditBudgetReached => "edit-distance budget reached",
         Completeness::QueryTooLong => "query exceeds the scalar limit",
         Completeness::RelatedSeedTooLong => "related seed exceeds the scalar limit",
+        _ => "unknown reason",
     }
 }
 
@@ -1858,16 +1858,9 @@ pub(crate) fn print_import_diagnostic_with_format(
             "source": diagnostic.source(),
             "line": diagnostic.line(),
             "directive": diagnostic.directive(),
-            "severity": severity_code(diagnostic.severity()),
+            "severity": diagnostic.severity().as_str(),
             "message": diagnostic.message(),
         })),
-    }
-}
-
-pub(crate) const fn severity_code(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
     }
 }
 

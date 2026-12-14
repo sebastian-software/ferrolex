@@ -77,6 +77,7 @@ pub fn contains_normalized(dictionary: &dyn Dictionary, word: &str) -> bool {
 /// A structured error encountered while building or updating a plain-word-list
 /// dictionary.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum WordListError {
     /// An entry was empty after line-oriented input whitespace was removed.
     EmptyEntry {
