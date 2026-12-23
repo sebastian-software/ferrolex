@@ -4,13 +4,13 @@ import {
   MonoChapter,
   MonoCredit,
   monoGhostButton,
+  MonoModal,
   MonoProofs,
   MonoTable,
   MonoWide,
 } from "ferramenta-family/monografie";
 
 import { version } from "../data/site.json";
-import { Dialog } from "./dialog";
 import { compatibility, matching, oracle, spelled } from "./home-data";
 
 /* The compatibility chapter: Ferrolex and Hunspell on the same words, how
@@ -149,22 +149,22 @@ function Details() {
           {ready} of {locales.length} tested locales are ready
         </button>
       </div>
-      <Dialog
+      <MonoModal
         open={dialog === "method"}
         title="How we compare with Hunspell"
         subtitle="Recorded in the repository and checked before every release."
         onClose={close}
       >
         <Method />
-      </Dialog>
-      <Dialog
+      </MonoModal>
+      <MonoModal
         open={dialog === "locales"}
         title="Dictionary import, locale by locale"
         subtitle={`Ferrolex ${version} with the pinned LibreOffice dictionaries.`}
         onClose={close}
       >
         <LocaleStatus />
-      </Dialog>
+      </MonoModal>
     </>
   );
 }

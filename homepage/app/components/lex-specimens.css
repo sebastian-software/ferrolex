@@ -1,22 +1,6 @@
 /* The homepage's specimens on the Foundry surface. Scoped with flx-, colors
    from the --mono-* tokens the surface sets. */
 
-/* The Foundry header leaves dark ink on its search and menu buttons and a light
-   panel under the folded links' light text. Both need the dark surface's colors
-   here until the family package sets them. */
-.flx-home .mono-header .mono-menu-button,
-.flx-home .mono-header .mono-header-actions > button {
-  color: #f2eee6;
-}
-@media (max-width: 960px) {
-  .flx-home .mono-header .mono-menu {
-    background: #171a20;
-  }
-  .flx-home .mono-header .mono-menu nav a,
-  .flx-home .mono-header .mono-menu .mono-family {
-    border-bottom-color: rgba(255, 255, 255, 0.11);
-  }
-}
 /* The magnifier sits left of the photograph's middle, right under the opening's
    text. Move the picture over and let its edge fade into the dark ground. */
 @media (min-width: 761px) {
@@ -25,19 +9,19 @@
     mask-image: linear-gradient(90deg, transparent, #000 30%);
   }
 }
-/* The long Git command must not squeeze the copy button to one letter a line. */
-.flx-home .mono-banner-pitch button {
-  flex: none;
-  white-space: nowrap;
+/* The one-line install command scrolls in its bar. Until the family package lets
+   the banner's column and text shrink, it widens both on phones and the banner
+   cuts off the words. */
+.flx-home .mono-banner {
+  grid-template-columns: minmax(0, 1fr);
+}
+.flx-home .mono-banner-copy {
+  min-width: 0;
 }
 /* Long choices wrap inside their control instead of widening a phone screen. */
 .flx-home .mono-seg {
   flex-wrap: wrap;
   max-width: 100%;
-}
-/* A long title keeps the dialog's close button in one piece. */
-.flx-dialog button[aria-label^="Close"] {
-  flex: none;
 }
 
 /* A stage outside the workbench, and one tab inside it. */
