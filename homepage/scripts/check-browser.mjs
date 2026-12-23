@@ -179,17 +179,19 @@ async function verifyDialogs(page) {
     );
   }
 }
-/** The opening's text stays off the magnifier, and the copy button on one line. */
+/** The opening's text stays on screen and off the magnifier, and the copy button on one line. */
 async function verifyOpening(page) {
   const pitch = page.locator(".mono-banner-pitch");
-  for (const width of [390, 1024, 1440, 1920]) {
+  for (const width of [320, 390, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
     const copy = await pitch.getByRole("button", { name: "Copy", exact: true }).boundingBox();
     assert(copy && copy.width > copy.height, `The hero's copy button breaks at ${width}px`);
+    // The banner clips its overflow, so the page-width check cannot see this.
+    const text = await pitch.boundingBox();
+    assert(text && text.x + text.width <= width, `The hero text is cut off at ${width}px`);
     if (width < 1024) continue;
     // The lens starts 40% into the photograph, which sits 10% to the right.
-    const text = await pitch.boundingBox();
-    assert(text && text.x + text.width < width * 0.5, `The hero text meets the lens at ${width}px`);
+    assert(text.x + text.width < width * 0.5, `The hero text meets the lens at ${width}px`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 }
@@ -372,7 +374,17 @@ async function verifyHeader(page, pageFile, viewport) {
     `${pageFile} offers no documentation navigation at ${viewport.name}`,
   );
 }
+/** Lets running CSS transitions end, so axe measures the final colors and not a blend. */
+async function settleTransitions(page) {
+  await page.evaluate(async () => {
+    const transitions = globalThis.document
+      .getAnimations()
+      .filter((animation) => animation instanceof globalThis.CSSTransition);
+    await Promise.allSettled(transitions.map((transition) => transition.finished));
+  });
+}
 async function verifyAccessibility(page, pageFile, viewport) {
+  await settleTransitions(page);
   await page.addScriptTag({ content: axeSource });
   const results = await page.evaluate(async () =>
     globalThis.axe.run(globalThis.document, {
