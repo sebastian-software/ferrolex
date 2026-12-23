@@ -70,24 +70,58 @@ await verifyNoFerraStyles();
 
 /** The homepage reads on the Monografie page, keeps its anchors and shows the data's figures. */
 function verifyHomepage(html) {
-  assert(html.includes('class="mono flx-home"'), "The homepage should use the Monografie page.");
+  const surfaces = [...html.matchAll(/\bclass="([^"]*)"/g)].map(([, value]) => value.split(" "));
+  assert(
+    surfaces.some((names) => names.includes("mono") && names.includes("flx-home")),
+    "The homepage should use the Monografie page on the Foundry surface.",
+  );
   assert(
     html.includes('data-product="ferrolex"'),
     "The homepage opening should show Ferrolex's own instrument.",
   );
-  for (const id of ["overview", "example", "limits", "compatibility", "start"]) {
+  for (const id of [
+    "overview",
+    "example",
+    "code",
+    "suggestions",
+    "artifact",
+    "limits",
+    "dictionaries",
+    "compatibility",
+    "architecture",
+    "field",
+    "fit",
+    "install",
+    "start",
+  ]) {
     assert(html.includes(`id="${id}"`), `Preserve the homepage anchor #${id}.`);
   }
   const text = html.replaceAll(/<[^<>]*>/g, " ").replaceAll(/\s+/g, " ");
+  const matching = compatibility.oracle.filter((entry) => entry.agreements === entry.corpus).length;
   const ready = compatibility.locales.filter((entry) => entry.state === "ready").length;
   for (const claim of [
     `Ferrolex ${site.version.split(".").slice(0, 2).join(".")},`,
     ` ${samples.catalog.locales} LibreOffice dictionaries in the reviewed catalog`,
     ` ${ready} of ${compatibility.locales.length} tested locales`,
+    ...compatibility.oracle.map((entry) => `${entry.agreements} / ${entry.corpus}`),
+    `${matching} of ${compatibility.oracle.length} dictionaries match Hunspell`,
+    "every word we tested. It is alpha.",
     `Rust ${site.rustVersion}+`,
     `ferrolex-hunspell ${samples.renderedWith.ferrolex}`,
   ]) {
     assert(text.includes(claim), `The homepage no longer states "${claim.trim()}" from its data.`);
+  }
+  // The close names Hunspell and the dictionaries' authors, after the installation.
+  const finale = html.indexOf('id="work"');
+  assert(finale > html.indexOf('id="install"'), "The family close should follow the installation.");
+  for (const attribution of [
+    "https://github.com/hunspell/hunspell",
+    "https://github.com/LibreOffice/dictionaries",
+  ]) {
+    assert(
+      html.includes(attribution, finale),
+      `The homepage close no longer credits ${attribution}.`,
+    );
   }
   assert(!/NaN|undefined|Infinity/.test(text), "The homepage renders a missing figure.");
 }

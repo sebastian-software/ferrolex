@@ -1,11 +1,5 @@
 import { type ReactNode, useState } from "ardo/react";
-import {
-  MonoCaption,
-  MonoFacing,
-  MonoSegmented,
-  MonoSheet,
-  MonoWide,
-} from "ferramenta-family/monografie";
+import { MonoStagePair, MonoSubBar } from "ferramenta-family/monografie";
 
 import {
   type BudgetRun,
@@ -13,9 +7,11 @@ import {
   capitalized,
   catalogRevision,
   type Checked,
+  completenessText,
   dictionary,
   type Explained,
   LANGUAGES,
+  type Locale,
   renderedWith,
   type Rule,
   samples,
@@ -27,10 +23,7 @@ import "./lex-specimens.css";
 /* The homepage's specimens: every verdict, derivation and suggestion here is
    real output of the released crates, from app/data/home-samples.json. */
 
-type Locale = keyof typeof LANGUAGES;
-const LOCALES: Locale[] = ["en_US", "de_DE"];
-const isLocale = (value: string): value is Locale => value === "en_US" || value === "de_DE";
-const languageOptions = LOCALES.map((locale) => ({ value: locale, label: LANGUAGES[locale] }));
+const count = (value: number) => value.toLocaleString("en-US");
 
 /** One affix step in words: what the rule removes from the stem and what it adds. */
 function step(rule: Rule) {
@@ -40,7 +33,7 @@ function step(rule: Rule) {
 }
 
 /** A term and its value in a derivation or a list of limits. */
-function Fact({ term, children }: { term: ReactNode; children: ReactNode }) {
+export function Fact({ term, children }: { term: ReactNode; children: ReactNode }) {
   return (
     <div>
       <dt>{term}</dt>
@@ -88,73 +81,74 @@ function Derivation({ entry }: { entry: Explained }) {
   );
 }
 
-/** Which dictionary and release answered, and what this release cannot do yet. */
-function ExplainCaption({ locale }: { locale: Locale }) {
-  const source = dictionary(locale);
-  return (
-    <MonoCaption>
-      Real output of ferrolex-hunspell {renderedWith}, with the LibreOffice {LANGUAGES[locale]}{" "}
-      dictionary ({source.aff.name} and {source.dic.name}, {source.stems.toLocaleString("en-US")}{" "}
-      stored words) at upstream commit {catalogRevision}. The explanation API is marked
-      experimental.
-      {locale === "de_DE" && (
-        <>
-          {" "}
-          German writes compounds as one word. This release does not yet put them together from this
-          dictionary’s parts, so it rejects Wörterbuch (dictionary).
-        </>
-      )}
-    </MonoCaption>
-  );
-}
+type ExplainedWord = { locale: Locale; entry: Explained };
+const EXPLAINED: ExplainedWord[] = (
+  [
+    ["en_US", "rewriting"],
+    ["en_US", "unhappiness"],
+    ["en_US", "WALKED"],
+    ["en_US", "paris"],
+    ["de_DE", "Häuser"],
+    ["de_DE", "Wörterbuch"],
+  ] as const
+).map(([locale, word]) => {
+  const entry = byLocale(samples.explain, locale).words.find((item) => item.word === word);
+  if (!entry) throw new Error(`The explanation sample has no ${word}.`);
+  return { locale, entry };
+});
+
+/** What the reader should notice, for the two words that are turned down. */
+const REJECTIONS: Partial<Record<string, string>> = {
+  paris: "Paris is stored as a proper name, so the lowercase spelling is a mistake.",
+  Wörterbuch: `Wörterbuch (dictionary) is a correct German compound. Ferrolex ${renderedWith} does not put German compounds together from this dictionary’s parts yet.`,
+};
 
 /** A word, explained against its dictionary: stem, affix rule and capitals. */
 export function ExplainSpecimen() {
-  const [locale, setLocale] = useState<Locale>("en_US");
-  const words = byLocale(samples.explain, locale).words;
-  const [chosen, setChosen] = useState<Record<Locale, string>>({
-    en_US: "rewriting",
-    de_DE: "Häuser",
-  });
-  const current = words.find((entry) => entry.word === chosen[locale]) ?? words[0];
+  const [word, setWord] = useState("rewriting");
+  const current = EXPLAINED.find((item) => item.entry.word === word) ?? EXPLAINED[0];
   if (!current) throw new Error("The explanation sample has no words.");
+  const { entry, locale } = current;
+  const source = dictionary(locale);
   return (
-    <MonoWide>
-      <div className="flx-toggles">
-        <MonoSegmented
-          label="Dictionary"
-          value={locale}
-          options={languageOptions}
-          onChange={(value) => {
-            if (isLocale(value)) setLocale(value);
-          }}
-        />
-        <MonoSegmented
-          label="Word"
-          value={current.word}
-          options={words.map((entry) => ({ value: entry.word, label: entry.word }))}
-          onChange={(value) => {
-            setChosen((previous) => ({ ...previous, [locale]: value }));
-          }}
-        />
-      </div>
-      <MonoFacing className="flx-single">
-        <MonoSheet
-          label={<span className="flx-word">{current.word}</span>}
-          meta={`explain("${current.word}")`}
-          aria-live="polite"
-        >
-          <Derivation entry={current} />
-        </MonoSheet>
-      </MonoFacing>
-      <ExplainCaption locale={locale} />
-    </MonoWide>
+    <div className="flx-stage">
+      <MonoSubBar
+        label="Word"
+        options={EXPLAINED.map((item) => ({ id: item.entry.word, label: item.entry.word }))}
+        value={entry.word}
+        onChange={setWord}
+        link={{ href: "/reference/overview/", label: "What the engine reads" }}
+      />
+      <MonoStagePair
+        leftTitle="The word in your text"
+        leftMeta={LANGUAGES[locale]}
+        leftBody={
+          <>
+            <p className="flx-word" lang={locale.slice(0, 2)}>
+              {entry.word}
+            </p>
+            <p className="flx-sub">
+              {source.dic.name} stores {count(source.stems)} words. {REJECTIONS[entry.word]}
+            </p>
+          </>
+        }
+        rightTitle="How the dictionary answers"
+        rightMeta="explain()"
+        rightBody={<Derivation entry={entry} />}
+        caption={
+          <>
+            Real output of ferrolex-hunspell {renderedWith} with the LibreOffice dictionaries at
+            upstream commit {catalogRevision}. The explanation API is meant for diagnosis, not for
+            every word of a document.
+          </>
+        }
+      />
+    </div>
   );
 }
 
-/** The suggestions of one word, closest first, each with its edit distance. */
-function SuggestionList({ suggestions }: { suggestions: Suggestion[] }) {
-  if (suggestions.length === 0) return <p className="flx-none">No suggestion.</p>;
+/** The suggestions of one word in their ranked order, each with its edit distance. */
+export function SuggestionList({ suggestions }: { suggestions: Suggestion[] }) {
   return (
     <ol className="flx-suggestions">
       {suggestions.map((suggestion) => (
@@ -167,73 +161,74 @@ function SuggestionList({ suggestions }: { suggestions: Suggestion[] }) {
   );
 }
 
-/** Whether a suggestion search finished, in words. */
-const COMPLETENESS: Record<string, string> = {
-  complete: "Complete: every candidate within reach was compared.",
-  "edit-budget": "Stopped at the comparison budget; these are the best found until then.",
-  "candidate-limit": "Stopped at the candidate limit; these are the best found until then.",
-};
-const completenessText = (value: string) => COMPLETENESS[value] ?? value;
-
-function CheckedWord({ entry }: { entry: Checked }) {
-  if (entry.correct) {
-    return (
-      <li className="flx-check">
-        <code>{entry.word}</code>
-        <span>correct</span>
-      </li>
-    );
-  }
+/** The words a tool handed over, set as the sentence they came from. */
+function Sentence({ words, lang }: { words: Checked[]; lang: string }) {
   return (
-    <li className="flx-check" data-miss="">
-      <code>{entry.word}</code>
-      <span>not in the dictionary</span>
-      {entry.suggestions !== undefined && (
-        <div className="flx-check-detail">
-          <SuggestionList suggestions={entry.suggestions} />
-          <p className="flx-sub">{completenessText(entry.completeness ?? "")}</p>
-        </div>
-      )}
-    </li>
+    <p className="flx-sentence" lang={lang}>
+      {words.map((entry, index) => (
+        <span key={`${String(index)}:${entry.word}`}>
+          {entry.correct ? entry.word : <mark className="flx-miss">{entry.word}</mark>}{" "}
+        </span>
+      ))}
+    </p>
   );
 }
 
-/** A tool's words, checked one by one, with suggestions for every miss. */
-export function CheckSpecimen() {
+/** Every misspelled word with the first suggestions for it. */
+function Misses({ words }: { words: Checked[] }) {
+  return (
+    <ul className="flx-findings">
+      {words
+        .filter((entry) => !entry.correct)
+        .map((entry) => (
+          <li key={entry.word}>
+            <code>{entry.word}</code>
+            <SuggestionList suggestions={(entry.suggestions ?? []).slice(0, 3)} />
+          </li>
+        ))}
+    </ul>
+  );
+}
+
+const CHECK_NOTES: Record<Locale, string> = {
+  en_US:
+    "The closest spelling is not always the word you meant: menage comes before message, because both are one edit away and n sorts before s.",
+  de_DE:
+    "Häusern is accepted through the stored Haus and one suffix rule. Straße comes first because the German dictionary marks ss and ß as easily confused.",
+};
+
+/** A sentence, checked word by word, with suggestions for every miss. */
+export function CheckStage() {
   const [locale, setLocale] = useState<Locale>("en_US");
-  const words = byLocale(samples.check, locale).words;
+  const { words } = byLocale(samples.check, locale);
   const misses = words.filter((entry) => !entry.correct).length;
   return (
-    <MonoWide>
-      <div className="flx-toggles">
-        <MonoSegmented
-          label="Language"
-          value={locale}
-          options={languageOptions}
-          onChange={(value) => {
-            if (isLocale(value)) setLocale(value);
-          }}
-        />
-      </div>
-      <MonoFacing className="flx-single">
-        <MonoSheet
-          label={capitalized(`${spelled(words.length)} words, ${spelled(misses)} misspelled`)}
-          meta="contains() · suggest()"
-        >
-          <ul className="flx-checks" aria-live="polite">
-            {words.map((entry, index) => (
-              <CheckedWord key={`${String(index)}:${entry.word}`} entry={entry} />
-            ))}
-          </ul>
-        </MonoSheet>
-      </MonoFacing>
-      <MonoCaption>
-        Real output of ferrolex-hunspell and ferrolex-suggest {renderedWith} with the LibreOffice{" "}
-        {LANGUAGES[locale]} dictionary and the default limits. The number beside a suggestion is its
-        edit distance. The program that wrote these results runs every check twice and stops if the
-        two answers differ.
-      </MonoCaption>
-    </MonoWide>
+    <div className="flx-tab">
+      <MonoSubBar
+        label="Language"
+        options={[
+          { id: "en_US", label: LANGUAGES.en_US },
+          { id: "de_DE", label: LANGUAGES.de_DE },
+        ]}
+        value={locale}
+        onChange={setLocale}
+        link={{ href: "/guide/getting-started/", label: "Check your first word" }}
+      />
+      <MonoStagePair
+        leftTitle={capitalized(`${spelled(words.length)} words, ${spelled(misses)} misspelled`)}
+        leftMeta="contains()"
+        leftBody={<Sentence words={words} lang={locale.slice(0, 2)} />}
+        rightTitle="First three suggestions"
+        rightMeta="suggest()"
+        rightBody={<Misses words={words} />}
+        caption={
+          <>
+            Your tool splits the sentence into words and Ferrolex checks each one. The number is the
+            edit distance. {CHECK_NOTES[locale]}
+          </>
+        }
+      />
+    </div>
   );
 }
 
@@ -262,42 +257,44 @@ const largerBy = largeRun.limits.maxEditCells / standardRun.limits.maxEditCells;
 export function BudgetSpecimen() {
   const { runs, word } = samples.budget;
   const [id, setId] = useState("default");
-  const current = runs.find((run) => run.id === id) ?? runs[0];
-  if (!current) throw new Error("The budget sample has no runs.");
+  const current = budgetRun(id);
   return (
-    <MonoWide>
-      <div className="flx-toggles">
-        <MonoSegmented
-          label="Budget"
-          value={current.id}
-          options={runs.map((run) => ({ value: run.id, label: BUDGET_LABELS[run.id] ?? run.id }))}
-          onChange={setId}
-        />
-      </div>
-      <MonoFacing className="flx-facing" aria-live="polite">
-        <MonoSheet label="The limits" meta="SuggestConfig">
+    <div className="flx-stage">
+      <MonoSubBar
+        label="Budget"
+        options={runs.map((run) => ({ id: run.id, label: BUDGET_LABELS[run.id] ?? run.id }))}
+        value={current.id}
+        onChange={setId}
+        link={{ href: "/reference/overview/#try-it", label: "Limits on the command line" }}
+      />
+      <MonoStagePair
+        leftTitle="The limits"
+        leftMeta="SuggestConfig"
+        leftBody={
           <dl className="flx-facts flx-limits">
             {LIMIT_LABELS.map(([key, label]) => (
               <Fact key={key} term={label}>
-                {current.limits[key].toLocaleString("en-US")}
+                {count(current.limits[key])}
               </Fact>
             ))}
           </dl>
-        </MonoSheet>
-        <MonoSheet
-          label={capitalized(`${spelled(current.suggestions.length)} suggestions`)}
-          meta={`suggest("${word}")`}
-        >
-          <SuggestionList suggestions={current.suggestions} />
-          <p className="flx-sub">{completenessText(current.completeness)}</p>
-        </MonoSheet>
-      </MonoFacing>
-      <MonoCaption>
-        Real output of ferrolex-suggest {renderedWith} with the LibreOffice English dictionary. The
-        larger budget allows {largerBy.toLocaleString("en-US")} times the letter comparisons of the
-        default, finishes the search, and returns the same {spelled(standardRun.suggestions.length)}{" "}
-        suggestions.
-      </MonoCaption>
-    </MonoWide>
+        }
+        rightTitle={capitalized(`${spelled(current.suggestions.length)} suggestions`)}
+        rightMeta={`suggest("${word}")`}
+        rightBody={
+          <>
+            <SuggestionList suggestions={current.suggestions} />
+            <p className="flx-sub">{completenessText(current.completeness)}</p>
+          </>
+        }
+        caption={
+          <>
+            Real output of ferrolex-suggest {renderedWith} with the English dictionary. The larger
+            budget allows {count(largerBy)} times the letter comparisons, finishes the search and
+            returns the same {spelled(standardRun.suggestions.length)} suggestions.
+          </>
+        }
+      />
+    </div>
   );
 }

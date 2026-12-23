@@ -83,7 +83,7 @@ try {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await capture(page, origin);
   console.log(
-    "Verified all pages at eight widths, the homepage's real-output toggles and menu, navigation, search, focus return, reduced motion and runtime errors.",
+    "Verified all pages at eight widths, the homepage's opening, stages, dialogs and menu, navigation, search, focus return, reduced motion and runtime errors.",
   );
 } finally {
   await browser?.close();
@@ -94,8 +94,11 @@ try {
 async function verifyHomepage(page, origin) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(new URL("/", origin).href, { waitUntil: "load" });
+  await verifyOpening(page);
   await verifyExplain(page);
-  await verifyCheck(page);
+  await verifyDeepLinks(page);
+  await verifyWorkbench(page);
+  await verifyDialogs(page);
   await verifyBudget(page);
   await verifyHomepageMenu(page, origin);
 }
@@ -108,21 +111,87 @@ async function verifyExplain(page) {
   assert.match(await section.textContent(), /Hunspell lets a capitalized word match/);
   await words.getByRole("button", { name: "paris", exact: true }).click();
   await section.getByText("Not accepted", { exact: true }).waitFor();
-  await section
-    .getByRole("group", { name: "Dictionary", exact: true })
-    .getByRole("button", { name: "German", exact: true })
-    .click();
-  await section.getByText("de_DE_frami.dic", { exact: false }).waitFor();
   await words.getByRole("button", { name: "Wörterbuch", exact: true }).click();
+  await section.getByText("de_DE_frami.dic", { exact: false }).waitFor();
   await section.getByText("Not accepted", { exact: true }).waitFor();
 }
-async function verifyCheck(page) {
-  const section = page.locator("#example");
-  await section.getByText("Nine words, three misspelled", { exact: true }).waitFor();
-  assert.match(await section.textContent(), /received/);
-  await section.getByRole("button", { name: "German", exact: true }).click();
-  await section.getByText("Eight words, two misspelled", { exact: true }).waitFor();
-  assert.match(await section.textContent(), /Zeitung/);
+/** The visible workbench panel of a tab, after a click on it. */
+async function openTab(page, name) {
+  const workbench = page.locator("#workbench");
+  await workbench.getByRole("tab", { name }).click();
+  return workbench.getByRole("tabpanel", { name });
+}
+async function verifyWorkbench(page) {
+  await verifyCode(page);
+  await verifyProse(page);
+  const suggestions = await openTab(page, /^Suggestions/);
+  await suggestions.getByRole("button", { name: "Strase", exact: true }).click();
+  await suggestions.getByText("that hint puts Straße first", { exact: false }).waitFor();
+  assert.equal(await suggestions.locator(".flx-suggestions code").first().textContent(), "Straße");
+  const artifact = await openTab(page, /^Compiled file/);
+  await artifact.getByText("Loaded", { exact: true }).waitFor();
+  await artifact.getByRole("button", { name: "One bit flipped", exact: true }).click();
+  await artifact.getByText("checksum mismatch", { exact: false }).waitFor();
+}
+async function verifyCode(page) {
+  const code = await openTab(page, /^Code/);
+  await code.getByText("maxConcurrentSessions", { exact: true }).waitFor();
+  await code.getByRole("button", { name: "retry.rs", exact: true }).click();
+  await code.getByText("retry_interval_seconds", { exact: true }).waitFor();
+  assert.equal(await code.locator(".flx-code .flx-miss").count(), 2, "retry.rs marks two typos");
+}
+async function verifyProse(page) {
+  const prose = await openTab(page, /^Prose/);
+  await prose.getByText("Nine words, three misspelled", { exact: true }).waitFor();
+  assert.match(await prose.textContent(), /received/);
+  await prose.getByRole("button", { name: "German", exact: true }).click();
+  await prose.getByText("Eight words, two misspelled", { exact: true }).waitFor();
+  assert.match(await prose.textContent(), /Zeitung/);
+}
+/** The capability cards open their workbench tab through the address. */
+async function verifyDeepLinks(page) {
+  await page
+    .locator("#capabilities")
+    .getByRole("link", { name: /Flip a bit/ })
+    .click();
+  await page.locator('#artifact[aria-selected="true"]').waitFor();
+}
+/** Each dialog takes the focus, closes on Escape and hands the focus back. */
+async function verifyDialogs(page) {
+  for (const [name, content] of [
+    ["How we compare", "Same dictionary, same words"],
+    ["11 of 12 tested locales are ready", "Hungarian (Hungary)"],
+  ]) {
+    const opener = page.locator("#compatibility").getByRole("button", { name, exact: true });
+    await opener.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText(content, { exact: false }).waitFor();
+    assert(
+      await dialog.evaluate((element) => element.contains(document.activeElement)),
+      `"${name}" leaves the focus behind its dialog`,
+    );
+    await verifyAccessibility(page, "index.html", { name: `"${name}" dialog` });
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert(
+      await opener.evaluate((element) => element === document.activeElement),
+      `"${name}" does not get the focus back`,
+    );
+  }
+}
+/** The opening's text stays off the magnifier, and the copy button on one line. */
+async function verifyOpening(page) {
+  const pitch = page.locator(".mono-banner-pitch");
+  for (const width of [390, 1024, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    const copy = await pitch.getByRole("button", { name: "Copy", exact: true }).boundingBox();
+    assert(copy && copy.width > copy.height, `The hero's copy button breaks at ${width}px`);
+    if (width < 1024) continue;
+    // The lens starts 40% into the photograph, which sits 10% to the right.
+    const text = await pitch.boundingBox();
+    assert(text && text.x + text.width < width * 0.5, `The hero text meets the lens at ${width}px`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
 }
 async function verifyBudget(page) {
   const section = page.locator("#limits");
@@ -141,6 +210,7 @@ async function verifyHomepageMenu(page, origin) {
   const button = page.locator(selectors.homeMenu);
   await button.click();
   await page.locator(selectors.nav).getByRole("link", { name: "Guide", exact: true }).waitFor();
+  await verifyAccessibility(page, "index.html", { name: "open menu" });
   await page.keyboard.press("Escape");
   assert.equal(await button.getAttribute("aria-expanded"), "false", "The menu did not close");
   assert(
