@@ -5,6 +5,7 @@ app/routes.ts
 app/data/site.json
 app/data/navigation.json
 app/data/compatibility.json
+app/data/home-code.json
 # Generated from canonical repository documentation.
 app/routes/guide/
 app/routes/reference/

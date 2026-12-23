@@ -6,8 +6,10 @@ explicit compatibility boundaries. Start with the Rust library or command-line t
 
 ## Install the command-line tool
 
+Ferrolex is not on crates.io yet. Cargo builds it from the main branch on GitHub:
+
 ```sh
-cargo install --locked ferrolex-cli
+cargo install --locked --git https://github.com/sebastian-software/ferrolex ferrolex-cli
 ```
 
 Create a UTF-8 file named `words.txt`, with one word per line:
@@ -30,12 +32,12 @@ Hunspell sources and compiled artifacts.
 ## Use the Rust library
 
 ```sh
-cargo add ferrolex
+cargo add --git https://github.com/sebastian-software/ferrolex ferrolex
 ```
 
 The [Rust quick start](../../README.md.src#rust-library-quick-start) shows dictionary
-import and suggestions. The published API documentation is available on
-[docs.rs](https://docs.rs/ferrolex).
+import and suggestions. Until the crate is published, build the API documentation
+from your project with `cargo doc --open -p ferrolex`.
 
 ## Choose dictionary data explicitly
 

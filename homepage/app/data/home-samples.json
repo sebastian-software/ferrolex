@@ -5,6 +5,35 @@
     "tag": "ferrolex-v0.4.0",
     "commit": "ad76becdf51a6692e49514ce1beab4176ac91de6"
   },
+  "artifact": {
+    "bytes": 1369620,
+    "formatVersion": 6,
+    "locale": "en_US",
+    "refused": {
+      "changed": "Hunspell runtime-cache checksum mismatch",
+      "cut": "invalid Hunspell runtime-cache artifact: artifact is truncated"
+    },
+    "semanticsVersion": 29,
+    "sourceBytes": { "aff": 3205, "dic": 551762 },
+    "words": [
+      { "accepted": true, "word": "walked" },
+      { "accepted": true, "word": "WALKED" },
+      { "accepted": true, "word": "rewriting" },
+      { "accepted": true, "word": "dictionaries" },
+      { "accepted": true, "word": "unhappiness" },
+      { "accepted": true, "word": "Paris" },
+      { "accepted": false, "word": "paris" },
+      { "accepted": true, "word": "The" },
+      { "accepted": true, "word": "editor" },
+      { "accepted": false, "word": "recieved" },
+      { "accepted": true, "word": "a" },
+      { "accepted": false, "word": "mesage" },
+      { "accepted": true, "word": "about" },
+      { "accepted": false, "word": "speling" },
+      { "accepted": true, "word": "in" },
+      { "accepted": true, "word": "Paris" }
+    ]
+  },
   "budget": {
     "locale": "en_US",
     "runs": [
@@ -167,6 +196,85 @@
       ]
     }
   ],
+  "code": {
+    "files": [
+      {
+        "findings": [
+          {
+            "identifier": false,
+            "line": 1,
+            "segments": [],
+            "suggestion": "received",
+            "token": "recieved.",
+            "word": "recieved"
+          },
+          {
+            "identifier": true,
+            "line": 2,
+            "segments": ["OAuth", "Authentcation", "Provider"],
+            "suggestion": "OAuthAuthenticationProvider",
+            "token": "OAuthAuthentcationProvider",
+            "word": "Authentcation"
+          },
+          {
+            "identifier": true,
+            "line": 3,
+            "segments": ["max", "Concurent", "Sessions"],
+            "suggestion": "maxConcurrentSessions",
+            "token": "maxConcurentSessions",
+            "word": "Concurent"
+          }
+        ],
+        "name": "provider.ts",
+        "text": "// Retry when the payload was not recieved.\nclass OAuthAuthentcationProvider {\n  maxConcurentSessions = 8;\n  callback = \"https://exmaple.com/cb\";\n}"
+      },
+      {
+        "findings": [
+          {
+            "identifier": true,
+            "line": 2,
+            "segments": ["retry", "intervall", "seconds"],
+            "suggestion": "retry_interval_seconds",
+            "token": "retry_intervall_seconds",
+            "word": "intervall"
+          },
+          {
+            "identifier": true,
+            "line": 3,
+            "segments": ["maximum", "lenght"],
+            "suggestion": "maximum_length",
+            "token": "maximum_lenght",
+            "word": "lenght"
+          }
+        ],
+        "name": "retry.rs",
+        "text": "// Wait before the next attempt.\nlet retry_intervall_seconds = 30;\nlet maximum_lenght = 5;\nlet checksum = \"9f86d081884c7d65\";"
+      },
+      {
+        "findings": [
+          {
+            "identifier": false,
+            "line": 1,
+            "segments": [],
+            "suggestion": "environment",
+            "token": "enviroment.",
+            "word": "enviroment"
+          },
+          {
+            "identifier": true,
+            "line": 2,
+            "segments": ["MAX", "RESPONCE", "SIZE"],
+            "suggestion": "MAX_RESPONSE_SIZE",
+            "token": "MAX_RESPONCE_SIZE",
+            "word": "RESPONCE"
+          }
+        ],
+        "name": "settings.py",
+        "text": "# Limits for every enviroment.\nMAX_RESPONCE_SIZE = 5_000_000\nHTTPTimeoutSeconds = 30\nsupport = \"help@exmaple.com\""
+      }
+    ],
+    "projectWords": ["OAuth", "callback", "checksum"]
+  },
   "dictionaries": [
     {
       "aff": {
@@ -291,6 +399,44 @@
         },
         { "accepted": false, "reason": { "type": "no-derivation" }, "word": "Wörterbuch" }
       ]
+    }
+  ],
+  "ranked": [
+    {
+      "completeness": "edit-budget",
+      "correct": false,
+      "suggestions": [
+        { "distance": 1, "word": "receive" },
+        { "distance": 1, "word": "relieve" },
+        { "distance": 2, "word": "Recife" },
+        { "distance": 2, "word": "believe" },
+        { "distance": 2, "word": "deceive" },
+        { "distance": 2, "word": "recede" },
+        { "distance": 2, "word": "received" },
+        { "distance": 2, "word": "receiver" }
+      ],
+      "word": "recieve"
+    },
+    {
+      "completeness": "complete",
+      "correct": false,
+      "suggestions": [{ "distance": 1, "word": "dictionary" }],
+      "word": "dictonary"
+    },
+    {
+      "completeness": "edit-budget",
+      "correct": false,
+      "suggestions": [
+        { "distance": 1, "word": "separate" },
+        { "distance": 2, "word": "Generate" },
+        { "distance": 2, "word": "Temperate" },
+        { "distance": 2, "word": "desperate" },
+        { "distance": 2, "word": "federate" },
+        { "distance": 2, "word": "generate" },
+        { "distance": 2, "word": "operate" },
+        { "distance": 2, "word": "serrate" }
+      ],
+      "word": "seperate"
     }
   ]
 }

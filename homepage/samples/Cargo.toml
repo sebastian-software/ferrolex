@@ -12,6 +12,7 @@ publish = false
 [workspace]
 
 [dependencies]
+ferrolex-code = { git = "https://github.com/sebastian-software/ferrolex", tag = "ferrolex-v0.4.0" }
 ferrolex-core = { git = "https://github.com/sebastian-software/ferrolex", tag = "ferrolex-v0.4.0" }
 ferrolex-dictionaries = { git = "https://github.com/sebastian-software/ferrolex", tag = "ferrolex-v0.4.0" }
 ferrolex-hunspell = { git = "https://github.com/sebastian-software/ferrolex", tag = "ferrolex-v0.4.0" }

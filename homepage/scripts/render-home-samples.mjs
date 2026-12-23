@@ -1,8 +1,8 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- Only fixed, repository-owned paths are read or written. */
 /**
  * Writes app/data/home-samples.json, the real output the homepage shows: the
- * explanations, checks, suggestions and budgets printed by homepage/samples, a
- * small program that depends on the released ferrolex crates at the Git tag
+ * explanations, checks, suggestions, budgets, code findings and the compiled
+ * artifact printed by homepage/samples, a small program that depends on the released ferrolex crates at the Git tag
  * pinned in homepage/samples/Cargo.toml (Ferrolex is not on crates.io yet).
  *
  * The program installs the reviewed LibreOffice en_US and de_DE dictionaries
@@ -39,7 +39,7 @@ const locales = (list) => list.map((entry) => entry.locale);
 // The pin: every ferrolex crate at one release tag, and the commit Cargo locked.
 const manifest = await readFile(new URL("../samples/Cargo.toml", import.meta.url), "utf8");
 const tags = [...manifest.matchAll(/^ferrolex-[a-z]+ = \{ git = "[^"]+", tag = "([^"]+)" \}$/gm)];
-assert.equal(tags.length, 4, "homepage/samples/Cargo.toml must pin four ferrolex crates.");
+assert.equal(tags.length, 5, "homepage/samples/Cargo.toml must pin five ferrolex crates.");
 const tag = tags[0][1];
 assert(
   tags.every(([, entry]) => entry === tag),
@@ -133,4 +133,28 @@ function verify(samples) {
   );
   const [, standard, large] = samples.budget.runs;
   assert.deepEqual(standard.suggestions, large.suggestions, "The larger budget should agree.");
+  verifyWorkbench(samples);
+}
+
+/** The homepage workbench: ranking, code findings and the compiled artifact. */
+function verifyWorkbench({ ranked, check, code, artifact }) {
+  assert.equal(ranked[0]?.word, "recieve", "The ranking tab opens with the photograph's word.");
+  assert.equal(ranked[0].suggestions[0]?.word, "receive");
+  const german = check[1].words.find((entry) => entry.word === "Strase");
+  assert.deepEqual(
+    german?.suggestions.slice(0, 2).map((entry) => entry.word),
+    ["Straße", "Strafe"],
+    "The page explains why Straße comes before Strafe.",
+  );
+  assert.deepEqual(
+    code.files.map((file) => file.findings.map((finding) => finding.suggestion)),
+    [
+      ["received", "OAuthAuthenticationProvider", "maxConcurrentSessions"],
+      ["retry_interval_seconds", "maximum_length"],
+      ["environment", "MAX_RESPONSE_SIZE"],
+    ],
+    "The code tab describes these findings, and that addresses and hashes are skipped.",
+  );
+  assert.match(artifact.refused.changed, /checksum mismatch/);
+  assert.match(artifact.refused.cut, /truncated/);
 }

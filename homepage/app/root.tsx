@@ -47,7 +47,7 @@ const links = [
   </NavLink>,
 ];
 
-/** Every page on Monografie's Ardo shell; the documentation adds its menu, search and reading layout. */
+/** The homepage wears the dark Foundry surface; the documentation keeps the light Monografie reading layout. */
 export default function Root() {
   return (
     <MonoArdoSite
@@ -57,6 +57,8 @@ export default function Root() {
       links={links}
       repository="https://github.com/sebastian-software/ferrolex"
       sections={sections}
+      start={{ href: "#install" }}
+      homeTheme="foundry"
       homeClassName="flx-home"
       docsClassName="flx-docs"
       footer={
