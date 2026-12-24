@@ -27,7 +27,8 @@ cargo build -p ferrolex-lsp
 
 The settings are sent when the extension starts and updated through the LSP
 configuration notification when they change. Use **ferrolex: Restart Language
-Server** after changing the server command itself.
+Server** after changing the server command itself. A restart launches a new
+server with the current command and settings, without reloading the window.
 
 ## Packaging status
 
