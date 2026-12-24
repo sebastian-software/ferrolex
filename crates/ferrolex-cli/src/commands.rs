@@ -1345,10 +1345,6 @@ pub(crate) fn comment_syntax_for_path(path: &Path) -> CommentSyntax {
     }
 }
 
-/// The contents of version-control metadata directories, which `analyze` skips
-/// even with `--no-ignore`. A plain file with one of these names stays in.
-const VCS_METADATA_PATTERNS: [&str; 3] = ["**/.git/*/**", "**/.hg/*/**", "**/.svn/*/**"];
-
 pub(crate) fn analysis_paths(
     path: &Path,
     include_patterns: &[String],
@@ -1362,37 +1358,52 @@ pub(crate) fn analysis_paths(
     if metadata.is_file() {
         return Ok(vec![path.to_path_buf()]);
     }
+    let includes = include_patterns
+        .iter()
+        .map(|pattern| compile_include(path, pattern))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut walker = Walker::new(path)
-        .match_hidden(true)
         .respect_git_ignore(respect_ignore_files)
         .error_policy(ErrorPolicy::Abort)
-        .options(WalkOptions::default().files_only(true).sort(true));
-    for pattern in include_patterns {
-        walker
-            .try_include(pattern)
-            .map_err(|source| invalid_glob(pattern, source))?;
-    }
+        .options(WalkOptions::default().sort(true));
     for pattern in exclude_patterns {
-        // Excludes always win here, but ferralk lets an include select files in
-        // an excluded directory. Exclude the contents as well.
-        let contents = format!("{}/**", pattern.trim_end_matches('/'));
-        walker
-            .try_exclude(pattern)
-            .and_then(|walker| walker.try_exclude(contents))
-            .map_err(|source| invalid_glob(pattern, source))?;
-    }
-    for pattern in VCS_METADATA_PATTERNS {
         walker
             .try_exclude(pattern)
             .map_err(|source| invalid_glob(pattern, source))?;
     }
-    let (entries, _) = walker.collect().map_err(CliError::WalkInput)?.into_parts();
-    Ok(entries
-        .into_iter()
-        // `files_only` keeps symbolic links, which `analyze` never follows.
-        .filter(|entry| entry.kind() == WalkEntryKind::File)
-        .map(WalkEntry::into_path)
-        .collect())
+    // The walker itself gets no includes: with them it would still enter an
+    // excluded directory, and it would not offer other directories for pruning.
+    let result = walker
+        .visit(|entry| match entry.kind() {
+            WalkEntryKind::Directory if is_vcs_metadata_directory(entry) => Verdict::Prune,
+            WalkEntryKind::File
+                if includes.is_empty()
+                    || includes.iter().any(|include| {
+                        include.is_match_glob_path(path_bytes(entry.relative_path()))
+                    }) =>
+            {
+                Verdict::Keep
+            }
+            _ => Verdict::Skip,
+        })
+        .map_err(CliError::WalkInput)?;
+    let (entries, _) = result.into_parts();
+    Ok(entries.into_iter().map(WalkEntry::into_path).collect())
+}
+
+fn compile_include(root: &Path, pattern: &str) -> Result<Pattern, CliError> {
+    // The walker rejects patterns that can never match, such as `!src/**`.
+    Walker::new(root)
+        .include(pattern)
+        .and_then(|_| Pattern::compile(pattern, PatternOptions::walker().match_hidden(true)))
+        .map_err(|source| invalid_glob(pattern, source))
+}
+
+fn is_vcs_metadata_directory(directory: &WalkEntry) -> bool {
+    directory
+        .basename()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| matches!(name, ".git" | ".hg" | ".svn"))
 }
 
 fn invalid_glob(pattern: &str, source: PatternError) -> CliError {

@@ -126,17 +126,18 @@ recursively in deterministic path order. Use repeated `--include <GLOB>` and
 directory, while `**` may cross directory boundaries. Patterns also support
 character classes such as `[a-z]`, alternatives such as `*.{js,ts}`, and
 extended globs such as `!(vendor)`; escape a literal special character with
-`\`. A leading `!` is an error, not a negation. With no include glob, every
-regular file is analyzed. Excludes always win, and an excluded directory takes
-its contents with it. The command returns zero only when every selected file is
+`\`. Negating a whole pattern, as in `!src/**`, is an error; use the opposite
+option instead. With no include glob, every regular file is analyzed. Excludes
+always win, and an excluded directory takes its contents with it. The command returns zero only when every selected file is
 clean; any finding or malformed directive in any selected file returns the
 ordinary misspelling exit status.
 
 Directory traversal skips what Git would ignore: it reads `.gitignore`,
 `.ignore`, and a repository's `.git/info/exclude`, but not a global Git excludes
 file. `--no-ignore` analyzes those files too. Neither rule applies to a file
-that is named directly. Symbolic links and the contents of `.git`, `.hg`, and
-`.svn` directories are never analyzed.
+that is named directly. `analyze` follows a symbolic link given as its path, but
+not the links it finds in a directory. It never enters `.git`, `.hg`, or `.svn`
+directories below the given one.
 
 Keep the technical list separate from a project's mutable user overlay. Record
 its source revision and license before importing third-party data. ferrolex does

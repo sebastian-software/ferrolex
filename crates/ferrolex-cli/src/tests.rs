@@ -1757,6 +1757,54 @@ fn analyze_selects_files_with_root_relative_globs() {
         selected_files(&files, &["**/*.rs"], &["**/target", ".*/**"], true),
         ["lib.rs", "src/main.rs"]
     );
+    assert_eq!(
+        selected_files(
+            &[("docs/a.txt", ""), ("src/docs", "")],
+            &[],
+            &["**/docs/"],
+            true
+        ),
+        ["src/docs"],
+        "a trailing slash excludes directories only"
+    );
+}
+
+/// Excluded and version-control directories must not even be opened.
+#[cfg(unix)]
+#[test]
+fn analyze_does_not_open_directories_it_skips() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let directory = temporary_directory();
+    let file = directory.path.join("a.txt");
+    fs::write(&file, "").expect("the temporary directory is writable");
+    let locked = [".hg", "private"].map(|name| directory.path.join(name));
+    let set_mode = |mode| {
+        for path in &locked {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode))
+                .expect("the test owns the directory");
+        }
+    };
+    for path in &locked {
+        fs::create_dir(path).expect("the temporary directory is writable");
+    }
+    set_mode(0o000);
+    let selected = ["private", "private/", "private/**"].map(|exclude| {
+        analysis_paths(
+            &directory.path,
+            &["**/*.txt".to_owned()],
+            &[exclude.to_owned()],
+            false,
+        )
+    });
+    set_mode(0o755);
+
+    for paths in selected {
+        assert_eq!(
+            paths.expect("no skipped directory is opened"),
+            std::slice::from_ref(&file)
+        );
+    }
 }
 
 #[test]
@@ -1828,10 +1876,12 @@ fn analyze_does_not_follow_symbolic_links() {
 #[test]
 fn analyze_reports_an_invalid_glob() {
     let directory = temporary_directory();
-    let error = analysis_paths(&directory.path, &[], &["!target/**".to_owned()], true)
-        .expect_err("a leading `!` is not negation");
-
-    assert!(error.to_string().starts_with("invalid glob `!target/**`: "));
+    let invalid = ["!target/**".to_owned()];
+    for (includes, excludes) in [(&invalid[..], &[][..]), (&[], &invalid)] {
+        let error = analysis_paths(&directory.path, includes, excludes, true)
+            .expect_err("a leading `!` is not negation");
+        assert!(error.to_string().starts_with("invalid glob `!target/**`: "));
+    }
 }
 
 struct TemporaryDictionary {

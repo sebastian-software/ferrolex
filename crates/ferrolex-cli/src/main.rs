@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::env;
 use std::error::Error;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
@@ -40,8 +41,8 @@ pub(crate) use commands::{
 // ==== CLI dependencies ====
 use std::time::{Duration, SystemTime};
 
-use ferralk::ferralk_glob::PatternError;
-use ferralk::{ErrorPolicy, WalkEntry, WalkEntryKind, WalkError, WalkOptions, Walker};
+use ferralk::ferralk_glob::{Pattern, PatternError, PatternOptions, path_bytes};
+use ferralk::{ErrorPolicy, Verdict, WalkEntry, WalkEntryKind, WalkError, WalkOptions, Walker};
 use ferrolex::catalog_import_encodings;
 use ferrolex_code::{
     Analyzer, AnalyzerConfigError, CommentSyntax, DirectiveProblem, Document, ProjectConfig,
