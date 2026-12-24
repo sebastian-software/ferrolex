@@ -4,7 +4,8 @@
 ``workspace.package.rust-version`` in the root ``Cargo.toml`` is the single
 source of truth for the supported Rust version. Two surfaces cannot read it at
 use time: ``rust-toolchain.toml`` is consumed literally by rustup, and the
-README badge is static Markdown. ``--check`` fails when either copy drifts and
+README badge is static Markdown, both in ``README.md.src`` and in the
+``README.md`` generated from it. ``--check`` fails when either copy drifts and
 ``--sync`` rewrites them, so raising the MSRV stays a one-file edit.
 """
 
@@ -20,6 +21,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 TOOLCHAIN = ROOT / "rust-toolchain.toml"
 README = ROOT / "README.md"
+README_SOURCE = ROOT / "README.md.src"
 
 TOOLCHAIN_PATTERN = re.compile(r'^(channel = ")([^"]*)(")$', re.MULTILINE)
 BADGE_PATTERN = re.compile(
@@ -55,7 +57,11 @@ def substitute(path: Path, pattern: re.Pattern[str], version: str) -> tuple[str,
 def derived_copies(version: str) -> list[tuple[Path, str, str]]:
     return [
         (path, *substitute(path, pattern, version))
-        for path, pattern in ((TOOLCHAIN, TOOLCHAIN_PATTERN), (README, BADGE_PATTERN))
+        for path, pattern in (
+            (TOOLCHAIN, TOOLCHAIN_PATTERN),
+            (README_SOURCE, BADGE_PATTERN),
+            (README, BADGE_PATTERN),
+        )
     ]
 
 

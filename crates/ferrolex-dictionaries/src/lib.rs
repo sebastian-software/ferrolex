@@ -82,7 +82,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(15);
 const RESPONSE_BODY_TIMEOUT: Duration = Duration::from_secs(60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(75);
-const STALE_TEMPORARY_FILE_AGE: Duration = Duration::from_secs(60 * 60);
+const STALE_TEMPORARY_FILE_AGE: Duration = Duration::from_hours(1);
 static TEMPORARY_FILE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 /// Text encoding of the upstream Hunspell pair.

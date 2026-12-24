@@ -91,7 +91,7 @@ const HELP_DICTIONARY: &str = "Usage: ferrolex dictionary <list | fetch | instal
 
 const HUNSPELL_RUNTIME_CACHE_EXTENSION: &str = "ferrolex-hunspell-v2.flexh";
 const MAX_ANALYSIS_SUGGESTION_CACHE_ENTRIES: usize = 4_096;
-const STALE_TEMPORARY_FILE_AGE: Duration = Duration::from_secs(60 * 60);
+const STALE_TEMPORARY_FILE_AGE: Duration = Duration::from_hours(1);
 static CACHE_WRITE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 // ==== Entry point and command dispatch ====
