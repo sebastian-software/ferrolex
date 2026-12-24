@@ -1165,8 +1165,8 @@ pub(crate) fn check_source(
     }
 }
 
-pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> {
-    let project = command
+fn load_project_config(command: &AnalyzeCommand) -> Result<Option<ProjectConfig>, CliError> {
+    command
         .config_path
         .as_ref()
         .map(|config_path| {
@@ -1180,7 +1180,11 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
                 source,
             })
         })
-        .transpose()?;
+        .transpose()
+}
+
+pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> {
+    let project = load_project_config(command)?;
     let mut dictionary_paths = command.dictionary_paths.clone();
     let mut compiled_paths = command.compiled_paths.clone();
     let mut hunspell_paths = command.hunspell_affix_paths.clone();
@@ -1224,7 +1228,12 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
         exclude_patterns.extend(config.exclude_patterns().map(str::to_owned));
     }
     let analyzer = builder.build();
-    let paths = analysis_paths(&command.path, &include_patterns, &exclude_patterns)?;
+    let paths = analysis_paths(
+        &command.path,
+        &include_patterns,
+        &exclude_patterns,
+        command.respect_ignore_files,
+    )?;
     let mut suggestion_engine = analysis_suggestion_engine(command.suggest, &dictionary);
     let mut has_diagnostic = false;
     for path in paths {
@@ -1340,6 +1349,7 @@ pub(crate) fn analysis_paths(
     path: &Path,
     include_patterns: &[String],
     exclude_patterns: &[String],
+    respect_ignore_files: bool,
 ) -> Result<Vec<PathBuf>, CliError> {
     let metadata = fs::metadata(path).map_err(|source| CliError::ReadInput {
         path: path.to_path_buf(),
@@ -1348,92 +1358,59 @@ pub(crate) fn analysis_paths(
     if metadata.is_file() {
         return Ok(vec![path.to_path_buf()]);
     }
-    let mut paths = Vec::new();
-    collect_analysis_paths(path, path, include_patterns, exclude_patterns, &mut paths)?;
-    paths.sort();
-    Ok(paths)
-}
-
-pub(crate) fn collect_analysis_paths(
-    root: &Path,
-    directory: &Path,
-    includes: &[String],
-    excludes: &[String],
-    paths: &mut Vec<PathBuf>,
-) -> Result<(), CliError> {
-    let mut entries = fs::read_dir(directory)
-        .map_err(|source| CliError::ReadInput {
-            path: directory.to_path_buf(),
-            source,
-        })?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| CliError::ReadInput {
-            path: directory.to_path_buf(),
-            source,
-        })?;
-    entries.sort_by_key(fs::DirEntry::path);
-    for entry in entries {
-        let path = entry.path();
-        let relative = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let file_type = entry.file_type().map_err(|source| CliError::ReadInput {
-            path: path.clone(),
-            source,
-        })?;
-        if matches_any(&relative, excludes)
-            || (file_type.is_dir() && is_vcs_metadata_directory(&path))
-        {
-            continue;
-        }
-        if file_type.is_dir() {
-            collect_analysis_paths(root, &path, includes, excludes, paths)?;
-        } else if file_type.is_file() && (includes.is_empty() || matches_any(&relative, includes)) {
-            paths.push(path);
-        }
+    let includes = include_patterns
+        .iter()
+        .map(|pattern| compile_include(path, pattern))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut walker = Walker::new(path)
+        .respect_git_ignore(respect_ignore_files)
+        .error_policy(ErrorPolicy::Abort)
+        .options(WalkOptions::default().sort(true));
+    for pattern in exclude_patterns {
+        walker
+            .try_exclude(pattern)
+            .map_err(|source| invalid_glob(pattern, source))?;
     }
-    Ok(())
+    // The walker itself gets no includes: with them it would still enter an
+    // excluded directory, and it would not offer other directories for pruning.
+    let result = walker
+        .visit(|entry| match entry.kind() {
+            WalkEntryKind::Directory if is_vcs_metadata_directory(entry) => Verdict::Prune,
+            WalkEntryKind::File
+                if includes.is_empty()
+                    || includes.iter().any(|include| {
+                        include.is_match_glob_path(path_bytes(entry.relative_path()))
+                    }) =>
+            {
+                Verdict::Keep
+            }
+            _ => Verdict::Skip,
+        })
+        .map_err(CliError::WalkInput)?;
+    let (entries, _) = result.into_parts();
+    Ok(entries.into_iter().map(WalkEntry::into_path).collect())
 }
 
-pub(crate) fn matches_any(path: &str, patterns: &[String]) -> bool {
-    patterns.iter().any(|pattern| glob_matches(pattern, path))
+fn compile_include(root: &Path, pattern: &str) -> Result<Pattern, CliError> {
+    // The walker rejects patterns that can never match, such as `!src/**`.
+    Walker::new(root)
+        .include(pattern)
+        .and_then(|_| Pattern::compile(pattern, PatternOptions::walker().match_hidden(true)))
+        .map_err(|source| invalid_glob(pattern, source))
 }
 
-pub(crate) fn is_vcs_metadata_directory(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
+fn is_vcs_metadata_directory(directory: &WalkEntry) -> bool {
+    directory
+        .basename()
+        .and_then(OsStr::to_str)
         .is_some_and(|name| matches!(name, ".git" | ".hg" | ".svn"))
 }
 
-pub(crate) fn glob_matches(pattern: &str, path: &str) -> bool {
-    glob_matches_bytes(pattern.as_bytes(), path.as_bytes())
-}
-
-pub(crate) fn glob_matches_bytes(pattern: &[u8], path: &[u8]) -> bool {
-    match (pattern, path) {
-        ([], []) => true,
-        ([b'*', b'*', b'/', rest @ ..], _) => glob_starstar_directory(pattern, rest, path),
-        ([b'*', b'*', rest @ ..], _) => glob_starstar(pattern, rest, path),
-        ([b'*', rest @ ..], _) => {
-            glob_matches_bytes(rest, path)
-                || (!path.is_empty() && path[0] != b'/' && glob_matches_bytes(pattern, &path[1..]))
-        }
-        ([b'?', rest @ ..], [_, path_rest @ ..]) => glob_matches_bytes(rest, path_rest),
-        ([first, rest @ ..], [candidate, path_rest @ ..]) if first == candidate => {
-            glob_matches_bytes(rest, path_rest)
-        }
-        _ => false,
+fn invalid_glob(pattern: &str, source: PatternError) -> CliError {
+    CliError::InvalidGlob {
+        pattern: pattern.to_owned(),
+        source,
     }
-}
-
-pub(crate) fn glob_starstar(pattern: &[u8], rest: &[u8], path: &[u8]) -> bool {
-    glob_matches_bytes(rest, path) || (!path.is_empty() && glob_matches_bytes(pattern, &path[1..]))
-}
-
-pub(crate) fn glob_starstar_directory(pattern: &[u8], rest: &[u8], path: &[u8]) -> bool {
-    glob_starstar(pattern, rest, path)
 }
 
 pub(crate) fn print_analysis_finding(

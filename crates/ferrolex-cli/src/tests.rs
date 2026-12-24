@@ -21,10 +21,10 @@ use super::{
     CompileCommand, CompileInput, DictionaryCommand, Document, ExplainCommand, HELP_CHECK,
     LineIndex, Normalization, OutputFormat, RunOutcome, STALE_TEMPORARY_FILE_AGE, SuggestCommand,
     SuggestConfig, UserDictionaryLock, ValidateCommand, WordList, add_user_dictionary_word,
-    analysis_paths, analyze, comment_syntax_for_path, glob_matches, hidden_sibling,
-    incomplete_suggestion_hint, install_hunspell_runtime_cache, load_analysis_dictionary,
-    parse_arguments, read_analysis_source, read_compiled_artifact, render_explanation, run,
-    runtime_cache_path, validate_hunspell,
+    analysis_paths, analyze, comment_syntax_for_path, hidden_sibling, incomplete_suggestion_hint,
+    install_hunspell_runtime_cache, load_analysis_dictionary, parse_arguments,
+    read_analysis_source, read_compiled_artifact, render_explanation, run, runtime_cache_path,
+    validate_hunspell,
 };
 
 static NEXT_TEMPORARY_FILE: AtomicUsize = AtomicUsize::new(0);
@@ -369,6 +369,7 @@ fn parses_analyze_with_a_comment_prefix() {
             comment_syntax: Some(CommentSyntax::line("//")),
             include_patterns: Vec::new(),
             exclude_patterns: Vec::new(),
+            respect_ignore_files: true,
             suggest: false,
             output_format: OutputFormat::Text,
             path: PathBuf::from("lib.rs"),
@@ -401,6 +402,7 @@ fn parses_analyze_with_a_dash_comment_prefix() {
             comment_syntax: Some(CommentSyntax::line("--")),
             include_patterns: Vec::new(),
             exclude_patterns: Vec::new(),
+            respect_ignore_files: true,
             suggest: false,
             output_format: OutputFormat::Text,
             path: PathBuf::from("query.sql"),
@@ -434,6 +436,7 @@ fn treats_help_like_comment_prefixes_as_option_values() {
             comment_syntax: Some(CommentSyntax::line("-h")),
             include_patterns: Vec::new(),
             exclude_patterns: Vec::new(),
+            respect_ignore_files: true,
             suggest: false,
             output_format: OutputFormat::Text,
             path: PathBuf::from("query.sql"),
@@ -468,6 +471,7 @@ fn parses_analyze_with_html_comments() {
             comment_syntax: Some(CommentSyntax::Html),
             include_patterns: Vec::new(),
             exclude_patterns: Vec::new(),
+            respect_ignore_files: true,
             suggest: true,
             output_format: OutputFormat::Text,
             path: PathBuf::from("README.md"),
@@ -501,6 +505,7 @@ fn parses_analyze_with_a_persistent_project_config() {
             comment_syntax: None,
             include_patterns: Vec::new(),
             exclude_patterns: Vec::new(),
+            respect_ignore_files: true,
             suggest: false,
             output_format: OutputFormat::Text,
             path: PathBuf::from("src/lib.rs"),
@@ -520,6 +525,7 @@ fn parses_analyze_file_selection_patterns() {
             "**/*.rs",
             "--exclude",
             "target/**",
+            "--no-ignore",
             "src",
         ]
         .map(str::to_owned),
@@ -528,17 +534,14 @@ fn parses_analyze_file_selection_patterns() {
 
     assert!(matches!(
         command,
-        Command::Analyze(AnalyzeCommand { include_patterns, exclude_patterns, .. })
+        Command::Analyze(AnalyzeCommand {
+            include_patterns,
+            exclude_patterns,
+            respect_ignore_files: false,
+            ..
+        })
             if include_patterns == ["**/*.rs"] && exclude_patterns == ["target/**"]
     ));
-}
-
-#[test]
-fn matches_path_globs_without_matching_one_directory_star_across_slashes() {
-    assert!(glob_matches("**/*.rs", "src/lib.rs"));
-    assert!(glob_matches("**/*.rs", "lib.rs"));
-    assert!(glob_matches("target/**", "target/debug/ferrolex"));
-    assert!(!glob_matches("*.rs", "src/lib.rs"));
 }
 
 #[test]
@@ -602,6 +605,7 @@ fn parses_hunspell_cache_inputs_for_check_and_analysis() {
             comment_syntax: None,
             include_patterns: Vec::new(),
             exclude_patterns: Vec::new(),
+            respect_ignore_files: true,
             suggest: false,
             path: PathBuf::from("src/lib.rs"),
         })
@@ -1669,7 +1673,7 @@ fn analyze_skips_vcs_metadata_and_non_utf8_files() {
     fs::write(&metadata_file, "correct").expect("the temporary directory is writable");
 
     assert_eq!(
-        analysis_paths(&directory.path, &[], &[]).expect("paths are readable"),
+        analysis_paths(&directory.path, &[], &[], true).expect("paths are readable"),
         vec![metadata_file, binary.clone(), source]
     );
     assert_eq!(
@@ -1685,6 +1689,7 @@ fn analyze_skips_vcs_metadata_and_non_utf8_files() {
             comment_syntax: None,
             include_patterns: Vec::new(),
             exclude_patterns: Vec::new(),
+            respect_ignore_files: true,
             suggest: false,
             output_format: OutputFormat::Text,
             path: directory.path.clone(),
@@ -1692,6 +1697,191 @@ fn analyze_skips_vcs_metadata_and_non_utf8_files() {
         .expect("analysis continues after a non-UTF-8 file"),
         RunOutcome::Misspelled
     );
+}
+
+/// Creates `files` below a temporary directory and returns the relative paths
+/// that `analyze` selects from it.
+fn selected_files(
+    files: &[(&str, &str)],
+    includes: &[&str],
+    excludes: &[&str],
+    respect_ignore_files: bool,
+) -> Vec<String> {
+    let directory = temporary_directory();
+    for (file, contents) in files {
+        let path = directory.path.join(file);
+        fs::create_dir_all(path.parent().expect("a file has a parent"))
+            .expect("the temporary directory is writable");
+        fs::write(path, contents).expect("the temporary directory is writable");
+    }
+    let owned = |patterns: &[&str]| patterns.iter().map(ToString::to_string).collect::<Vec<_>>();
+    analysis_paths(
+        &directory.path,
+        &owned(includes),
+        &owned(excludes),
+        respect_ignore_files,
+    )
+    .expect("the patterns are valid and the files are readable")
+    .iter()
+    .map(|path| {
+        path.strip_prefix(&directory.path)
+            .expect("selected files are below the root")
+            .to_string_lossy()
+            .replace('\\', "/")
+    })
+    .collect()
+}
+
+#[test]
+fn analyze_selects_files_with_root_relative_globs() {
+    let files = [
+        ("lib.rs", ""),
+        ("src/main.rs", ""),
+        ("src/notes.md", ""),
+        (".config/tool.rs", ""),
+        ("target/debug/build.rs", ""),
+        ("crates/app/target/out.rs", ""),
+    ];
+
+    assert_eq!(
+        selected_files(&files, &["**/*.rs"], &["target/**"], true),
+        [
+            ".config/tool.rs",
+            "crates/app/target/out.rs",
+            "lib.rs",
+            "src/main.rs"
+        ]
+    );
+    assert_eq!(selected_files(&files, &["*.rs"], &[], true), ["lib.rs"]);
+    assert_eq!(
+        selected_files(&files, &["**/*.rs"], &["**/target", ".*/**"], true),
+        ["lib.rs", "src/main.rs"]
+    );
+    assert_eq!(
+        selected_files(
+            &[("docs/a.txt", ""), ("src/docs", "")],
+            &[],
+            &["**/docs/"],
+            true
+        ),
+        ["src/docs"],
+        "a trailing slash excludes directories only"
+    );
+}
+
+/// Excluded and version-control directories must not even be opened.
+#[cfg(unix)]
+#[test]
+fn analyze_does_not_open_directories_it_skips() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let directory = temporary_directory();
+    let file = directory.path.join("a.txt");
+    fs::write(&file, "").expect("the temporary directory is writable");
+    let locked = [".hg", "private"].map(|name| directory.path.join(name));
+    let set_mode = |mode| {
+        for path in &locked {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode))
+                .expect("the test owns the directory");
+        }
+    };
+    for path in &locked {
+        fs::create_dir(path).expect("the temporary directory is writable");
+    }
+    set_mode(0o000);
+    let selected = ["private", "private/", "private/**"].map(|exclude| {
+        analysis_paths(
+            &directory.path,
+            &["**/*.txt".to_owned()],
+            &[exclude.to_owned()],
+            false,
+        )
+    });
+    set_mode(0o755);
+
+    for paths in selected {
+        assert_eq!(
+            paths.expect("no skipped directory is opened"),
+            std::slice::from_ref(&file)
+        );
+    }
+}
+
+#[test]
+fn analyze_respects_ignore_files_unless_told_otherwise() {
+    let files = [
+        (".gitignore", "*.log\n!keep.log\n/build/\n"),
+        (".ignore", "vendor/\n"),
+        ("build/out.txt", ""),
+        ("debug.log", ""),
+        ("docs/.gitignore", "draft.txt\n"),
+        ("docs/draft.txt", ""),
+        ("docs/guide.txt", ""),
+        ("keep.log", ""),
+        ("vendor/lib.txt", ""),
+        (".git/config", ""),
+    ];
+
+    assert_eq!(
+        selected_files(&files, &["**/*.txt", "**/*.log"], &[], true),
+        ["docs/guide.txt", "keep.log"]
+    );
+    assert_eq!(
+        selected_files(&files, &[], &["**/.gitignore", ".ignore"], false),
+        [
+            "build/out.txt",
+            "debug.log",
+            "docs/draft.txt",
+            "docs/guide.txt",
+            "keep.log",
+            "vendor/lib.txt"
+        ],
+        "version-control metadata stays out even without ignore rules"
+    );
+}
+
+#[test]
+fn analyze_accepts_an_ignored_file_named_explicitly() {
+    let directory = temporary_directory();
+    let ignored = directory.path.join("ignored.txt");
+    fs::write(directory.path.join(".gitignore"), "ignored.txt\n")
+        .expect("the temporary directory is writable");
+    fs::write(&ignored, "").expect("the temporary directory is writable");
+
+    assert_eq!(
+        analysis_paths(&ignored, &[], &[], true).expect("the file is readable"),
+        [ignored]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn analyze_does_not_follow_symbolic_links() {
+    let directory = temporary_directory();
+    let file = directory.path.join("real/file.txt");
+    fs::create_dir_all(file.parent().expect("a file has a parent"))
+        .expect("the temporary directory is writable");
+    fs::write(&file, "").expect("the temporary directory is writable");
+    std::os::unix::fs::symlink(&file, directory.path.join("link.txt"))
+        .expect("the temporary directory is writable");
+    std::os::unix::fs::symlink("real", directory.path.join("linked"))
+        .expect("the temporary directory is writable");
+
+    assert_eq!(
+        analysis_paths(&directory.path, &[], &[], true).expect("paths are readable"),
+        [file]
+    );
+}
+
+#[test]
+fn analyze_reports_an_invalid_glob() {
+    let directory = temporary_directory();
+    let invalid = ["!target/**".to_owned()];
+    for (includes, excludes) in [(&invalid[..], &[][..]), (&[], &invalid)] {
+        let error = analysis_paths(&directory.path, includes, excludes, true)
+            .expect_err("a leading `!` is not negation");
+        assert!(error.to_string().starts_with("invalid glob `!target/**`: "));
+    }
 }
 
 struct TemporaryDictionary {

@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::env;
 use std::error::Error;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
@@ -31,15 +32,17 @@ pub(crate) use args::{
 pub(crate) use commands::{
     AnalysisDictionary, AnalysisSource, AnalysisSuggestionEngine, UserDictionaryLock,
     add_user_dictionary_word, analysis_paths, analyze, check, comment_syntax_for_path, compile,
-    completeness_code, dictionary, explain, glob_matches, hidden_sibling,
-    incomplete_suggestion_hint, inspect_artifact, install_hunspell_runtime_cache,
-    load_analysis_dictionary, read_analysis_source, read_compiled_artifact, render_explanation,
-    runtime_cache_path, suggest, validate, validate_hunspell,
+    completeness_code, dictionary, explain, hidden_sibling, incomplete_suggestion_hint,
+    inspect_artifact, install_hunspell_runtime_cache, load_analysis_dictionary,
+    read_analysis_source, read_compiled_artifact, render_explanation, runtime_cache_path, suggest,
+    validate, validate_hunspell,
 };
 
 // ==== CLI dependencies ====
 use std::time::{Duration, SystemTime};
 
+use ferralk::ferralk_glob::{Pattern, PatternError, PatternOptions, path_bytes};
+use ferralk::{ErrorPolicy, Verdict, WalkEntry, WalkEntryKind, WalkError, WalkOptions, Walker};
 use ferrolex::catalog_import_encodings;
 use ferrolex_code::{
     Analyzer, AnalyzerConfigError, CommentSyntax, DirectiveProblem, Document, ProjectConfig,
@@ -83,7 +86,7 @@ const EXIT_CODES: &str =
 const HELP_CHECK: &str = "Usage: ferrolex check [--format <text|json>] [--dictionary <PATH> ...] [--compiled <PATH> ...] [--hunspell <AFF_PATH> ...] [--] <WORD>\n       ferrolex check [--format <text|json>] [--dictionary <PATH> ...] [--compiled <PATH> ...] [--hunspell <AFF_PATH> ...] --file <PATH|-> [--file <PATH|-> ...] [<PATH> ...]\n\nChecks one word or every natural-language word in one or more UTF-8 inputs.\nAutomatically includes workspace and global user dictionaries when present.\nPlain word-list and compiled-dictionary checks use exact casing; Hunspell imports apply Hunspell-style capitalization fallback for initial-capital and all-uppercase input.\n  --format <text|json>  Human-readable text or JSON Lines output (default: text)\n  --dictionary <PATH>  Plain word-list dictionary (repeatable)\n  --compiled <PATH>    Compiled dictionary artifact (repeatable)\n  --hunspell <PATH>    Hunspell AFF path; uses an adjacent cache when present (repeatable)\n  --file <PATH|->      Check a UTF-8 file, or stdin with `-` (repeatable)\n  --                   End options, including before a word beginning with `-`\n\nAfter the first `--file`, positional arguments are additional file paths.\n\nExamples:\n  ferrolex check --dictionary words.txt -- --compound\n  printf 'some text' | ferrolex check --format json --dictionary words.txt --file -";
 const HELP_SUGGEST: &str = "Usage: ferrolex suggest [--format <text|json>] [--dictionary <PATH> ...] [--compiled <PATH> ...] [--hunspell <AFF_PATH> ...] [OPTIONS] <WORD>\n\nPrints bounded deterministic spelling suggestions.\nAutomatically includes workspace and global user dictionaries when present.\n  --format <text|json>          Human-readable text or JSON Lines output (default: text)\n  --dictionary <PATH>          Plain word-list dictionary (repeatable)\n  --compiled <PATH>            Compiled dictionary artifact (repeatable)\n  --hunspell <PATH>            Hunspell AFF path; uses an adjacent cache when present (repeatable)\n  --max-results <COUNT>        Maximum returned suggestions\n  --max-edit-distance <COUNT>  Maximum OSA edit distance\n  --max-candidates <COUNT>     Maximum considered candidates\n  --max-edit-cells <COUNT>     Maximum edit-distance work\n\nExample: ferrolex suggest --format json --dictionary words.txt ferolex";
 const HELP_EXPLAIN: &str = "Usage: ferrolex explain --hunspell <AFF_PATH> <WORD>\n\nExplains a Hunspell recognition decision.\n\nExample: ferrolex explain --hunspell de_DE.aff Haustürschlüssel";
-const HELP_ANALYZE: &str = "Usage: ferrolex analyze [--format <text|json>] [--dictionary <PATH> | --compiled <PATH> | --hunspell <AFF_PATH> | --config <PATH>] [OPTIONS] <PATH>\n\nAnalyzes selected source files using dictionaries or a project config.\nAutomatically includes workspace and global user dictionaries when present.\n  --format <text|json>   Human-readable text or JSON Lines output (default: text)\n  --dictionary <PATH>   Plain word-list dictionary (repeatable)\n  --compiled <PATH>     Compiled dictionary artifact (repeatable)\n  --hunspell <PATH>     Hunspell AFF path; uses an adjacent cache when present (repeatable)\n  --config <PATH>       Project configuration\n  --include <GLOB>      Include glob (repeatable)\n  --exclude <GLOB>      Exclude glob (repeatable)\n  --suggest             Include suggestions for findings\n  --comment-prefix <P>  Line-comment directive prefix\n  --comment-syntax html HTML comment directives\n\nExample: ferrolex analyze --format json --dictionary words.txt src";
+const HELP_ANALYZE: &str = "Usage: ferrolex analyze [--format <text|json>] [--dictionary <PATH> | --compiled <PATH> | --hunspell <AFF_PATH> | --config <PATH>] [OPTIONS] <PATH>\n\nAnalyzes selected source files using dictionaries or a project config.\nAutomatically includes workspace and global user dictionaries when present.\n  --format <text|json>   Human-readable text or JSON Lines output (default: text)\n  --dictionary <PATH>   Plain word-list dictionary (repeatable)\n  --compiled <PATH>     Compiled dictionary artifact (repeatable)\n  --hunspell <PATH>     Hunspell AFF path; uses an adjacent cache when present (repeatable)\n  --config <PATH>       Project configuration\n  --include <GLOB>      Include glob (repeatable)\n  --exclude <GLOB>      Exclude glob (repeatable)\n  --no-ignore           Also analyze files that .gitignore or .ignore files exclude\n  --suggest             Include suggestions for findings\n  --comment-prefix <P>  Line-comment directive prefix\n  --comment-syntax html HTML comment directives\n\nExample: ferrolex analyze --format json --dictionary words.txt src";
 const HELP_COMPILE: &str = "Usage: ferrolex compile (--dictionary <PATH> | <AFF_PATH> <DIC_PATH>) -o <ARTIFACT>\n\nCompiles a plain word list or Hunspell pair to a native artifact.\n  -o <ARTIFACT>  Output artifact path\n\nExample: ferrolex compile --dictionary words.txt -o words.flexdic";
 const HELP_INSPECT: &str = "Usage: ferrolex inspect <ARTIFACT>\n\nPrints native artifact metadata.\n\nExample: ferrolex inspect words.flexdic";
 const HELP_VALIDATE: &str = "Usage: ferrolex validate [--format <text|json>] [--strict] <AFF_PATH> <DIC_PATH>\n       ferrolex validate [--format <text|json>] --compiled <ARTIFACT>\n\nValidates a Hunspell pair or compiled artifact. `--strict` rejects importer errors.\n  --format <text|json>  Human-readable text or JSON Lines output (default: text)\n\nExample: ferrolex validate --format json --strict dictionary.aff dictionary.dic";
