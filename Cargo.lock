@@ -417,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ferrolex-core",
  "ferrolex-dictionaries",
@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "ferralk",
@@ -446,7 +446,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-code"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ferrolex-core",
  "regex",
@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-compiler"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "criterion",
  "ferrolex-core",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "criterion",
  "proptest",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-dictionaries"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "fs2",
  "sha2",
@@ -484,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-ffi"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cbindgen",
  "ferrolex-core",
@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-hunspell"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "criterion",
  "encoding_rs",
@@ -508,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-lsp"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ferrolex-code",
  "ferrolex-core",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-node"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ferrolex-core",
  "ferrolex-dictionaries",
@@ -534,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-python"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ferrolex-core",
  "ferrolex-suggest",
@@ -543,7 +543,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-suggest"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "criterion",
  "ferrolex-core",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-text"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ferrolex-core",
  "unicode-normalization",
