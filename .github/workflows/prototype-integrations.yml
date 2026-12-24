@@ -79,5 +79,7 @@ jobs:
         with:
           node-version: 20
       - run: npm --prefix editors/vscode/ferrolex ci --ignore-scripts
+      - run: npm --prefix editors/vscode/ferrolex run format:check
+      - run: npm --prefix editors/vscode/ferrolex run lint
       - run: npm --prefix editors/vscode/ferrolex test
       - run: npm --prefix editors/vscode/ferrolex run pack:check

@@ -20,11 +20,18 @@
   ],
   "main": "./extension.js",
   "scripts": {
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check .",
+    "lint": "oxlint",
     "test": "node --test test/*.test.js",
     "pack:check": "npm pack --dry-run"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "oxfmt": "^0.70.0",
+    "oxlint": "^1.85.0"
   },
   "contributes": {
     "commands": [

@@ -1,0 +1,6 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "import", "node", "oxc", "promise", "unicorn"],
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "env": { "node": true, "es2024": true }
+}
