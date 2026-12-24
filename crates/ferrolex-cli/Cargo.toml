@@ -22,6 +22,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+ferralk.workspace = true
 ferrolex-code.workspace = true
 ferrolex-compiler.workspace = true
 ferrolex-core.workspace = true

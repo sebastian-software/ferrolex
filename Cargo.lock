@@ -393,6 +393,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "ferralk"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a5ecc222c9ddcdfed4527c476c46a26f743530e74758a3e67980fa393ce787e"
+dependencies = [
+ "crossbeam-deque",
+ "ferralk-glob",
+ "libc",
+ "memchr",
+ "unicode-normalization",
+ "winapi-util",
+]
+
+[[package]]
+name = "ferralk-glob"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2dda1649a77ec5b80fbd391704def674653504dce471456acb9192dc8f4057fb"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "ferrolex"
 version = "0.4.0"
 dependencies = [
@@ -407,6 +430,7 @@ name = "ferrolex-cli"
 version = "0.4.0"
 dependencies = [
  "clap",
+ "ferralk",
  "ferrolex",
  "ferrolex-code",
  "ferrolex-compiler",

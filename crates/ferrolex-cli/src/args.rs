@@ -113,6 +113,7 @@ pub(crate) struct AnalyzeCommand {
     pub(crate) comment_syntax: Option<CommentSyntax>,
     pub(crate) include_patterns: Vec<String>,
     pub(crate) exclude_patterns: Vec<String>,
+    pub(crate) respect_ignore_files: bool,
     pub(crate) suggest: bool,
     pub(crate) output_format: OutputFormat,
     pub(crate) path: PathBuf,
@@ -243,6 +244,8 @@ struct RawAnalyze {
     include: Vec<String>,
     #[arg(long = "exclude", value_name = "GLOB", action = ArgAction::Append)]
     exclude: Vec<String>,
+    #[arg(long = "no-ignore", action = ArgAction::SetTrue)]
+    no_ignore: bool,
     #[arg(long = "suggest", action = ArgAction::SetTrue)]
     suggest: bool,
     #[arg(
@@ -570,6 +573,7 @@ fn convert_analyze(command: RawAnalyze) -> Result<Command, CliError> {
         comment_syntax,
         include_patterns: non_empty_strings(command.include, "--include")?,
         exclude_patterns: non_empty_strings(command.exclude, "--exclude")?,
+        respect_ignore_files: !command.no_ignore,
         suggest: command.suggest,
         output_format: output_format(&command.sources.format)?,
         path,
@@ -739,6 +743,11 @@ pub(crate) enum CliError {
         path: PathBuf,
         source: io::Error,
     },
+    WalkInput(WalkError),
+    InvalidGlob {
+        pattern: String,
+        source: PatternError,
+    },
     ArtifactTooLarge {
         path: PathBuf,
         actual: u64,
@@ -828,6 +837,19 @@ impl fmt::Display for CliError {
                     "could not read input `{}`: {source}",
                     path.display()
                 )
+            }
+            Self::WalkInput(source) => {
+                write!(
+                    formatter,
+                    "could not read input `{}`",
+                    source.path().display()
+                )?;
+                source
+                    .source()
+                    .map_or(Ok(()), |cause| write!(formatter, ": {cause}"))
+            }
+            Self::InvalidGlob { pattern, source } => {
+                write!(formatter, "invalid glob `{pattern}`: {source}")
             }
             Self::ArtifactTooLarge { path, actual } => write!(
                 formatter,
@@ -961,6 +983,8 @@ impl Error for CliError {
             | Self::WriteHunspellCache { source, .. }
             | Self::WriteUserDictionary { source, .. }
             | Self::ReadProjectConfig { source, .. } => Some(source),
+            Self::WalkInput(source) => Some(source),
+            Self::InvalidGlob { source, .. } => Some(source),
             Self::CompileDictionary(source) => Some(source),
             Self::CompileFrequencyList(source) => Some(source),
             Self::ImportHunspellSources { source, .. } => Some(source),
