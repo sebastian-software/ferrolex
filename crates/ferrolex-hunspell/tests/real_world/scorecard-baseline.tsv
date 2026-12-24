@@ -2,6 +2,8 @@
 # Corpus: sorted first 128 alphabetic stored stems, manifest probes, and suffixed negative probes.
 # Oracle command: hunspell -a -d <dictionary>; Ubuntu 24.04 package 1.7.2+really1.7.2-10build3.
 # Aggregate source: CI run 31731673331 (2026-08-13); outcome identities were independently measured with Hunspell 1.7.1.
+# tr_TR identity corrected 2026-12-24: the first recorded digest never matched its own commit. Hunspell 1.7.2 has
+# measured the current one in every retained CI artifact since run 36412957311 (2026-09-28).
 # New scorecard artifacts record `hunspell -v` and compare this full identity.
 # Update only through the documented review process in docs/compatibility-fixtures.md.
 locale	status	corpus	agreements	disagreements	oracle-or-reason	outcome-sha256
@@ -11,4 +13,4 @@ fr_FR	measured	139	139	0	hunspell	1cb726b02fd783693bb9215c83f1042b3f30890ab688d1
 nl_NL	measured	142	68	74	hunspell	8eb8a45eee9088caddd029d2501c58592860c0d99975320f810677843571873d
 hu_HU	measured	137	132	5	hunspell	0f938c93521199e22aae595b7ed427e9c5a1052b3b451be8c4c37bc65c6ac5b7
 ar	measured	133	133	0	hunspell	be38a5030362fdeda85ab5c57c3fde0c1982dc05dc613362b66833a15e9c3327
-tr_TR	measured	134	134	0	hunspell	cb7a624a0f78f179826a79aded129d424e431e8099db6a8ab7ff2c9763dd7de1
+tr_TR	measured	134	134	0	hunspell	b152537d9d41d2493c73c08eb77ba89b968f187e994a087333aa3f7aa9afcf98
