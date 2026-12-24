@@ -20,8 +20,8 @@ wordmark, including at the beginning of sentences.
 
 The repository root uses the native shared frames for the project page. The eight
 public crate READMEs and the `@ferrolex/node` package README use the compact
-registry variant: the Ferramenta family link and the sibling links without HTML
-or tables, so crates.io, docs.rs, and npm render it consistently. The
+block: the Ferramenta family link and the engine and application links without
+HTML or tables, so crates.io, docs.rs, and npm render it consistently. The
 unpublished FFI, LSP, and Python crates have no registry page and carry no
 block.
 
@@ -32,25 +32,27 @@ mdtheme check and footer check validate these generated surfaces.
 
 ## The generated family block
 
-Family membership, job wording, grouping, and links come from `src/family.ts`
-in [ferramenta](https://github.com/sebastian-software/ferramenta), the single
+Family membership, job wording, grouping, and links come from the registry
+module `packages/family/src/family.js` in
+[ferramenta](https://github.com/sebastian-software/ferramenta), the single
 source of truth for the family. This repository does not maintain a second copy
-of that data: `scripts/generate-readme-family.sh` runs the `ferramenta-readme`
-generator from a pinned commit and writes or verifies the subpackage family blocks.
+of that data: `scripts/readme-family.mjs` loads the registry at a pinned commit
+and writes or verifies the subpackage family blocks. Ferramenta itself ships
+only the mdtheme frames that the root README uses, so the compact layout is
+owned here.
 
 ```sh
-mise run readme:write                     # regenerate the project README
-scripts/generate-readme-family.sh          # regenerate package family blocks
-scripts/generate-readme-family.sh --check  # exits 1 on drift; runs in CI
+mise run readme:write                   # regenerate the project README
+node scripts/readme-family.mjs --write  # regenerate package family blocks
+node scripts/readme-family.mjs --check  # exits 1 on drift; runs in CI
 python3 scripts/mirror-readme-footer.py --check
 ```
 
-The generator pin lives in one place, `generator_ref` in
-`scripts/generate-readme-family.sh`. A registry change in ferramenta reaches
+The registry pin lives in one place, `REGISTRY_COMMIT` in
+`scripts/readme-family.mjs`. A registry change in ferramenta reaches
 this repository by bumping that SHA and re-running the script, so the diff
 shows exactly what the registry moved. Pinning also keeps the check
 reproducible: a branch ref would re-verify against whatever landed upstream
 since.
 
-`--check` compares content, not whitespace, so a Markdown formatter that pads
-table cells does not report drift.
+`--check` compares the block exactly, apart from CRLF line endings.
