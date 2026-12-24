@@ -368,19 +368,20 @@ fn a_flag_line_inside_a_counted_section_does_not_declare_the_mode() {
 
 #[test]
 fn a_restarted_parse_keeps_one_flag_mode() {
-    // `SFX 11 N 1` is a valid header in numeric mode only, so the second pass
+    // `SFX 123 N 1` is a valid header in numeric mode only, so the second pass
     // consumes the declaration that caused it and reaches the other one.
     let result = import(
         "restart.aff",
-        "SFX 11 N 1\nFLAG num\nFLAG long\n",
+        "SFX 123 N 1\nFLAG num\nFLAG long\nKEEPCASE 123\n",
         "restart.dic",
-        "1\nfoo\n",
+        "1\nFoo/123\n",
         ImportMode::Lenient,
     )
     .expect("malformed sections are recoverable in lenient mode");
 
     assert!(!result.diagnostics().is_empty());
-    assert!(result.dictionary().contains("foo"));
+    assert!(result.dictionary().contains("Foo"));
+    assert!(!result.dictionary().contains("FOO"));
 }
 
 #[test]
