@@ -7,6 +7,7 @@ const {
   DEFAULT_COMMAND,
   createClientOptions,
   createServerOptions,
+  deactivate,
   readSettings,
   startClient,
 } = require("../extension");
@@ -75,46 +76,107 @@ test("does not forward malformed word-list settings", () => {
   assert.deepEqual(options.initializationOptions.ferrolex.ignoredWords, ["kept"]);
 });
 
-test("starts an stdio language client and wires the restart command", async () => {
-  const calls = [];
+/** Starts the extension against a fake client; `values` can change between restarts. */
+function startWith(values, { failingCommands = [], disposeError } = {}) {
+  const clients = [];
+  const events = [];
   class FakeLanguageClient {
-    constructor(...arguments_) {
-      this.arguments = arguments_;
-      this.starts = 0;
-      this.stops = 0;
+    constructor(id, name, serverOptions, clientOptions) {
+      Object.assign(this, { id, name, serverOptions, clientOptions });
+      clients.push(this);
     }
 
     async start() {
-      this.starts += 1;
+      events.push(`start ${this.serverOptions.command}`);
+      if (failingCommands.includes(this.serverOptions.command)) throw new Error("spawn ENOENT");
     }
 
-    async stop() {
-      this.stops += 1;
+    async dispose() {
+      events.push(`dispose ${this.serverOptions.command}`);
+      if (disposeError) throw disposeError;
     }
   }
 
-  let restart;
+  const commands = new Map();
   const vscode = {
-    ...vscodeWith({}),
+    ...vscodeWith(values),
     commands: {
       registerCommand(command, handler) {
-        calls.push(command);
-        restart = handler;
+        commands.set(command, handler);
         return { dispose() {} };
       },
     },
   };
   const context = { subscriptions: [] };
-  const languageClient = await startClient(context, vscode, FakeLanguageClient, { stdio: "stdio" });
+  const started = startClient(context, vscode, FakeLanguageClient, { stdio: "stdio" });
+  return { clients, commands, context, events, started };
+}
 
-  assert.equal(languageClient.starts, 1);
-  assert.deepEqual(languageClient.arguments.slice(0, 2), ["ferrolex", "Ferrolex Language Server"]);
-  assert.equal(languageClient.arguments[2].command, DEFAULT_COMMAND);
-  assert.equal(languageClient.arguments[2].transport, "stdio");
-  assert.deepEqual(calls, ["ferrolex.restartLanguageServer"]);
+const RESTART = "ferrolex.restartLanguageServer";
+
+test("starts an stdio language client and wires the restart command", async () => {
+  const { clients, commands, context, events, started } = startWith({});
+  const languageClient = await started;
+
+  assert.equal(languageClient, clients[0]);
+  assert.equal(languageClient.id, "ferrolex");
+  assert.equal(languageClient.name, "Ferrolex Language Server");
+  assert.equal(languageClient.serverOptions.command, DEFAULT_COMMAND);
+  assert.equal(languageClient.serverOptions.transport, "stdio");
+  assert.deepEqual([...commands.keys()], [RESTART]);
   assert.equal(context.subscriptions.length, 2);
+  assert.deepEqual(events, [`start ${DEFAULT_COMMAND}`]);
+});
 
-  await restart();
-  assert.equal(languageClient.stops, 1);
-  assert.equal(languageClient.starts, 2);
+test("restart launches the current command with the current settings", async () => {
+  const values = { "lsp.command": "/old/ferrolex-lsp", "dictionary.words": ["before"] };
+  const { clients, commands, events, started } = startWith(values);
+  await started;
+
+  values["lsp.command"] = "/new/ferrolex-lsp";
+  values["dictionary.words"] = ["after"];
+  await commands.get(RESTART)();
+
+  assert.deepEqual(events, [
+    "start /old/ferrolex-lsp",
+    "dispose /old/ferrolex-lsp",
+    "start /new/ferrolex-lsp",
+  ]);
+  assert.deepEqual(clients[1].clientOptions.initializationOptions.ferrolex.words, ["after"]);
+});
+
+test("restart recovers after the configured command failed to start", async () => {
+  const values = { "lsp.command": "/missing" };
+  const { commands, events, started } = startWith(values, {
+    failingCommands: ["/missing"],
+    disposeError: new Error("Client is not running"),
+  });
+  await assert.rejects(started, /ENOENT/);
+
+  values["lsp.command"] = "/fixed";
+  await commands.get(RESTART)();
+  assert.deepEqual(events, ["start /missing", "dispose /missing", "start /fixed"]);
+});
+
+test("overlapping restarts run one after another", async () => {
+  const { clients, commands, events, started } = startWith({ "lsp.command": "server" });
+  const restart = commands.get(RESTART);
+  await Promise.all([started, restart(), restart()]);
+
+  assert.equal(clients.length, 3);
+  assert.deepEqual(events, [
+    "start server",
+    "dispose server",
+    "start server",
+    "dispose server",
+    "start server",
+  ]);
+});
+
+test("deactivation disposes the running client", async () => {
+  const { events, started } = startWith({ "lsp.command": "server" });
+  await started;
+  await deactivate();
+
+  assert.deepEqual(events, ["start server", "dispose server"]);
 });

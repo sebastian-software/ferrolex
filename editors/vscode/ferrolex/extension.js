@@ -51,23 +51,51 @@ function createClientOptions(vscode) {
 }
 
 async function startClient(context, vscode, LanguageClient, TransportKind) {
-  client = new LanguageClient(
-    "ferrolex",
-    "Ferrolex Language Server",
-    createServerOptions(vscode, TransportKind.stdio),
-    createClientOptions(vscode),
-  );
+  // A client keeps the executable and initialization options it was built with,
+  // so every launch builds a new one from the current settings.
+  async function launch() {
+    client = new LanguageClient(
+      "ferrolex",
+      "Ferrolex Language Server",
+      createServerOptions(vscode, TransportKind.stdio),
+      createClientOptions(vscode),
+    );
+    await client.start();
+    return client;
+  }
 
-  await client.start();
-  context.subscriptions.push({ dispose: () => void client?.stop() });
+  async function restart() {
+    await disposeClient();
+    await launch();
+  }
+
+  let pending = Promise.resolve();
+  // Registered before the first launch: when the configured command cannot
+  // start, correcting it and restarting must not need a window reload.
   context.subscriptions.push(
-    vscode.commands.registerCommand("ferrolex.restartLanguageServer", async () => {
-      await client.stop();
-      await client.start();
+    { dispose: () => void disposeClient() },
+    vscode.commands.registerCommand("ferrolex.restartLanguageServer", () => {
+      // Queue behind a restart in progress, whether or not that one succeeds.
+      pending = pending.then(restart, restart);
+      return pending;
     }),
   );
 
-  return client;
+  const started = launch();
+  pending = started;
+  return started;
+}
+
+async function disposeClient() {
+  const previous = client;
+  client = undefined;
+  try {
+    await previous?.dispose();
+  } catch {
+    // The client rejects when its server never started, crashed, or missed the
+    // shutdown timeout. It reports that itself, and none of it may keep a
+    // replacement from starting.
+  }
 }
 
 async function activate(context) {
@@ -77,8 +105,7 @@ async function activate(context) {
 }
 
 async function deactivate() {
-  await client?.stop();
-  client = undefined;
+  await disposeClient();
 }
 
 module.exports = {
