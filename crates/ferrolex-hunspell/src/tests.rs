@@ -293,6 +293,30 @@ fn retains_af_and_am_alias_metadata_through_the_runtime_cache() {
 }
 
 #[test]
+fn diagnoses_map_groups_with_a_missing_character_field() {
+    // A single-field line inside the counted section once indexed past its fields.
+    for group in ["MAP", "---"] {
+        let result = import(
+            "map.aff",
+            &format!("MAP 2\n{group}\nMAP aá\n"),
+            "map.dic",
+            "1\na\n",
+            ImportMode::Lenient,
+        )
+        .expect("a malformed MAP group is recoverable in lenient mode");
+
+        assert_eq!(result.ir().character_maps, ["aá"]);
+        let diagnostics = result
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.directive() == "MAP")
+            .collect::<Vec<_>>();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].line(), 2);
+    }
+}
+
+#[test]
 fn imports_key_and_map_for_suggestion_ranking_and_runtime_cache() {
     let result = import(
         "ranking.aff",

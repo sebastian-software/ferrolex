@@ -1013,8 +1013,7 @@ pub(crate) fn parse_character_maps(
             return;
         };
         let rule_fields = aff_fields(line);
-        let Some(group) = matches!(rule_fields.as_slice(), ["MAP", _]).then_some(rule_fields[1])
-        else {
+        let ["MAP", group] = *rule_fields.as_slice() else {
             parsed.diagnostics.push(diagnostic(
                 source,
                 index + 1,
