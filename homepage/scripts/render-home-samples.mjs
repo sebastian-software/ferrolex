@@ -14,7 +14,10 @@
  * - `pnpm sample:check` renders again and fails when the file no longer matches.
  * - `pnpm sample:pins` (part of `pnpm verify`, so CI) checks without rendering:
  *   ferrolex never downloads a dictionary in CI, so CI only proves that the
- *   committed file names the pinned release and commit and is well formed.
+ *   committed file names the pinned release and commit and is well formed. A
+ *   pin behind the current release is a warning: the release pull request
+ *   raises the version before its tag exists, so the samples can only follow
+ *   afterwards. Until then the homepage names the release it rendered with.
  *
  * Nobody edits the file by hand.
  */
@@ -55,8 +58,8 @@ const releases = JSON.parse(await readFile(repository(".release-please-manifest.
 const release = releases["."];
 if (pinned !== release) {
   const message = `Rendering with ferrolex ${pinned}; the current release is ${release}. Move the tags in homepage/samples/Cargo.toml to ferrolex-v${release}.`;
-  if (mode === "write") console.warn(message);
-  else assert.fail(message);
+  if (mode === "check") assert.fail(message);
+  console.warn(process.env.GITHUB_ACTIONS ? `::warning::${message}` : message);
 }
 const renderedWith = { ferrolex: pinned, tag, commit };
 
