@@ -154,15 +154,15 @@ the entire result. See [README themes](docs/readme-theme.md) for installation,
 CI, and the pre-push command. These pins and drift checks own README generation.
 
 Published subpackage READMEs retain compact, plain-Markdown family blocks.
-They use the pinned Ferramenta registry generator and require Node, pnpm, and
-network access:
+`scripts/readme-family.mjs` renders them from the pinned Ferramenta registry
+and requires Node and network access:
 
 ```sh
-scripts/generate-readme-family.sh
-scripts/generate-readme-family.sh --check
+node scripts/readme-family.mjs --write
+node scripts/readme-family.mjs --check
 ```
 
-Update `generator_ref` in the generator script to adopt a new family revision.
+Update `REGISTRY_COMMIT` in that script to adopt a new family revision.
 For the root README, update `mdtheme.yaml` and regenerate separately. Commit
 pins and outputs together. Never edit generated family text by hand.
 

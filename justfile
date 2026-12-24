@@ -34,12 +34,12 @@ gate: quick
 coverage:
     cargo +{{toolchain}} llvm-cov --workspace --all-features --fail-under-lines {{coverage_min_lines}}
 
-# Re-render the generated README surfaces. Needs pnpm and network access: the
+# Re-render the generated README surfaces. Needs Node.js and network access: the
 # family block comes from the pinned Ferramenta registry, so this stays out of
 # `gate`. See CONTRIBUTING.md#readme-family-block.
 readme:
     mise run readme:write
-    scripts/generate-readme-family.sh
+    node scripts/readme-family.mjs --write
     python3 scripts/mirror-readme-footer.py
 
 # Optional local smoke coverage; install cargo-fuzz for the pinned nightly first.

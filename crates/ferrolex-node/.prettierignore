@@ -9,6 +9,6 @@ index.js
 index.d.ts
 
 # Carries the generated Ferramenta family block, rendered by
-# scripts/generate-readme-family.sh and checked in CI. The generator is the only
+# scripts/readme-family.mjs and checked in CI. The generator is the only
 # writer of the block, and it does not emit oxfmt-formatted Markdown.
 README.md
