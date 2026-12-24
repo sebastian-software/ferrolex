@@ -78,20 +78,43 @@ test("does not forward malformed word-list settings", () => {
   assert.deepEqual(options.initializationOptions.ferrolex.ignoredWords, ["kept"]);
 });
 
+const State = { Stopped: 1, Running: 2, Starting: 3 };
+
 /** Starts the extension against a fake client; `values` can change between restarts. */
 function startWith(values, { failingCommands = [], hangingCommands = [], disposeGate } = {}) {
   const clients = [];
   const channels = [];
   const events = [];
   // Mirrors vscode-languageclient 9: a client whose server never started, or is
-  // still starting, rejects `dispose()` and keeps its diagnostics.
+  // still starting, rejects `dispose()` and keeps its diagnostics. A disposed
+  // client refuses further starts, but one already under way still completes.
   class FakeLanguageClient {
     constructor(id, name, serverOptions, clientOptions) {
       Object.assign(this, { id, name, serverOptions, clientOptions });
       clients.push(this);
     }
 
+    onDidChangeState(listener) {
+      this.listener = listener;
+    }
+
     async start() {
+      if (this.disposed) throw new Error("Client got disposed and can't be restarted.");
+      if (this.starting === undefined) {
+        this.starting = Promise.resolve().then(() => this.initialize());
+        this.listener({ newState: State.Starting });
+      }
+      return this.starting;
+    }
+
+    /** The server exits and the client restarts it, as the library does by default. */
+    crash() {
+      this.running = false;
+      this.starting = undefined;
+      this.start().catch(() => {});
+    }
+
+    async initialize() {
       events.push(`start ${this.serverOptions.command}`);
       this.diagnostics = { dispose: () => (this.diagnostics = undefined) };
       if (failingCommands.includes(this.serverOptions.command)) throw new Error("spawn ENOENT");
@@ -104,6 +127,7 @@ function startWith(values, { failingCommands = [], hangingCommands = [], dispose
     }
 
     async dispose() {
+      this.disposed = true;
       events.push(`dispose ${this.serverOptions.command}`);
       if (!this.running) throw new Error("Client is not running and can't be stopped.");
       await disposeGate;
@@ -129,7 +153,11 @@ function startWith(values, { failingCommands = [], hangingCommands = [], dispose
     },
   };
   const context = { subscriptions: [] };
-  const started = startClient(context, vscode, FakeLanguageClient, { stdio: "stdio" });
+  const started = startClient(context, vscode, {
+    LanguageClient: FakeLanguageClient,
+    State,
+    TransportKind: { stdio: "stdio" },
+  });
   return { channels, clients, commands, context, events, started };
 }
 
@@ -273,4 +301,42 @@ test("a server that never answers blocks neither a restart nor deactivation", as
   await elapse();
   await deactivated;
   assert.deepEqual(events.slice(5), ["dispose /fixed", "start /hanging", "dispose /hanging"]);
+});
+
+test("an automatic restart that outlives its client leaves one server running", async () => {
+  const values = { "lsp.command": "/old" };
+  const hangingCommands = [];
+  const { clients, commands, events, started } = startWith(values, { hangingCommands });
+  await started;
+
+  hangingCommands.push("/old");
+  clients[0].crash();
+  await new Promise(setImmediate);
+  values["lsp.command"] = "/new";
+  await commands.get(RESTART)();
+  clients[0].answer();
+  await new Promise(setImmediate);
+
+  assert.deepEqual(
+    clients.map((client) => client.running),
+    [false, true],
+  );
+  assert.deepEqual(events, [
+    "start /old",
+    "start /old",
+    "dispose /old",
+    "start /new",
+    "dispose /old",
+  ]);
+});
+
+test("an automatic restart keeps the current client", async () => {
+  const { clients, events, started } = startWith({ "lsp.command": "server" });
+  await started;
+
+  clients[0].crash();
+  await new Promise(setImmediate);
+
+  assert.equal(clients[0].running, true);
+  assert.deepEqual(events, ["start server", "start server"]);
 });

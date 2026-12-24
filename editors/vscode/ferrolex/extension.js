@@ -55,7 +55,7 @@ function createClientOptions(vscode, outputChannel) {
   };
 }
 
-async function startClient(context, vscode, LanguageClient, TransportKind) {
+async function startClient(context, vscode, { LanguageClient, State, TransportKind }) {
   // Shared by every client: a client that failed to start never disposes a
   // channel of its own.
   const outputChannel = vscode.window.createOutputChannel(SERVER_NAME);
@@ -75,28 +75,38 @@ async function startClient(context, vscode, LanguageClient, TransportKind) {
       createClientOptions(vscode, outputChannel),
     );
     client = launched;
-    const start = launched.start();
-    if (!(await settledOrSuperseded(start))) {
-      // `dispose()` cannot stop a client that is still starting. Should this
-      // one come up after all, it must not run next to its replacement.
-      start.then(() => launched.dispose()).catch(() => {});
-    }
+    disposeIfReplacedWhileStarting(launched);
+    await settledOrSuperseded(launched.start());
     return launched;
+  }
+
+  // `dispose()` cannot stop a client that is still starting, whether for the
+  // first time or because the client restarts a crashed server on its own.
+  // Should a replaced client come up after all, it must not keep running.
+  function disposeIfReplacedWhileStarting(launched) {
+    launched.onDidChangeState(({ newState }) => {
+      if (newState !== State.Starting) return;
+      // While a start is under way, `start()` returns that start's promise. The
+      // launch and the client itself report a failure.
+      launched
+        .start()
+        .then(() => (client === launched ? undefined : launched.dispose()))
+        .catch(() => {});
+    });
   }
 
   // The client waits for the server's `initialize` response without a limit, so
   // a command that never answers must not block the operations behind it.
-  // Resolves to whether the launch finished.
   async function settledOrSuperseded(start) {
     let timer;
     const superseded = new Promise((resolve) => {
       onWaiting = () => {
-        timer ??= setTimeout(resolve, SUPERSEDED_LAUNCH_GRACE_MS, false);
+        timer ??= setTimeout(resolve, SUPERSEDED_LAUNCH_GRACE_MS);
       };
     });
     if (waiting > 0) onWaiting();
     try {
-      return await Promise.race([start.then(() => true), superseded]);
+      await Promise.race([start, superseded]);
     } finally {
       onWaiting = () => {};
       clearTimeout(timer);
@@ -152,8 +162,7 @@ async function startClient(context, vscode, LanguageClient, TransportKind) {
 
 async function activate(context) {
   const vscode = require("vscode");
-  const { LanguageClient, TransportKind } = require("vscode-languageclient/node");
-  return startClient(context, vscode, LanguageClient, TransportKind);
+  return startClient(context, vscode, require("vscode-languageclient/node"));
 }
 
 async function deactivate() {
