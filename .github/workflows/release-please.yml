@@ -126,11 +126,6 @@ jobs:
             rust-target: aarch64-apple-darwin
             platform-id: darwin-arm64
             cross-compile: false
-          - label: macOS x64
-            os: macos-15-intel
-            rust-target: x86_64-apple-darwin
-            platform-id: darwin-x64
-            cross-compile: false
           - label: Linux arm64 glibc
             os: ubuntu-24.04-arm
             rust-target: aarch64-unknown-linux-gnu
@@ -241,7 +236,7 @@ jobs:
         working-directory: crates/ferrolex-node
         run: |
           for platform_id in \
-            darwin-arm64 darwin-x64 \
+            darwin-arm64 \
             linux-arm64-gnu linux-arm64-musl linux-x64-gnu linux-x64-musl \
             win32-arm64-msvc win32-x64-msvc; do
             test -s "npm/$platform_id/package.json"
@@ -252,7 +247,7 @@ jobs:
         working-directory: crates/ferrolex-node
         run: |
           for platform_id in \
-            darwin-arm64 darwin-x64 \
+            darwin-arm64 \
             linux-arm64-gnu linux-arm64-musl linux-x64-gnu linux-x64-musl \
             win32-arm64-msvc win32-x64-msvc; do
             npm publish "./npm/$platform_id" --access public --provenance

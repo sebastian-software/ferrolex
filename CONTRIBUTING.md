@@ -34,7 +34,7 @@ Publishing is resumable: the script skips an exact crate version already on
 crates.io and waits for every upload to reach Cargo's index before continuing.
 If the crate publish job fails, rerun it on the same tag. To retry dispatch,
 select that tag as the workflow ref and enter it in the `tag` input.
-The release workflow builds the eight declared Node.js platform packages,
+The release workflow builds the seven declared Node.js platform packages,
 publishes them with npm Trusted Publishing, and publishes `@ferrolex/node`
 last. Configure the exact `release-please.yml` workflow as a trusted publisher
 for the root package and every `@ferrolex/node-*` package before the first npm

@@ -21,11 +21,6 @@
         {
           "type": "json",
           "path": "crates/ferrolex-node/package.json",
-          "jsonpath": "$['optionalDependencies']['@ferrolex/node-darwin-x64']"
-        },
-        {
-          "type": "json",
-          "path": "crates/ferrolex-node/package.json",
           "jsonpath": "$['optionalDependencies']['@ferrolex/node-linux-arm64-gnu']"
         },
         {
@@ -67,11 +62,6 @@
           "type": "json",
           "path": "crates/ferrolex-node/package-lock.json",
           "jsonpath": "$['packages']['']['optionalDependencies']['@ferrolex/node-darwin-arm64']"
-        },
-        {
-          "type": "json",
-          "path": "crates/ferrolex-node/package-lock.json",
-          "jsonpath": "$['packages']['']['optionalDependencies']['@ferrolex/node-darwin-x64']"
         },
         {
           "type": "json",
