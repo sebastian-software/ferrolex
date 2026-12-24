@@ -5,6 +5,8 @@ const DEFAULT_COMMAND = "ferrolex-lsp";
 const SERVER_NAME = "Ferrolex Language Server";
 /** How long a launch may still take once a restart or the shutdown waits for it. */
 const SUPERSEDED_LAUNCH_GRACE_MS = 1000;
+/** Pause between attempts to stop a replaced client that is still starting. */
+const STOP_RETRY_MS = 1000;
 
 /** Stops the running server for good; set while the extension is active. */
 let shutDown;
@@ -75,24 +77,8 @@ async function startClient(context, vscode, { LanguageClient, State, TransportKi
       createClientOptions(vscode, outputChannel),
     );
     client = launched;
-    disposeIfReplacedWhileStarting(launched);
     await settledOrSuperseded(launched.start());
     return launched;
-  }
-
-  // `dispose()` cannot stop a client that is still starting, whether for the
-  // first time or because the client restarts a crashed server on its own.
-  // Should a replaced client come up after all, it must not keep running.
-  function disposeIfReplacedWhileStarting(launched) {
-    launched.onDidChangeState(({ newState }) => {
-      if (newState !== State.Starting) return;
-      // While a start is under way, `start()` returns that start's promise. The
-      // launch and the client itself report a failure.
-      launched
-        .start()
-        .then(() => (client === launched ? undefined : launched.dispose()))
-        .catch(() => {});
-    });
   }
 
   // The client waits for the server's `initialize` response without a limit, so
@@ -124,6 +110,17 @@ async function startClient(context, vscode, { LanguageClient, State, TransportKi
       // itself, and none of it may keep a replacement from starting. It can
       // leave its diagnostics behind, though.
       previous.diagnostics?.dispose();
+      void stopOnceStarted(previous);
+    }
+  }
+
+  // While a client is starting, for the first time or to recover from a crash,
+  // `dispose()` only ends a server process that exists already. Try again until
+  // the start is over, so that a process spawned later doesn't survive.
+  async function stopOnceStarted(replaced) {
+    while (replaced.state === State.Starting) {
+      await new Promise((resolve) => setTimeout(resolve, STOP_RETRY_MS));
+      await replaced.dispose().catch(() => {});
     }
   }
 

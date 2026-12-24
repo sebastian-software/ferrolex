@@ -85,54 +85,44 @@ function startWith(values, { failingCommands = [], hangingCommands = [], dispose
   const clients = [];
   const channels = [];
   const events = [];
-  // Mirrors vscode-languageclient 9: a client whose server never started, or is
-  // still starting, rejects `dispose()` and keeps its diagnostics. A disposed
-  // client refuses further starts, but one already under way still completes.
+  // Mirrors vscode-languageclient 9: `dispose()` rejects and keeps the
+  // diagnostics unless the client is running. During a start it still ends the
+  // server process, but only one that has been spawned.
   class FakeLanguageClient {
     constructor(id, name, serverOptions, clientOptions) {
-      Object.assign(this, { id, name, serverOptions, clientOptions });
+      Object.assign(this, { id, name, serverOptions, clientOptions, state: State.Stopped });
       clients.push(this);
     }
 
-    onDidChangeState(listener) {
-      this.listener = listener;
-    }
-
-    async start() {
-      if (this.disposed) throw new Error("Client got disposed and can't be restarted.");
-      if (this.starting === undefined) {
-        this.starting = Promise.resolve().then(() => this.initialize());
-        this.listener({ newState: State.Starting });
-      }
-      return this.starting;
-    }
-
-    /** The server exits and the client restarts it, as the library does by default. */
-    crash() {
-      this.running = false;
-      this.starting = undefined;
-      this.start().catch(() => {});
-    }
-
-    async initialize() {
-      events.push(`start ${this.serverOptions.command}`);
+    async start(spawnGate) {
+      const { command } = this.serverOptions;
+      events.push(`start ${command}`);
+      this.state = State.Starting;
       this.diagnostics = { dispose: () => (this.diagnostics = undefined) };
-      if (failingCommands.includes(this.serverOptions.command)) throw new Error("spawn ENOENT");
-      if (hangingCommands.includes(this.serverOptions.command)) {
-        await new Promise((resolve) => {
-          this.answer = resolve;
-        });
+      await spawnGate;
+      if (failingCommands.includes(command)) {
+        this.state = State.Stopped;
+        throw new Error("spawn ENOENT");
       }
-      this.running = true;
+      this.process = true;
+      if (hangingCommands.includes(command)) await new Promise(() => {});
+      this.state = State.Running;
     }
 
     async dispose() {
-      this.disposed = true;
       events.push(`dispose ${this.serverOptions.command}`);
-      if (!this.running) throw new Error("Client is not running and can't be stopped.");
+      if (this.state !== State.Running) {
+        if (this.process) this.exit();
+        throw new Error("Client is not running and can't be stopped.");
+      }
       await disposeGate;
-      this.running = false;
+      this.exit();
       this.diagnostics = undefined;
+    }
+
+    exit() {
+      this.process = false;
+      this.state = State.Stopped;
     }
   }
 
@@ -260,24 +250,26 @@ test("deactivation during a restart leaves no server running", async () => {
   await Promise.all([restarted, deactivated]);
 
   assert.deepEqual(events, ["start server", "dispose server"]);
-  assert.equal(clients[0].running, false);
+  assert.equal(clients[0].process, false);
 });
+
+/** Lets pending work settle, then moves the mocked clock on by one second. */
+async function elapse(t) {
+  await new Promise(setImmediate);
+  t.mock.timers.tick(1000);
+  await new Promise(setImmediate);
+}
 
 test("a server that never answers blocks neither a restart nor deactivation", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const elapse = async () => {
-    await new Promise(setImmediate);
-    t.mock.timers.tick(1000);
-  };
   const values = { "lsp.command": "/hanging" };
   const { clients, commands, events } = startWith(values, { hangingCommands: ["/hanging"] });
 
   const stillHanging = commands.get(RESTART)();
-  await elapse();
-  await new Promise(setImmediate);
+  await elapse(t);
   values["lsp.command"] = "/fixed";
   const fixed = commands.get(RESTART)();
-  await elapse();
+  await elapse(t);
   await Promise.all([stillHanging, fixed]);
   assert.deepEqual(events, [
     "start /hanging",
@@ -286,57 +278,52 @@ test("a server that never answers blocks neither a restart nor deactivation", as
     "dispose /hanging",
     "start /fixed",
   ]);
-  assert.equal(clients[2].running, true);
-
-  clients[0].answer();
-  await new Promise(setImmediate);
-  assert.equal(clients[0].running, false, "a late answer does not revive a replaced client");
-  assert.equal(clients[2].running, true);
-  assert.equal(events.pop(), "dispose /hanging");
+  assert.deepEqual(
+    clients.map((client) => client.process),
+    [false, false, true],
+  );
 
   values["lsp.command"] = "/hanging";
   void commands.get(RESTART)();
   await new Promise(setImmediate);
   const deactivated = deactivate();
-  await elapse();
+  await elapse(t);
   await deactivated;
   assert.deepEqual(events.slice(5), ["dispose /fixed", "start /hanging", "dispose /hanging"]);
 });
 
-test("an automatic restart that outlives its client leaves one server running", async () => {
-  const values = { "lsp.command": "/old" };
-  const hangingCommands = [];
-  const { clients, commands, events, started } = startWith(values, { hangingCommands });
-  await started;
+for (const [behavior, hangingCommands] of [
+  ["answers", []],
+  ["never answers", ["/old"]],
+]) {
+  test(`a replaced client is stopped when its late server ${behavior}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const values = { "lsp.command": "/old" };
+    const hanging = [];
+    const { clients, commands, started } = startWith(values, { hangingCommands: hanging });
+    await started;
 
-  hangingCommands.push("/old");
-  clients[0].crash();
-  await new Promise(setImmediate);
-  values["lsp.command"] = "/new";
-  await commands.get(RESTART)();
-  clients[0].answer();
-  await new Promise(setImmediate);
+    // The server crashes. The client starts it again on its own, but the
+    // process doesn't exist yet when the user restarts.
+    hanging.push(...hangingCommands);
+    let spawn;
+    clients[0].exit();
+    void clients[0].start(
+      new Promise((resolve) => {
+        spawn = resolve;
+      }),
+    );
+    values["lsp.command"] = "/new";
+    await commands.get(RESTART)();
+    await elapse(t);
+    spawn();
+    await new Promise(setImmediate);
+    assert.equal(clients[0].process, true);
 
-  assert.deepEqual(
-    clients.map((client) => client.running),
-    [false, true],
-  );
-  assert.deepEqual(events, [
-    "start /old",
-    "start /old",
-    "dispose /old",
-    "start /new",
-    "dispose /old",
-  ]);
-});
-
-test("an automatic restart keeps the current client", async () => {
-  const { clients, events, started } = startWith({ "lsp.command": "server" });
-  await started;
-
-  clients[0].crash();
-  await new Promise(setImmediate);
-
-  assert.equal(clients[0].running, true);
-  assert.deepEqual(events, ["start server", "start server"]);
-});
+    await elapse(t);
+    assert.deepEqual(
+      clients.map((client) => client.process),
+      [false, true],
+    );
+  });
+}
