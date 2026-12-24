@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-08-13
-- Last updated: 2026-09-06
+- Last updated: 2026-12-24
 - Deciders: ferrolex maintainers
 
 ## Context
@@ -24,11 +24,13 @@ Node.js is the only selected direct non-Rust integration. Its API mirrors the
 Rust engine's dictionary, checking, suggestion, and managed-acquisition model.
 `@ferrolex/node` is the selected package, with `sebastian-software` as the
 repository and release owner. The package names are fixed before publication:
-`@ferrolex/node` plus the eight platform packages for Linux glibc/musl,
-macOS, and Windows listed in [the binding contract](../bindings.md). Its
+`@ferrolex/node` plus the seven platform packages for Linux glibc/musl,
+macOS on Apple silicon, and Windows listed in
+[the binding contract](../bindings.md). macOS on Intel is not a target, in line
+with the sibling ferromark package. Its
 checked-in TypeScript declarations, supported prebuilt matrix, and clean-install
 verification are release gates. The release workflow uses npm Trusted
-Publishing; publication remains blocked until all nine npm package publishers
+Publishing; publication remains blocked until all eight npm package publishers
 are configured for the exact workflow.
 
 The C ABI and Python packages are retained only as evaluation prototypes. The

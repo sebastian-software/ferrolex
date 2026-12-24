@@ -10,8 +10,8 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/ferrolex-node-package.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
 case "$(node -p 'process.platform + ":" + process.arch')" in
-  darwin:arm64|darwin:x64)
-    suffix="darwin-$(node -p 'process.arch')"
+  darwin:arm64)
+    suffix="darwin-arm64"
     platform_directory="$suffix"
     ;;
   linux:x64|linux:arm64)

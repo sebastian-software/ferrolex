@@ -60,12 +60,12 @@ The package publishes one optional native package for every declared target:
 | `x86_64-unknown-linux-musl` | `@ferrolex/node-linux-x64-musl` | Build-only |
 | `aarch64-unknown-linux-musl` | `@ferrolex/node-linux-arm64-musl` | Build-only |
 | `aarch64-apple-darwin` | `@ferrolex/node-darwin-arm64` | Node.js 24 |
-| `x86_64-apple-darwin` | `@ferrolex/node-darwin-x64` | Node.js 24 |
 | `x86_64-pc-windows-msvc` | `@ferrolex/node-win32-x64-msvc` | Node.js 24 |
 | `aarch64-pc-windows-msvc` | `@ferrolex/node-win32-arm64-msvc` | Node.js 24 |
 
-Other CPU, operating-system, and libc combinations are unsupported until they
-have a named maintainer and the same build, runtime, and clean-install gates.
+Other CPU, operating-system, and libc combinations, including macOS on Intel,
+are unsupported until they have a named maintainer and the same build, runtime,
+and clean-install gates.
 The root package pins every optional native package to the exact workspace
 version; no consumer compiler is required.
 

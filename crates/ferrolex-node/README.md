@@ -18,8 +18,8 @@ load a validated standalone runtime artifact with
 `SpellChecker.fromRuntimeArtifactBytes(buffer)`. Dictionary data is never
 bundled; callers always select its source files or cache directory.
 
-Supported prebuilt targets cover Linux x64/arm64 glibc and musl, macOS arm64
-and x64, and Windows x64 and arm64. The release workflow builds the musl
+Supported prebuilt targets cover Linux x64/arm64 glibc and musl, macOS arm64,
+and Windows x64 and arm64. The release workflow builds the musl
 variants without runtime execution on a glibc runner.
 Node.js 22.13 or newer is required.
 

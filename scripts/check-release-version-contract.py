@@ -47,7 +47,6 @@ def main() -> int:
 
     node_platform_packages = {
         "@ferrolex/node-darwin-arm64",
-        "@ferrolex/node-darwin-x64",
         "@ferrolex/node-linux-arm64-gnu",
         "@ferrolex/node-linux-arm64-musl",
         "@ferrolex/node-linux-x64-gnu",
