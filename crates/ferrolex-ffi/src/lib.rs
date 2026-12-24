@@ -237,7 +237,7 @@ mod c_abi {
             let mut result = ptr::null_mut();
             assert_eq!(
                 unsafe {
-                    ferrolex_checker_create_from_utf8(words.as_ptr(), words.len(), &mut result)
+                    ferrolex_checker_create_from_utf8(words.as_ptr(), words.len(), &raw mut result)
                 },
                 FerrolexStatus::Ok
             );
@@ -255,18 +255,18 @@ mod c_abi {
                         checker,
                         "Straße".as_ptr(),
                         "Straße".len(),
-                        &mut is_correct,
+                        &raw mut is_correct,
                     )
                 },
                 FerrolexStatus::Ok
             );
             assert_eq!(is_correct, 1);
             assert_eq!(
-                unsafe { ferrolex_checker_check(checker, [0xff].as_ptr(), 1, &mut is_correct) },
+                unsafe { ferrolex_checker_check(checker, [0xff].as_ptr(), 1, &raw mut is_correct) },
                 FerrolexStatus::InvalidUtf8
             );
             assert_eq!(
-                unsafe { ferrolex_checker_check(checker, ptr::null(), 1, &mut is_correct) },
+                unsafe { ferrolex_checker_check(checker, ptr::null(), 1, &raw mut is_correct) },
                 FerrolexStatus::NullPointer
             );
 
@@ -281,7 +281,7 @@ mod c_abi {
 
             assert_eq!(
                 unsafe {
-                    ferrolex_checker_check(checker, word.as_ptr(), word.len(), &mut is_correct)
+                    ferrolex_checker_check(checker, word.as_ptr(), word.len(), &raw mut is_correct)
                 },
                 FerrolexStatus::Ok
             );
@@ -304,8 +304,8 @@ mod c_abi {
                         b"ferolex".len(),
                         ptr::null_mut(),
                         0,
-                        &mut required,
-                        &mut count,
+                        &raw mut required,
+                        &raw mut count,
                     )
                 },
                 FerrolexStatus::BufferTooSmall
@@ -320,8 +320,8 @@ mod c_abi {
                         b"ferolex".len(),
                         buffer.as_mut_ptr(),
                         buffer.len(),
-                        &mut required,
-                        &mut count,
+                        &raw mut required,
+                        &raw mut count,
                     )
                 },
                 FerrolexStatus::Ok
