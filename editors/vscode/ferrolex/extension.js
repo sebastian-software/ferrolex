@@ -64,7 +64,7 @@ async function startClient(context, vscode, { LanguageClient, State, TransportKi
   let client;
   let closing = false;
   let waiting = 0;
-  let onWaiting = () => {};
+  let onWaiting;
 
   // A client keeps the executable and initialization options it was built with,
   // so every launch builds a new one from the current settings.
@@ -94,7 +94,7 @@ async function startClient(context, vscode, { LanguageClient, State, TransportKi
     try {
       await Promise.race([start, superseded]);
     } finally {
-      onWaiting = () => {};
+      onWaiting = undefined;
       clearTimeout(timer);
     }
   }
@@ -138,7 +138,7 @@ async function startClient(context, vscode, { LanguageClient, State, TransportKi
       return operation();
     };
     waiting += 1;
-    onWaiting();
+    onWaiting?.();
     pending = pending.then(run, run);
     return pending;
   }

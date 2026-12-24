@@ -29,13 +29,18 @@
     "build": "node scripts/build-platform.mjs",
     "build:debug": "napi build --platform -- --locked",
     "create-npm-dirs": "napi create-npm-dirs && node scripts/prepare-package.mjs",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check .",
+    "lint": "oxlint",
     "postbuild": "node scripts/normalize-loader.mjs",
     "postbuild:debug": "node scripts/normalize-loader.mjs",
     "prepack": "node scripts/normalize-loader.mjs && node scripts/prepare-package.mjs",
     "test": "node --test test/*.test.js"
   },
   "devDependencies": {
-    "@napi-rs/cli": "3.9.0"
+    "@napi-rs/cli": "3.9.0",
+    "oxfmt": "^0.70.0",
+    "oxlint": "^1.85.0"
   },
   "optionalDependencies": {
     "@ferrolex/node-darwin-arm64": "0.4.0",

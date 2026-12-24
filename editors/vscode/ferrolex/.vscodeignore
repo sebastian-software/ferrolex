@@ -2,7 +2,5 @@ test/
 package-lock.json
 *.vsix
 .oxfmtrc.json
+.oxlintrc.json
 cspell.json
-eslint.config.ts
-oxlint.config.ts
-tsconfig.json

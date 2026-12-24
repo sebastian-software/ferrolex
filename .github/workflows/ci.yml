@@ -334,6 +334,8 @@ jobs:
           cache: npm
           cache-dependency-path: crates/ferrolex-node/package-lock.json
       - run: npm ci --prefix crates/ferrolex-node --ignore-scripts
+      - run: npm run format:check --prefix crates/ferrolex-node
+      - run: npm run lint --prefix crates/ferrolex-node
       - run: npm run build --prefix crates/ferrolex-node
       - run: git diff --exit-code -- crates/ferrolex-node/index.js crates/ferrolex-node/index.d.ts
       - run: npm test --prefix crates/ferrolex-node
