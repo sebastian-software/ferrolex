@@ -3,6 +3,8 @@
 const CONFIGURATION_SECTION = "ferrolex";
 const DEFAULT_COMMAND = "ferrolex-lsp";
 const SERVER_NAME = "Ferrolex Language Server";
+/** How long a launch may still take once a restart or the shutdown waits for it. */
+const SUPERSEDED_LAUNCH_GRACE_MS = 1000;
 
 /** Stops the running server for good; set while the extension is active. */
 let shutDown;
@@ -59,6 +61,8 @@ async function startClient(context, vscode, LanguageClient, TransportKind) {
   const outputChannel = vscode.window.createOutputChannel(SERVER_NAME);
   let client;
   let closing = false;
+  let waiting = 0;
+  let onWaiting = () => {};
 
   // A client keeps the executable and initialization options it was built with,
   // so every launch builds a new one from the current settings.
@@ -70,8 +74,26 @@ async function startClient(context, vscode, LanguageClient, TransportKind) {
       createServerOptions(vscode, TransportKind.stdio),
       createClientOptions(vscode, outputChannel),
     );
-    await client.start();
+    await settledOrSuperseded(client.start());
     return client;
+  }
+
+  // The client waits for the server's `initialize` response without a limit, so
+  // a command that never answers must not block the operations behind it.
+  async function settledOrSuperseded(start) {
+    let timer;
+    const superseded = new Promise((resolve) => {
+      onWaiting = () => {
+        timer ??= setTimeout(resolve, SUPERSEDED_LAUNCH_GRACE_MS);
+      };
+    });
+    if (waiting > 0) onWaiting();
+    try {
+      await Promise.race([start, superseded]);
+    } finally {
+      onWaiting = () => {};
+      clearTimeout(timer);
+    }
   }
 
   async function disposeClient() {
@@ -81,8 +103,9 @@ async function startClient(context, vscode, LanguageClient, TransportKind) {
       await previous?.dispose();
     } catch {
       // The client rejects when its server never started, crashed, or missed
-      // the shutdown timeout. It reports that itself, and none of it may keep a
-      // replacement from starting. It can leave its diagnostics behind, though.
+      // the shutdown timeout. It ends the process and reports the problem
+      // itself, and none of it may keep a replacement from starting. It can
+      // leave its diagnostics behind, though.
       previous.diagnostics?.dispose();
     }
   }
@@ -96,7 +119,13 @@ async function startClient(context, vscode, LanguageClient, TransportKind) {
   // succeeded.
   let pending = Promise.resolve();
   function enqueue(operation) {
-    pending = pending.then(operation, operation);
+    const run = () => {
+      waiting -= 1;
+      return operation();
+    };
+    waiting += 1;
+    onWaiting();
+    pending = pending.then(run, run);
     return pending;
   }
 

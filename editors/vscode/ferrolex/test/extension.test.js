@@ -79,12 +79,12 @@ test("does not forward malformed word-list settings", () => {
 });
 
 /** Starts the extension against a fake client; `values` can change between restarts. */
-function startWith(values, { failingCommands = [], disposeGate } = {}) {
+function startWith(values, { failingCommands = [], hangingCommands = [], disposeGate } = {}) {
   const clients = [];
   const channels = [];
   const events = [];
-  // Mirrors vscode-languageclient 9: a client whose server never started
-  // rejects `dispose()` and keeps its diagnostics.
+  // Mirrors vscode-languageclient 9: a client whose server never started, or is
+  // still starting, rejects `dispose()` and keeps its diagnostics.
   class FakeLanguageClient {
     constructor(id, name, serverOptions, clientOptions) {
       Object.assign(this, { id, name, serverOptions, clientOptions });
@@ -95,6 +95,7 @@ function startWith(values, { failingCommands = [], disposeGate } = {}) {
       events.push(`start ${this.serverOptions.command}`);
       this.diagnostics = { dispose: () => (this.diagnostics = undefined) };
       if (failingCommands.includes(this.serverOptions.command)) throw new Error("spawn ENOENT");
+      if (hangingCommands.includes(this.serverOptions.command)) await new Promise(() => {});
       this.running = true;
     }
 
@@ -228,4 +229,38 @@ test("deactivation during a restart leaves no server running", async () => {
 
   assert.deepEqual(events, ["start server", "dispose server"]);
   assert.equal(clients[0].running, false);
+});
+
+test("a server that never answers blocks neither a restart nor deactivation", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const elapse = async () => {
+    await new Promise(setImmediate);
+    t.mock.timers.tick(1000);
+  };
+  const values = { "lsp.command": "/hanging" };
+  const { clients, commands, events } = startWith(values, { hangingCommands: ["/hanging"] });
+
+  const stillHanging = commands.get(RESTART)();
+  await elapse();
+  await new Promise(setImmediate);
+  values["lsp.command"] = "/fixed";
+  const fixed = commands.get(RESTART)();
+  await elapse();
+  await Promise.all([stillHanging, fixed]);
+  assert.deepEqual(events, [
+    "start /hanging",
+    "dispose /hanging",
+    "start /hanging",
+    "dispose /hanging",
+    "start /fixed",
+  ]);
+  assert.equal(clients[2].running, true);
+
+  values["lsp.command"] = "/hanging";
+  void commands.get(RESTART)();
+  await new Promise(setImmediate);
+  const deactivated = deactivate();
+  await elapse();
+  await deactivated;
+  assert.deepEqual(events.slice(5), ["dispose /fixed", "start /hanging", "dispose /hanging"]);
 });
