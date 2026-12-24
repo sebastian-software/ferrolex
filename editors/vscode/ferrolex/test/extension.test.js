@@ -53,7 +53,8 @@ test("maps VS Code settings into LSP initialization and stdio options", () => {
     args: [],
     transport: "stdio",
   });
-  assert.deepEqual(createClientOptions(vscode), {
+  const outputChannel = {};
+  assert.deepEqual(createClientOptions(vscode, outputChannel), {
     documentSelector: [{ scheme: "file" }, { scheme: "untitled" }],
     initializationOptions: {
       ferrolex: {
@@ -63,6 +64,7 @@ test("maps VS Code settings into LSP initialization and stdio options", () => {
         userDictionaryPath: "/tmp/ferrolex-words.txt",
       },
     },
+    outputChannel,
     synchronize: { configurationSection: "ferrolex" },
   });
 });
@@ -77,9 +79,12 @@ test("does not forward malformed word-list settings", () => {
 });
 
 /** Starts the extension against a fake client; `values` can change between restarts. */
-function startWith(values, { failingCommands = [], disposeError } = {}) {
+function startWith(values, { failingCommands = [], disposeGate } = {}) {
   const clients = [];
+  const channels = [];
   const events = [];
+  // Mirrors vscode-languageclient 9: a client whose server never started
+  // rejects `dispose()` and keeps its diagnostics.
   class FakeLanguageClient {
     constructor(id, name, serverOptions, clientOptions) {
       Object.assign(this, { id, name, serverOptions, clientOptions });
@@ -88,18 +93,29 @@ function startWith(values, { failingCommands = [], disposeError } = {}) {
 
     async start() {
       events.push(`start ${this.serverOptions.command}`);
+      this.diagnostics = { dispose: () => (this.diagnostics = undefined) };
       if (failingCommands.includes(this.serverOptions.command)) throw new Error("spawn ENOENT");
+      this.running = true;
     }
 
     async dispose() {
       events.push(`dispose ${this.serverOptions.command}`);
-      if (disposeError) throw disposeError;
+      if (!this.running) throw new Error("Client is not running and can't be stopped.");
+      await disposeGate;
+      this.running = false;
+      this.diagnostics = undefined;
     }
   }
 
   const commands = new Map();
   const vscode = {
     ...vscodeWith(values),
+    window: {
+      createOutputChannel(name) {
+        channels.push(name);
+        return { dispose() {} };
+      },
+    },
     commands: {
       registerCommand(command, handler) {
         commands.set(command, handler);
@@ -109,7 +125,7 @@ function startWith(values, { failingCommands = [], disposeError } = {}) {
   };
   const context = { subscriptions: [] };
   const started = startClient(context, vscode, FakeLanguageClient, { stdio: "stdio" });
-  return { clients, commands, context, events, started };
+  return { channels, clients, commands, context, events, started };
 }
 
 const RESTART = "ferrolex.restartLanguageServer";
@@ -147,15 +163,27 @@ test("restart launches the current command with the current settings", async () 
 
 test("restart recovers after the configured command failed to start", async () => {
   const values = { "lsp.command": "/missing" };
-  const { commands, events, started } = startWith(values, {
+  const { channels, clients, commands, events, started } = startWith(values, {
     failingCommands: ["/missing"],
-    disposeError: new Error("Client is not running"),
   });
   await assert.rejects(started, /ENOENT/);
+  await assert.rejects(commands.get(RESTART)(), /ENOENT/);
 
   values["lsp.command"] = "/fixed";
   await commands.get(RESTART)();
-  assert.deepEqual(events, ["start /missing", "dispose /missing", "start /fixed"]);
+  assert.deepEqual(events, [
+    "start /missing",
+    "dispose /missing",
+    "start /missing",
+    "dispose /missing",
+    "start /fixed",
+  ]);
+  assert.deepEqual(channels, ["Ferrolex Language Server"], "retries share one output channel");
+  assert.deepEqual(
+    clients.map((client) => client.diagnostics !== undefined),
+    [false, false, true],
+    "failed clients keep no diagnostics",
+  );
 });
 
 test("overlapping restarts run one after another", async () => {
@@ -179,4 +207,25 @@ test("deactivation disposes the running client", async () => {
   await deactivate();
 
   assert.deepEqual(events, ["start server", "dispose server"]);
+});
+
+test("deactivation during a restart leaves no server running", async () => {
+  let finishDisposal;
+  const disposeGate = new Promise((resolve) => {
+    finishDisposal = resolve;
+  });
+  const { clients, commands, events, started } = startWith(
+    { "lsp.command": "server" },
+    { disposeGate },
+  );
+  await started;
+
+  const restarted = commands.get(RESTART)();
+  await new Promise(setImmediate);
+  const deactivated = deactivate();
+  finishDisposal();
+  await Promise.all([restarted, deactivated]);
+
+  assert.deepEqual(events, ["start server", "dispose server"]);
+  assert.equal(clients[0].running, false);
 });

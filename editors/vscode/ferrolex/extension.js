@@ -2,8 +2,10 @@
 
 const CONFIGURATION_SECTION = "ferrolex";
 const DEFAULT_COMMAND = "ferrolex-lsp";
+const SERVER_NAME = "Ferrolex Language Server";
 
-let client;
+/** Stops the running server for good; set while the extension is active. */
+let shutDown;
 
 function stringList(value) {
   return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
@@ -30,7 +32,7 @@ function createServerOptions(vscode, transport) {
   return { command, args: [], transport };
 }
 
-function createClientOptions(vscode) {
+function createClientOptions(vscode, outputChannel) {
   const settings = readSettings(vscode);
   return {
     documentSelector: [{ scheme: "file" }, { scheme: "untitled" }],
@@ -44,6 +46,7 @@ function createClientOptions(vscode) {
           : { userDictionaryPath: settings.userDictionaryPath }),
       },
     },
+    outputChannel,
     synchronize: {
       configurationSection: CONFIGURATION_SECTION,
     },
@@ -51,17 +54,37 @@ function createClientOptions(vscode) {
 }
 
 async function startClient(context, vscode, LanguageClient, TransportKind) {
+  // Shared by every client: a client that failed to start never disposes a
+  // channel of its own.
+  const outputChannel = vscode.window.createOutputChannel(SERVER_NAME);
+  let client;
+  let closing = false;
+
   // A client keeps the executable and initialization options it was built with,
   // so every launch builds a new one from the current settings.
   async function launch() {
+    if (closing) return undefined;
     client = new LanguageClient(
       "ferrolex",
-      "Ferrolex Language Server",
+      SERVER_NAME,
       createServerOptions(vscode, TransportKind.stdio),
-      createClientOptions(vscode),
+      createClientOptions(vscode, outputChannel),
     );
     await client.start();
     return client;
+  }
+
+  async function disposeClient() {
+    const previous = client;
+    client = undefined;
+    try {
+      await previous?.dispose();
+    } catch {
+      // The client rejects when its server never started, crashed, or missed
+      // the shutdown timeout. It reports that itself, and none of it may keep a
+      // replacement from starting. It can leave its diagnostics behind, though.
+      previous.diagnostics?.dispose();
+    }
   }
 
   async function restart() {
@@ -69,33 +92,26 @@ async function startClient(context, vscode, LanguageClient, TransportKind) {
     await launch();
   }
 
+  // Launches and disposals run one at a time, whether or not the last one
+  // succeeded.
   let pending = Promise.resolve();
+  function enqueue(operation) {
+    pending = pending.then(operation, operation);
+    return pending;
+  }
+
+  shutDown = () => {
+    closing = true;
+    return enqueue(disposeClient);
+  };
   // Registered before the first launch: when the configured command cannot
   // start, correcting it and restarting must not need a window reload.
   context.subscriptions.push(
-    { dispose: () => void disposeClient() },
-    vscode.commands.registerCommand("ferrolex.restartLanguageServer", () => {
-      // Queue behind a restart in progress, whether or not that one succeeds.
-      pending = pending.then(restart, restart);
-      return pending;
-    }),
+    outputChannel,
+    vscode.commands.registerCommand("ferrolex.restartLanguageServer", () => enqueue(restart)),
   );
 
-  const started = launch();
-  pending = started;
-  return started;
-}
-
-async function disposeClient() {
-  const previous = client;
-  client = undefined;
-  try {
-    await previous?.dispose();
-  } catch {
-    // The client rejects when its server never started, crashed, or missed the
-    // shutdown timeout. It reports that itself, and none of it may keep a
-    // replacement from starting.
-  }
+  return enqueue(launch);
 }
 
 async function activate(context) {
@@ -105,7 +121,8 @@ async function activate(context) {
 }
 
 async function deactivate() {
-  await disposeClient();
+  await shutDown?.();
+  shutDown = undefined;
 }
 
 module.exports = {
