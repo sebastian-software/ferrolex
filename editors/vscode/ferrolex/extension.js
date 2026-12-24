@@ -68,28 +68,35 @@ async function startClient(context, vscode, LanguageClient, TransportKind) {
   // so every launch builds a new one from the current settings.
   async function launch() {
     if (closing) return undefined;
-    client = new LanguageClient(
+    const launched = new LanguageClient(
       "ferrolex",
       SERVER_NAME,
       createServerOptions(vscode, TransportKind.stdio),
       createClientOptions(vscode, outputChannel),
     );
-    await settledOrSuperseded(client.start());
-    return client;
+    client = launched;
+    const start = launched.start();
+    if (!(await settledOrSuperseded(start))) {
+      // `dispose()` cannot stop a client that is still starting. Should this
+      // one come up after all, it must not run next to its replacement.
+      start.then(() => launched.dispose()).catch(() => {});
+    }
+    return launched;
   }
 
   // The client waits for the server's `initialize` response without a limit, so
   // a command that never answers must not block the operations behind it.
+  // Resolves to whether the launch finished.
   async function settledOrSuperseded(start) {
     let timer;
     const superseded = new Promise((resolve) => {
       onWaiting = () => {
-        timer ??= setTimeout(resolve, SUPERSEDED_LAUNCH_GRACE_MS);
+        timer ??= setTimeout(resolve, SUPERSEDED_LAUNCH_GRACE_MS, false);
       };
     });
     if (waiting > 0) onWaiting();
     try {
-      await Promise.race([start, superseded]);
+      return await Promise.race([start.then(() => true), superseded]);
     } finally {
       onWaiting = () => {};
       clearTimeout(timer);

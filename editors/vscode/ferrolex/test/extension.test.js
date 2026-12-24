@@ -95,7 +95,11 @@ function startWith(values, { failingCommands = [], hangingCommands = [], dispose
       events.push(`start ${this.serverOptions.command}`);
       this.diagnostics = { dispose: () => (this.diagnostics = undefined) };
       if (failingCommands.includes(this.serverOptions.command)) throw new Error("spawn ENOENT");
-      if (hangingCommands.includes(this.serverOptions.command)) await new Promise(() => {});
+      if (hangingCommands.includes(this.serverOptions.command)) {
+        await new Promise((resolve) => {
+          this.answer = resolve;
+        });
+      }
       this.running = true;
     }
 
@@ -255,6 +259,12 @@ test("a server that never answers blocks neither a restart nor deactivation", as
     "start /fixed",
   ]);
   assert.equal(clients[2].running, true);
+
+  clients[0].answer();
+  await new Promise(setImmediate);
+  assert.equal(clients[0].running, false, "a late answer does not revive a replaced client");
+  assert.equal(clients[2].running, true);
+  assert.equal(events.pop(), "dispose /hanging");
 
   values["lsp.command"] = "/hanging";
   void commands.get(RESTART)();
