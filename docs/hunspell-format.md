@@ -93,7 +93,8 @@ Malformed `AF` is an error because it can change recognition; malformed `AM`
 is a warning because it cannot. `FLAG UTF-8`/`UTF8` uses one Unicode scalar per
 flag and accepts a following Unicode variation selector as part of that flag;
 a standalone selector is invalid. `FLAG long` uses two scalars, and `FLAG num`
-uses positive comma-separated decimal values. The selected mode applies
+uses positive comma-separated decimal values. The first valid `FLAG`
+declaration applies to the whole AFF source, including directives above it, and
 consistently to `AF`, dictionary entries, affix continuation flags, compound
 flags, and the runtime cache.
 

@@ -84,13 +84,25 @@ pub(crate) enum CountedSection {
     CompoundPatterns,
 }
 
+pub(crate) fn parse_aff(source: &str, text: &str) -> ParsedAff {
+    parse_aff_in_mode(source, text, None)
+}
+
+/// Parses the source, decoding every flag in `settled_mode` when it is given.
+///
+/// Directives decode their flags as they are read, and every flag must decode
+/// in the mode that later lowers it. The first pass therefore starts over as
+/// soon as it reaches a declaration of another mode, which is usually among the
+/// first lines. The second pass keeps that mode throughout, so it cannot start
+/// over again.
 #[allow(
     clippy::too_many_lines,
     reason = "the directive dispatch stays together to preserve the line-oriented parser contract"
 )]
-pub(crate) fn parse_aff(source: &str, text: &str) -> ParsedAff {
+fn parse_aff_in_mode(source: &str, text: &str, settled_mode: Option<FlagMode>) -> ParsedAff {
     let mut parsed = ParsedAff {
         break_patterns: default_break_patterns(),
+        flag_mode: settled_mode.unwrap_or_default(),
         ..ParsedAff::default()
     };
     let mut lines = text.lines().enumerate();
@@ -117,7 +129,16 @@ pub(crate) fn parse_aff(source: &str, text: &str) -> ParsedAff {
         let directive = fields[0];
         match directive {
             "SET" => parse_set(source, line_number, &fields, &mut parsed.diagnostics),
-            "FLAG" => parse_flag_mode(source, line_number, &fields, &mut parsed),
+            "FLAG" => {
+                let mode_in_use = parsed.flag_mode;
+                parse_flag_mode(source, line_number, &fields, &mut parsed);
+                if parsed.flag_mode != mode_in_use {
+                    if settled_mode.is_none() {
+                        return parse_aff_in_mode(source, text, Some(parsed.flag_mode));
+                    }
+                    parsed.flag_mode = mode_in_use;
+                }
+            }
             "LANG" => parse_language(source, line_number, &fields, &mut parsed),
             "CIRCUMFIX" => parse_special_flag(
                 source,

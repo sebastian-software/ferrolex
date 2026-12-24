@@ -317,6 +317,74 @@ fn diagnoses_map_groups_with_a_missing_character_field() {
 }
 
 #[test]
+fn a_flag_mode_declared_after_its_first_use_applies_to_the_whole_source() {
+    let result = import(
+        "late.aff",
+        "KEEPCASE 65\nFLAG num\n",
+        "late.dic",
+        "1\nFoo/65\n",
+        ImportMode::Strict,
+    )
+    .expect("a late numeric mode decodes the earlier numeric flag");
+    assert!(result.dictionary().contains("Foo"));
+    assert!(!result.dictionary().contains("FOO"));
+
+    // Decoding `A` in one mode and lowering it in another once panicked.
+    for mode in ["num", "long"] {
+        let affixes = format!("KEEPCASE A\nFLAG {mode}\n");
+        let result = import(
+            "late.aff",
+            &affixes,
+            "late.dic",
+            "1\nfoo\n",
+            ImportMode::Lenient,
+        )
+        .expect("an invalid flag is recoverable in lenient mode");
+        assert!(
+            result.diagnostics().iter().any(|diagnostic| {
+                diagnostic.directive() == "KEEPCASE" && diagnostic.line() == 1
+            })
+        );
+        assert!(result.ir().special_flags.keep_case.is_none());
+    }
+}
+
+#[test]
+fn a_flag_line_inside_a_counted_section_does_not_declare_the_mode() {
+    let result = import(
+        "section.aff",
+        "REP 1\nFLAG num\nFLAG UTF-8\nKEEPCASE A\n",
+        "section.dic",
+        "1\nFoo/A\n",
+        ImportMode::Strict,
+    )
+    .expect("the REP section consumes the first FLAG line");
+
+    assert_eq!(result.diagnostics().len(), 1);
+    assert_eq!(result.diagnostics()[0].directive(), "REP");
+    assert!(result.dictionary().contains("Foo"));
+    assert!(!result.dictionary().contains("FOO"));
+}
+
+#[test]
+fn a_restarted_parse_keeps_one_flag_mode() {
+    // `SFX 123 N 1` is a valid header in numeric mode only, so the second pass
+    // consumes the declaration that caused it and reaches the other one.
+    let result = import(
+        "restart.aff",
+        "SFX 123 N 1\nFLAG num\nFLAG long\nKEEPCASE 123\n",
+        "restart.dic",
+        "1\nFoo/123\n",
+        ImportMode::Lenient,
+    )
+    .expect("malformed sections are recoverable in lenient mode");
+
+    assert!(!result.diagnostics().is_empty());
+    assert!(result.dictionary().contains("Foo"));
+    assert!(!result.dictionary().contains("FOO"));
+}
+
+#[test]
 fn imports_key_and_map_for_suggestion_ranking_and_runtime_cache() {
     let result = import(
         "ranking.aff",
