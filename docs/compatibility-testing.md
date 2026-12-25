@@ -1,0 +1,84 @@
+# Compatibility testing
+
+The Hunspell engine is compared with Apache Lucene, from which it is ported, and with the
+test suite of Hunspell. Normal tests cover Lucene's own test cases, which are part of
+this repository. The complete comparison needs Java and downloads.
+
+## Running the comparison
+
+```sh
+just parity en_US de_DE hu_HU ar
+```
+
+This needs Java 25, Git, and network access. Without locales, all dictionaries of the
+[catalog](dictionary-fetching.md) are compared, which takes much longer. The command
+runs `scripts/check-hunspell-compatibility.sh`, which
+
+1. downloads the test suite of Hunspell and the dictionaries,
+2. lets Lucene write down what it does with them (`reference/lucene/run.sh`), and
+3. runs the tests of `ferrolex-hunspell` with the results.
+
+A difference fails the test and is printed with the dictionary, the word, and both
+answers.
+
+Java 25 is required because the character tables of Java are part of Lucene's behavior.
+The tables in `char_data.rs` and `charset_data.rs` are generated from it with
+`reference/lucene/generate-tables.sh`.
+
+## What is compared
+
+For every dictionary, the reference program selects entries, derives inflected forms from
+them, changes their capitalization, joins them, and adds misspellings. The selection is
+the same in every run. For these words, the test compares
+
+- the content of the loaded dictionary,
+- whether a word is accepted and from which entries it is derived,
+- the complete list of suggestions,
+- the generated word forms and the compact description of word lists, which are only used
+  in tests, and
+- the detection of impossible letter combinations.
+
+In addition, there are tests for the conversion of malformed UTF-8 and for the conditions
+of affix rules with several hundred thousand combinations.
+
+`FERROLEX_LUCENE_SAMPLE` sets the number of dictionary entries and misspelled words for
+each dictionary, by default `1500 300`. Words on which Lucene spends more than five
+seconds are skipped, and the output says how many.
+
+## Running single steps
+
+The tests read two environment variables. Without them, the comparisons do nothing.
+
+| Variable | Content |
+| --- | --- |
+| `FERROLEX_LUCENE_PARITY` | Directory with the results of `reference/lucene/run.sh` |
+| `FERROLEX_LUCENE_PARITY_ONLY` | Compares only the dictionary with this name |
+| `FERROLEX_HUNSPELL_SUITE` | Directory with the test files of Hunspell |
+
+```sh
+FERROLEX_LUCENE_PARITY="$PWD/target/compatibility/results" \
+  FERROLEX_LUCENE_PARITY_ONLY=en_US \
+  cargo test --release -p ferrolex-hunspell --lib parity -- --nocapture
+```
+
+
+## Comparing with Hunspell
+
+`reference/hunspell/compare.sh` compiles Hunspell and prints the table in
+[Compatibility](compatibility.md#dictionaries-of-the-catalog):
+
+```sh
+reference/hunspell/compare.sh target/compatibility/results/catalog
+```
+
+## In CI
+
+The *Hunspell compatibility gate* compares four dictionaries with a small sample on every
+change to the code. All dictionaries are compared once a week and before every release.
+
+## Third-party files
+
+The dictionaries and the test suite of Hunspell have other licenses than ferrolex. The
+scripts download them at pinned revisions. They must not be committed. The files in
+`crates/ferrolex-hunspell/fixtures/lucene` belong to the tests of Apache Lucene and have
+the same license as ferrolex.

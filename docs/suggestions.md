@@ -1,0 +1,84 @@
+# Suggestions
+
+ferrolex suggests corrections for misspelled words from two kinds of sources:
+
+- **Hunspell dictionaries** use the suggestion engine of Apache Lucene, which follows
+  that of Hunspell. It knows the rules of the dictionary and can suggest inflected
+  words and compounds.
+- **Word lists**, compiled word lists, and user dictionaries are searched for similar
+  words.
+
+```rust
+use ferrolex::{SuggestOptions, Suggester, WordList};
+
+let words = WordList::new(["ferrolex", "dictionary"])?;
+let suggestions = Suggester::new(&words, SuggestOptions::default()).suggest("ferolex");
+assert_eq!(suggestions.words, ["ferrolex"]);
+# Ok::<(), ferrolex::WordListError>(())
+```
+
+`suggest` does not check whether the word is already correct.
+
+## Hunspell dictionaries
+
+The search tries these in order:
+
+1. changes to the misspelled word: other capitalization, `REP` and `MAP`
+   replacements, swapped, missing, additional, and neighboring characters, and words
+   that were written as one;
+2. if that did not find a good suggestion, the entries of the whole dictionary that
+   are most similar to the word, with their inflected forms;
+3. for words with hyphens, corrections of the individual parts.
+
+The order of the result is meaningful: the best suggestion comes first. The number of
+suggestions depends on the dictionary.
+
+### Time limit
+
+Most searches take a few milliseconds. Some words in some languages take much longer,
+because many combinations have to be tried. The search therefore stops after 250 ms and
+returns what it has found so far. `completeness` then is `TimeLimitReached` instead of
+`Complete`.
+
+`SuggestOptions::time_limit` sets another limit, and `None` turns it off. Without a limit,
+single words can take minutes with the French or Portuguese dictionary.
+
+The limit also depends on the speed of the machine. Turn it off if results must be the
+same everywhere, for example in tests.
+
+## Word lists
+
+Suggestions have at most two edits: missing, additional, wrong, or swapped characters.
+They are ordered by the number of edits, then by frequency if the
+[compiled word list](binary-format.md#frequency-word-lists) has frequencies, and then
+alphabetically. The comparison ignores case, and suggestions follow the capitalization
+of the misspelled word.
+
+Up to eight words are returned unless `max_results` is set. The time limit does not
+apply, because the search takes a predictable time.
+
+## Several sources
+
+A `Checker` combines dictionaries. Its suggestions have this order:
+
+1. words from word lists with a single edit;
+2. suggestions from Hunspell dictionaries, alternating between them if there are
+   several;
+3. the remaining words from word lists.
+
+Every word occurs once. `max_results` limits the combined list. Several Hunspell
+dictionaries share the time limit.
+
+A custom `Dictionary` takes part if it returns itself from `as_candidate_source`, for a
+plain set of words, or from `as_suggestion_source`, if it has its own suggestions.
+
+## Quality tests
+
+`crates/ferrolex-suggest/tests/data/suggestion-quality-corpus.tsv` contains misspelled
+words and their corrections for word lists. A test compares how often the correction is
+the first or one of the first three suggestions with the checked-in baseline. CI requires
+that a maintainer has approved every entry; see the
+[policy](../crates/ferrolex-suggest/tests/data/README.md) for new ones.
+
+Suggestions from Hunspell dictionaries are compared with Lucene instead; see
+[Compatibility testing](compatibility-testing.md).

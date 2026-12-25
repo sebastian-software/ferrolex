@@ -1,0 +1,63 @@
+# ADR-0012: Port the Hunspell engine from Apache Lucene
+
+- Status: accepted
+- Date: 2026-12-25
+- Last updated: 2026-12-25
+- Deciders: Sebastian Werner
+
+## Context
+
+The independently written Hunspell engine of ferrolex 0.4.0 passes 124 of the 184 test
+sets in Hunspell's own suite. Apache Lucene 10.6.1 ships an Apache-2.0 implementation of
+the same format that passes 169, reproduces 33 instead of 5 of the 38 suggestion
+lists, and is faster by a wide margin on German.
+
+## Decision
+
+Replace recognition and suggestions for Hunspell dictionaries with a mechanical
+one-to-one port of Lucene's `analysis.hunspell` package at release 10.6.1. This
+includes its loading and error behavior, so the strict and lenient import modes
+and their diagnostics go away.
+
+The port aims at parity with Lucene and nothing else, including for languages
+where Lucene is weaker than the previous engine. Deviations toward Hunspell follow
+as separate changes after parity, so that porting mistakes and deliberate
+improvements never mix.
+
+Words enter and leave the engine as UTF-8, while Lucene uses UTF-16. Inside, the
+engine counts Unicode scalar values, because Lucene's algorithms jump between
+character positions. Both give the same result for all characters Lucene
+supports. Flags stay 16-bit values, as in Lucene.
+
+The repository restarts from an empty history. The previous one stays available
+as `legacy/2026-12` and through the release tags. The C, Python, LSP, and VS Code
+prototypes are not carried over.
+
+ferrolex moves from `MIT OR Apache-2.0` to Apache-2.0 as a whole, with a
+`NOTICE` file that credits Lucene and states that parts of its suggestion logic
+follow Hunspell and MySpell.
+
+Word lists and user dictionaries keep the existing suggestion engine. The
+Hunspell runtime cache, its artifacts, and `DictionaryIr` are removed.
+
+## Considered options
+
+- **Keep improving the independent engine.** Preserves the MIT option and the
+  independence claim, but 60 failing test sets remain and the suggestion engine
+  would need a redesign.
+- **Port only recognition.** Avoids the passages that follow Hunspell, but gives
+  up better suggestions, which are a main reason for the change.
+- **License only the ported crates under Apache-2.0.** Keeps MIT for the rest,
+  but is hard to explain for crates that share one version and one release.
+
+## Consequences
+
+- [ADR-0001](0001-code-provenance-policy.md) allows porting from Apache Lucene and drops
+  the claim of an independent implementation.
+- Results are compared with Lucene in CI; see
+  [Compatibility testing](../compatibility-testing.md).
+- Projects limited to GPL-2.0-only cannot use new ferrolex releases.
+- The API breaks. The change ships as version 0.5.0.
+- Hungarian gets worse until a later deviation fixes it: in a generated sample,
+  disagreement with Hunspell rises from 3.85% to 13.33%. Lucene merges distinct
+  affix flags while decoding the file.

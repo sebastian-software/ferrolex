@@ -1,0 +1,68 @@
+# Command-line workflow
+
+Use `ferrolex --help` for the command synopsis and `ferrolex --version` (or
+`-V`) to report the installed version. Long options that accept a value support
+both `--option value` and `--option=value` forms.
+
+## Exit status
+
+- `0`: the command completed successfully; `check` found no misspelling.
+- `1`: `check` or `analyze` found a misspelling, or a dictionary is malformed.
+- `2`: the command invocation is invalid. The diagnostic is followed by the
+  usage synopsis on standard error.
+- `3`: an operational failure occurred, such as a missing input file or a failed
+  download. The diagnostic is written to standard
+  error without a usage dump.
+
+Normal findings are written to standard output so callers can process them;
+usage and operational diagnostics are written to standard error.
+
+## Output formats
+
+`check`, `suggest`, `analyze`, and `validate` accept
+`--format text|json`. The default `text` format is stable and intended for
+people, grep-style consumers, and editor problem matchers:
+
+- word checks use `accepted: WORD` or `misspelled: WORD`;
+- file checks and spelling analysis use
+  `PATH:LINE:COLUMN: misspelled: WORD`;
+- analysis suggestions use `PATH:LINE:COLUMN: suggestion: WORD`;
+- malformed directives use
+  `PATH:LINE:COLUMN: malformed directive: PROBLEM`;
+- standalone suggestions use `suggestion: WORD`, the best one first; and
+- validation prints `valid: PATH`, or the problem as `PATH:LINE: MESSAGE`.
+
+If the search for suggestions reached its time limit, standard error says so.
+
+`--format json` writes one compact JSON object per line to standard output.
+Every line is independently parseable; fields not listed for a record type are
+not implied. Paths use the same display representation as text output.
+
+| `type` | Emitted by | Stable fields |
+| --- | --- | --- |
+| `word` | `check WORD` | `command`, `word`, `status` (`accepted` or `misspelled`) |
+| `finding` | `check --file`, `analyze` | `command`, `kind`, `path`, `line`, `column`; spelling findings add `word`, and analyze spelling findings add a `suggestions` array |
+| `suggestion` | `suggest` | `word` |
+| `suggestion-summary` | `suggest` | `word`, `completeness` (`complete` or `time-limit-reached`), `complete` |
+| `diagnostic` | `validate` | `command`, `path`, `line`, `message`, `tolerable` (whether `--tolerant` accepts the file) |
+| `validation` | `validate` | `path`, `status` (`valid` or `invalid`) |
+
+Directive problem codes are `missing-ignored-words`, `unexpected-arguments`,
+`unknown-directive`, and `unsupported` for a future problem unknown to this CLI version.
+
+JSON mode does not change exit statuses. Usage and operational errors remain
+human-readable on standard error, so stdout is never mixed with a partial
+error envelope. Non-fatal operational warnings, such as skipping a non-UTF-8
+analysis input, also remain on standard error.
+
+## Dictionaries
+
+`check`, `suggest`, and `analyze` accept any combination of word lists (`--dictionary`),
+compiled word lists (`--compiled`), and Hunspell dictionaries (`--hunspell`). A word is
+correct if one of them contains it. The user dictionaries `.ferrolex/words.txt` in the
+workspace and the global one are added automatically.
+
+`--hunspell` takes the path of the affix file and expects the `.dic` file next to it. The
+files are read on every start, which takes between about 20 ms and one second depending
+on the size of the dictionary. `--tolerant` accepts
+[slightly malformed files](hunspell-format.md#slightly-malformed-files).

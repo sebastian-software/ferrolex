@@ -1,0 +1,164 @@
+# ferrolex
+
+<!-- mdtheme:badges:start -->
+[![crates.io](https://img.shields.io/crates/v/ferrolex.svg)](https://crates.io/crates/ferrolex)
+[![docs.rs](https://img.shields.io/docsrs/ferrolex)](https://docs.rs/ferrolex)
+[![CI](https://github.com/sebastian-software/ferrolex/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sebastian-software/ferrolex/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![MSRV: 1.98](https://img.shields.io/badge/MSRV-1.98-blue.svg)](CONTRIBUTING.md#rust-toolchain-and-msrv)
+[![Coverage gate: ≥ 79%](https://img.shields.io/badge/coverage%20gate-%E2%89%A5%2079%25-blue.svg)](.github/workflows/ci.yml)
+<!-- mdtheme:badges:end -->
+
+Spell checking for text and code.
+
+ferrolex checks words and suggests corrections with Hunspell dictionaries, the format that
+LibreOffice and Firefox use, and with your own word lists. It is available for Rust, for
+Node.js, and as a command-line tool.
+
+The Hunspell engine is a Rust port of the implementation in
+[Apache Lucene](https://lucene.apache.org/). It understands inflection and compounds, and
+its suggestions follow the rules of the dictionary. It is written in safe Rust and does
+not need the native Hunspell library.
+
+ferrolex works on words. It does not parse Markdown, programming languages, or other
+formats. Tools that know a format select the text and call ferrolex.
+
+## Status
+
+ferrolex is pre-1.0. APIs can change in minor releases, and the
+[changelog](CHANGELOG.md) lists breaking changes. The Node.js package `@ferrolex/node` is
+built and tested in CI but not published to npm yet.
+
+## Install
+
+```sh
+cargo install ferrolex-cli   # the command-line tool
+cargo add ferrolex           # the Rust library
+```
+
+## Try it
+
+ferrolex contains no dictionaries. Download a reviewed one, or use your own files:
+
+```sh
+ferrolex dictionary list
+ferrolex dictionary install de_DE --cache dictionaries
+ferrolex check --hunspell dictionaries/de_DE/de_DE_frami.aff Haustürschlüssel
+ferrolex suggest --hunspell dictionaries/de_DE/de_DE_frami.aff Haustürschlüsel
+ferrolex explain --hunspell dictionaries/de_DE/de_DE_frami.aff Haustürschlüssel
+```
+
+A word list is a UTF-8 file with one word per line. Lines that begin with `#` are
+comments. You can combine word lists and dictionaries, and check files or standard input:
+
+```sh
+ferrolex check --dictionary words.txt --file README.md CHANGELOG.md
+printf 'some text' | ferrolex check --dictionary words.txt --file -
+ferrolex analyze --dictionary words.txt src
+```
+
+Words in `.ferrolex/words.txt` and in the global user dictionary are always accepted. Add
+them with `ferrolex dictionary add-word`. Use `--format json` for output that programs can
+read. [Command-line workflow](docs/command-line-workflow.md) describes exit statuses and
+formats.
+
+## Rust
+
+```rust
+use ferrolex::import;
+
+let affix = b"SET UTF-8\nSFX S Y 1\nSFX S 0 s .\n";
+let words = b"1\nword/S\n";
+let dictionary = import(affix, words)?;
+
+assert!(dictionary.contains("words"));
+assert_eq!(dictionary.suggest("wrods").words, ["words"]);
+# Ok::<(), ferrolex::ImportError>(())
+```
+
+`Checker` combines several dictionaries, and `Suggester` searches all of them:
+
+```rust
+use ferrolex::{Checker, Dictionary, SuggestOptions, Suggester, WordList, import};
+
+let checker = Checker::builder()
+    .dictionary(import(b"SET UTF-8\n", b"1\ndictionary\n")?)
+    .dictionary(WordList::new(["ferrolex"])?)
+    .build();
+
+assert!(checker.contains("ferrolex"));
+let suggester = Suggester::new(&checker, SuggestOptions::default());
+assert_eq!(suggester.suggest("ferolex").words, ["ferrolex"]);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The search for suggestions stops after 250 ms unless you choose another limit, because a
+few words in a few languages take much longer. [Suggestions](docs/suggestions.md) explains
+the order and the options.
+
+## Node.js
+
+```js
+import { SpellChecker } from '@ferrolex/node'
+
+const checker = await SpellChecker.install('en_US', 'dictionaries')
+checker.check('spelling') // true
+checker.suggest('speling').suggestions // ['spelling', …]
+```
+
+The package has no install script and brings prebuilt binaries for Linux, macOS on Apple
+silicon, and Windows. It needs Node.js 22.13 or newer. See the
+[package documentation](docs/bindings.md).
+
+## Dictionaries
+
+The catalog contains reviewed dictionaries for Arabic, Bengali, Dutch, English, French,
+German, Hindi, Hungarian, Indonesian, Italian, Polish, Portuguese, Russian, Spanish,
+Swedish, Turkish, and Ukrainian from the LibreOffice collection. ferrolex downloads them
+only when you ask for it and verifies their checksums. Every dictionary has its own
+license; see [Dictionary fetching](docs/dictionary-fetching.md).
+
+Other Hunspell dictionaries work as well, for example those that come with your system.
+[Hunspell dictionaries](docs/hunspell-format.md) lists the supported directives.
+
+## Compatibility
+
+Every change to the engine is compared with Lucene. For the dictionaries of the catalog,
+ferrolex accepts and rejects the same words and returns the same suggestions.
+
+Compared with Hunspell itself, ferrolex judged at least 99% of the words in our samples the
+same in all languages except Hungarian (97%). It passes 169 of the 184 test dictionaries
+of Hunspell. [Compatibility](docs/compatibility.md) has the numbers for each language and
+the known problems.
+
+## Performance
+
+ferrolex checks words faster than Lucene and Hunspell, and it needs no background process
+or cache. [Performance](docs/performance.md) has the measurements and how to repeat them.
+
+## Contributing
+
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). The
+[architecture overview](ARCHITECTURE.md) explains the crates, the
+[documentation index](docs/README.md) lists all guides, and the
+[decision records](docs/adr/README.md) explain why things are as they are. Small tasks are
+labeled as
+[good first issues](https://github.com/sebastian-software/ferrolex/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22).
+
+## Security
+
+Please report vulnerabilities privately as described in the
+[security policy](SECURITY.md). Dictionaries and other files are treated as untrusted
+input.
+
+## MSRV
+
+ferrolex supports the Rust version declared in the workspace
+[`Cargo.toml`](Cargo.toml); see the [MSRV policy](CONTRIBUTING.md#rust-toolchain-and-msrv).
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE). The Hunspell engine contains code
+from Apache Lucene; see [NOTICE](NOTICE).
+
+Dictionaries are not part of ferrolex and have their own licenses.

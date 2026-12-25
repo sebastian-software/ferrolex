@@ -1,0 +1,88 @@
+# Compatibility
+
+The Hunspell engine of ferrolex is a port of the one in Apache Lucene 10.6.1. For the
+same dictionary and the same word, ferrolex gives the same answer as Lucene, including
+the suggestions and their order. This is tested, and every difference is a bug. The
+[last section](#differences-from-lucene) lists the few exceptions.
+
+Lucene in turn implements the format of Hunspell but is not identical to it. The rest
+of this page shows what that means in practice.
+
+## Dictionaries of the catalog
+
+The following table compares ferrolex with Hunspell for the dictionaries of the
+[catalog](dictionary-fetching.md). The words come from the dictionaries: entries and
+their inflected forms, in several capitalizations, joined words, and generated
+misspellings.
+
+| Dictionary | Words | Different | Only ferrolex accepts | Only Hunspell accepts | Same first suggestion |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `ar` | 10,185 | 0.00% | 0 | 0 | 73% |
+| `bn_BD` | 9,815 | 0.02% | 0 | 2 | 92% |
+| `de_DE` | 11,214 | 0.04% | 3 | 2 | 91% |
+| `en_US` | 10,994 | 0.01% | 0 | 1 | 93% |
+| `es_ES` | 11,342 | 0.00% | 0 | 0 | 93% |
+| `fr_FR` | 13,209 | 0.73% | 0 | 96 | 92% |
+| `hi_IN` | 7,051 | 0.00% | 0 | 0 | 95% |
+| `hu_HU` | 9,879 | 2.55% | 214 | 38 | 74% |
+| `id_ID` | 10,195 | 0.04% | 3 | 1 | 88% |
+| `it_IT` | 11,738 | 0.01% | 0 | 1 | 92% |
+| `nl_NL` | 10,223 | 0.33% | 34 | 0 | 86% |
+| `pl_PL` | 12,336 | 0.00% | 0 | 0 | 91% |
+| `pt_BR` | 11,251 | 0.00% | 0 | 0 | 93% |
+| `pt_PT` | 11,309 | 0.00% | 0 | 0 | 93% |
+| `ru_RU` | 12,840 | 0.00% | 0 | 0 | 94% |
+| `sv_SE` | 10,711 | 0.06% | 6 | 0 | 89% |
+| `tr_TR` | 12,544 | 0.00% | 0 | 0 | 90% |
+| `uk_UA` | 12,684 | 0.00% | 0 | 0 | 95% |
+
+*Different* is the share of words that only one of the two accepts. *Same first
+suggestion* refers to 300 misspelled words for each language, except for those on which
+Lucene spends more than five seconds.
+
+Measured on 2026-12-25 with Hunspell at commit
+[`5c3bd546`](https://github.com/hunspell/hunspell/commit/5c3bd54650936e0546b843f0d99be7fe8033a3a8)
+and the script `reference/hunspell/compare.sh`. The numbers describe this sample. Words
+in real texts are distributed differently.
+
+### Known problems
+
+- **Hungarian** has the most differences. Its dictionary uses flags that Lucene merges
+  when it reads the file, so that ferrolex accepts some wrong compounds. In another
+  sample with more compounds, 13% of the words differed.
+- **French**: ferrolex rejects some names after a shortened article, for example
+  `d'Osh`.
+- **Dutch**: ferrolex accepts some compounds that Hunspell rejects, for example
+  `werkwoordvervoeging`.
+- **Bengali**: the affix file is slightly malformed and has to be loaded with
+  [tolerance](hunspell-format.md#slightly-malformed-files). `ferrolex dictionary
+  install` does that by itself.
+- **Suggestions** can differ in order and number, as the last column shows. In languages
+  with rich inflection, both engines often find different good corrections.
+
+## Hunspell's test suite
+
+Hunspell has 184 test dictionaries with correct and wrong words. ferrolex passes 169 of
+them completely, and 33 of the 38 that also have expected suggestions. The tests name
+the others in `DIFFERENT_WORDS` and `DIFFERENT_SUGGESTIONS` in
+[`hunspell_suite.rs`](../crates/ferrolex-hunspell/src/lucene_tests/hunspell_suite.rs).
+They concern rare cases, for example some patterns at compound boundaries, and features
+that Lucene does not have, such as phonetic rules (`PHONE`).
+
+## Languages without dictionaries
+
+Chinese, Japanese, and Korean are written without spaces between words. Hunspell
+dictionaries do not solve how to find the words in a text, so the catalog does not
+include these languages.
+
+## Differences from Lucene
+
+- Words are UTF-8 at the interface, and the engine counts Unicode characters where Lucene
+  counts UTF-16 units. This only matters for characters beyond U+FFFF, such as emoji.
+- Suggestions stop after 250 ms by default and then return what was found. In Lucene,
+  this is one of several modes, and longer searches can fail instead.
+- Empty entries in `BREAK` and `MAP` tables are skipped. In Lucene, they lead to an endless
+  loop or an exception.
+- Word breaks are limited to 256 levels, where Lucene can exceed the stack.
+
+Errors have the same cause as in Lucene but another text.
