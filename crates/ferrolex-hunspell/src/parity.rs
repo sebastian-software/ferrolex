@@ -204,6 +204,15 @@ fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
+/// The line that starts with the given column, if there is exactly one.
+fn only_line<'l>(lines: &'l [Vec<String>], first: &str) -> Option<&'l [String]> {
+    let mut matching = lines.iter().filter(|line| line[0] == first);
+    matching
+        .next()
+        .filter(|_| matching.next().is_none())
+        .map(Vec::as_slice)
+}
+
 fn compare_dictionary(files: &Path, results: &Path) -> Vec<Report> {
     let name = file_name(files);
     let read = |extension: &str| {
@@ -213,25 +222,30 @@ fn compare_dictionary(files: &Path, results: &Path) -> Vec<Report> {
     let (affix, words) = (read("aff"), read("dic"));
 
     let mut status = Report::new(format!("{name} status"));
+    let lines = read_lines(&results.join("status.tsv"));
     let mut used = None;
-    for line in read_lines(&results.join("status.tsv")) {
-        let options = if line[0] == "tolerant" || line[1] == "tolerant" {
-            ImportOptions::tolerant()
-        } else {
-            ImportOptions::default()
-        };
-        if line[0] == "used" {
-            used = Some(options);
-            continue;
+    for (mode, options) in [
+        ("default", ImportOptions::default()),
+        ("tolerant", ImportOptions::tolerant()),
+    ] {
+        let line = only_line(&lines, mode)
+            .unwrap_or_else(|| panic!("{name}: status.tsv has one line for '{mode}'"));
+        if used.is_none() && line[1] == "loaded" {
+            used = Some((mode, options));
         }
         let (actual, message) = match load(&affix, &[&words], options) {
             Ok(_) => ("loaded", String::new()),
             Err(error) => ("error", error.to_string()),
         };
-        let subject = format!("{} ({message}; {:?})", line[0], line.get(2));
+        let subject = format!("{mode} ({message}; {:?})", line.get(2));
         status.compare(&subject, &line[1], actual);
     }
-    let Some(options) = used else {
+    assert_eq!(
+        only_line(&lines, "used").map(|line| line[1].as_str()),
+        used.map(|(mode, _)| mode),
+        "{name}: status.tsv names the options that Lucene used"
+    );
+    let Some((_, options)) = used else {
         return vec![status];
     };
     let Ok(dictionary) = import_with_options(&affix, &words, options) else {

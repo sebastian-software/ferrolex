@@ -121,8 +121,13 @@ public final class WriteExpectations {
         status.add(name + "\terror\t" + String.valueOf(e.getMessage()).replaceAll("\\s+", " "));
       }
     }
-    Files.write(output.resolve("status.tsv"), status);
-    if (dictionary == null) return "cannot be loaded";
+    Path statusFile = output.resolve("status.tsv");
+    // It is written last, so that it only exists if the results are complete.
+    Files.deleteIfExists(statusFile);
+    if (dictionary == null) {
+      Files.write(statusFile, status);
+      return "cannot be loaded";
+    }
 
     writeEntries(dictionary);
     List<String> roots = sampleRoots(dictionary);
@@ -135,6 +140,7 @@ public final class WriteExpectations {
     writeChecks(dictionary, words);
     int slow = writeSuggestions(dictionary, typos);
     writeFragments(dictionary);
+    Files.write(statusFile, status);
     return words.size() + " words, " + slow + " slow suggestions";
   }
 
