@@ -201,7 +201,8 @@ jobs:
           name: ferrolex-node-native-${{ matrix.platform-id }}
           path: crates/ferrolex-node/ferrolex_node.${{ matrix.platform-id }}.node
           if-no-files-found: error
-          retention-days: 1
+          # The publish job can be started again for as long as these files exist.
+          retention-days: 14
 
   publish-node:
     name: Publish Node packages

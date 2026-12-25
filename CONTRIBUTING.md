@@ -37,10 +37,16 @@ select that tag as the workflow ref and enter it in the `tag` input.
 The release workflow builds the seven declared Node.js platform packages,
 publishes them with npm Trusted Publishing, and publishes `@ferrolex/node`
 last. This job can be rerun as well, because it skips versions that npm already has.
+After 14 days, the built packages are gone and the whole workflow has to run again.
 CI packs the same packages for every change with
-`scripts/publish-node-packages.sh --dry-run`. Configure the exact `release-please.yml` workflow as a trusted publisher
-for the root package and every `@ferrolex/node-*` package before the first npm
-release.
+`scripts/publish-node-packages.sh --dry-run`.
+
+npm needs a trusted publisher for the root package and for every `@ferrolex/node-*`
+package. Check these settings of all eight packages on npmjs.com before a release:
+
+- The workflow is `release-please.yml`, and the environment is `npm-release`.
+- Direct publishing with `npm publish` is allowed. New trusted publishers only allow
+  staged publishing unless this is selected, and then the job fails.
 
 ## Developing
 
