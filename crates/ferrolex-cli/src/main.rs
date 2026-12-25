@@ -5,10 +5,12 @@
 
 #![forbid(unsafe_code)]
 
+mod archive;
 mod args;
 mod commands;
 mod error;
 mod help;
+mod online;
 mod output;
 mod sources;
 #[cfg(test)]
@@ -33,7 +35,15 @@ use output::{RunOutcome, print_line};
 const RUNTIME_ERROR_EXIT_CODE: u8 = 3;
 
 fn main() -> ExitCode {
-    match run(env::args()) {
+    if online::run_background_work() {
+        return ExitCode::SUCCESS;
+    }
+    let result = parse_arguments(env::args()).and_then(|command| {
+        let result = run(&command);
+        online::finish(&command, result.is_ok());
+        result
+    });
+    match result {
         Ok(outcome) => outcome.exit_code(),
         // The reader has seen enough, for example `head`: no reason to complain.
         Err(CliError::WriteOutput(source)) if source.kind() == io::ErrorKind::BrokenPipe => {
@@ -51,8 +61,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(arguments: impl IntoIterator<Item = String>) -> Result<RunOutcome, CliError> {
-    match parse_arguments(arguments)? {
+fn run(command: &Command) -> Result<RunOutcome, CliError> {
+    match command {
         Command::Help(help) => {
             print_line(format_args!("{help}{}", help::EXIT_CODES))?;
             Ok(RunOutcome::Success)
@@ -61,13 +71,14 @@ fn run(arguments: impl IntoIterator<Item = String>) -> Result<RunOutcome, CliErr
             print_line(concat!("ferrolex ", env!("CARGO_PKG_VERSION")))?;
             Ok(RunOutcome::Success)
         }
-        Command::Check(command) => check(&command),
-        Command::Suggest(command) => suggest(&command),
-        Command::Explain(command) => explain(&command),
-        Command::Analyze(command) => analyze(&command),
-        Command::Compile(command) => compile(&command),
-        Command::Inspect(path) => inspect_artifact(&path),
-        Command::Validate(command) => validate(&command),
-        Command::Dictionary(command) => dictionary(&command),
+        Command::Check(command) => check(command),
+        Command::Suggest(command) => suggest(command),
+        Command::Explain(command) => explain(command),
+        Command::Analyze(command) => analyze(command),
+        Command::Compile(command) => compile(command),
+        Command::Inspect(path) => inspect_artifact(path),
+        Command::Validate(command) => validate(command),
+        Command::Dictionary(command) => dictionary(command),
+        Command::Telemetry(action) => online::telemetry(*action),
     }
 }

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use app_tracking::cli::{TelemetryAction, TelemetryCommand};
 use clap::{ArgAction, Args, Parser, Subcommand};
 use ferrolex_code::CommentSyntax;
 use ferrolex_suggest::SuggestOptions;
@@ -28,6 +29,7 @@ pub(crate) enum Command {
     Inspect(PathBuf),
     Validate(ValidateCommand),
     Dictionary(DictionaryCommand),
+    Telemetry(TelemetryAction),
     Help(&'static str),
     Version,
 }
@@ -147,6 +149,7 @@ enum RawCommand {
     Validate(RawValidate),
     #[command(subcommand)]
     Dictionary(RawDictionary),
+    Telemetry(TelemetryCommand),
 }
 
 #[derive(Debug, Args)]
@@ -322,6 +325,7 @@ fn command_help(command: Option<&str>) -> Command {
         Some("inspect") => help::INSPECT,
         Some("validate") => help::VALIDATE,
         Some("dictionary") => help::DICTIONARY,
+        Some("telemetry") => help::TELEMETRY,
         _ => help::USAGE,
     })
 }
@@ -385,6 +389,7 @@ fn convert_command(command: RawCommand, arguments: &[String]) -> Result<Command,
         RawCommand::Inspect(command) => Ok(Command::Inspect(PathBuf::from(command.path))),
         RawCommand::Validate(command) => convert_validate(&command),
         RawCommand::Dictionary(command) => convert_dictionary(command),
+        RawCommand::Telemetry(command) => Ok(Command::Telemetry(command.to_action())),
     }
 }
 

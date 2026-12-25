@@ -57,7 +57,8 @@ const installation = {
     <>
       <p id="start">
         Install the command line, fetch the dictionary your readers write in, and check a word. That
-        takes three commands and no change to your code.
+        takes three commands and no change to your code. Before the first download, it asks whether
+        you want <a href="/guide/online-services/">online services</a>.
       </p>
       <p>
         To use it from your own tool, add the <code>ferrolex</code> crate or the{" "}

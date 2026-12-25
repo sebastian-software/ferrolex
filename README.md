@@ -40,7 +40,9 @@ npm install @ferrolex/node   # the Node.js package
 
 ## Try it
 
-ferrolex contains no dictionaries. Download a reviewed one, or use your own files:
+ferrolex contains no dictionaries. Download a reviewed one, or use your own files. The first
+download asks whether you want [online services](docs/online-services.md). Without them, take
+an archive from the [catalog](docs/dictionary-fetching.md#catalog).
 
 ```sh
 ferrolex dictionary list

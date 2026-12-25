@@ -17,15 +17,25 @@ fn temporary_directory(label: &str) -> std::path::PathBuf {
     directory
 }
 
+/// The program without the choices that a developer has made for online services.
+fn ferrolex() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ferrolex"));
+    command.env("CI", "true").env("DO_NOT_TRACK", "1").env(
+        "APP_TRACKING_STATE_DIR",
+        std::env::temp_dir().join("ferrolex-cli-no-state"),
+    );
+    command
+}
+
 fn run(arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ferrolex"))
+    ferrolex()
         .args(arguments)
         .output()
         .expect("CLI binary runs")
 }
 
 fn run_in(directory: &std::path::Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ferrolex"))
+    ferrolex()
         .current_dir(directory)
         .args(arguments)
         .output()
@@ -37,7 +47,7 @@ fn run_with_config_home(
     config_home: &std::path::Path,
     arguments: &[&str],
 ) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ferrolex"))
+    ferrolex()
         .current_dir(directory)
         .env("XDG_CONFIG_HOME", config_home)
         .args(arguments)
@@ -46,7 +56,7 @@ fn run_with_config_home(
 }
 
 fn run_with_stdin(directory: &std::path::Path, arguments: &[&str], input: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ferrolex"))
+    let mut child = ferrolex()
         .current_dir(directory)
         .args(arguments)
         .stdin(Stdio::piped())
@@ -82,6 +92,7 @@ fn every_command_has_a_focused_help_screen() {
         "inspect",
         "validate",
         "dictionary",
+        "telemetry",
     ] {
         let output = run(&[command, "--help"]);
         assert!(output.status.success(), "{command} help succeeds");
@@ -114,6 +125,61 @@ fn version_and_error_contract_cross_the_process_boundary() {
     let stderr = String::from_utf8(runtime.stderr).expect("runtime diagnostic is UTF-8");
     assert!(stderr.contains("could not read dictionary"));
     assert!(!stderr.contains("Usage: ferrolex"));
+}
+
+#[test]
+fn downloads_without_online_services_fail_and_name_the_archive() {
+    let directory = temporary_directory("no-online-services");
+    let state = directory.join("state");
+    for (ci, reason) in [
+        (true, "online services are not available in CI"),
+        (
+            false,
+            "online services are off; `ferrolex telemetry services`",
+        ),
+    ] {
+        for command in ["fetch", "install"] {
+            let mut program = ferrolex();
+            if !ci {
+                // Like a script on a computer: not in CI, but without a terminal.
+                program.env_remove("DO_NOT_TRACK");
+                program.env_remove("CI").env_remove("GITHUB_ACTIONS");
+            }
+            let output = program
+                .current_dir(&directory)
+                .env("APP_TRACKING_STATE_DIR", &state)
+                .args(["dictionary", command, "vi_VN", "--cache", "dictionaries"])
+                .stdin(Stdio::null())
+                .output()
+                .expect("CLI binary runs");
+            assert_eq!(output.status.code(), Some(3));
+            assert_eq!(output.stdout, b"");
+            let stderr = String::from_utf8(output.stderr).expect("the diagnostic is UTF-8");
+            for part in [
+                reason,
+                "unpack it into `dictionaries`",
+                "https://assets.ferrolex.dev/dictionaries/vi_VN/",
+            ] {
+                assert!(stderr.contains(part), "{part} is missing in: {stderr}");
+            }
+            assert!(!stderr.contains("downloading"), "{stderr}");
+            assert!(!state.exists(), "nothing is stored without an answer");
+        }
+    }
+    fs::remove_dir_all(directory).expect("temporary fixture is removed");
+}
+
+#[test]
+fn choices_for_online_services_need_a_terminal_or_an_explicit_answer() {
+    let status = run(&["telemetry", "status"]);
+    assert!(status.status.success());
+    assert_ne!(status.stdout, b"");
+    let incomplete: [&[&str]; 2] = [&["telemetry", "enable"], &["telemetry", "profile", "reset"]];
+    for arguments in incomplete {
+        let output = run(arguments);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        assert!(output.stdout.is_empty(), "{arguments:?}");
+    }
 }
 
 #[test]

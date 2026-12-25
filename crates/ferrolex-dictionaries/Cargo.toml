@@ -18,6 +18,7 @@ exclude = ["/examples"]
 all-features = true
 
 [dependencies]
+rustls.workspace = true
 sha2.workspace = true
 ureq.workspace = true
 

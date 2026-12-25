@@ -16,6 +16,11 @@ Ferrolex contains no dictionaries. Download a reviewed one into a folder of your
 ferrolex dictionary install en_US --cache dictionaries
 ```
 
+The first download asks whether you want [online services](../../docs/online-services.md).
+Without them, download the archive from the
+[list of dictionaries](../../docs/dictionary-fetching.md#catalog) and unpack it into the same
+folder.
+
 Check a word, ask for suggestions, or check whole files:
 
 ```sh

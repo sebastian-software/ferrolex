@@ -1,8 +1,8 @@
 # Dictionary fetching
 
-ferrolex contains no dictionaries. You can get reviewed ones from the collection of
-LibreOffice in two ways: with the command line or as a ZIP archive from the
-[catalog](#catalog).
+ferrolex contains no dictionaries. The [catalog](#catalog) offers reviewed ones from the
+collection of LibreOffice as ZIP archives. You can download them yourself or let the
+command-line tool do it. Hunspell dictionaries from other places work as well.
 
 ## With the command line
 
@@ -14,16 +14,23 @@ ferrolex dictionary install pl_PL --cache .ferrolex-dictionaries
 ferrolex check --hunspell .ferrolex-dictionaries/pl_PL/pl_PL.aff słowami
 ```
 
-`install` downloads the dictionary, verifies it, and loads it once to make sure that it
-works. `fetch` does the same without loading it. Both print the paths of the files, the
-license, and the addresses of the license notice and the [source files](#source-files).
+`install` downloads the archive of the dictionary, verifies it, and loads the dictionary once
+to make sure that it works. `fetch` does the same without loading it. Both print the paths
+of the files, the license, and the addresses of the license notice and the
+[source files](#source-files).
+
+Downloads are one of the [online services](online-services.md), which are off until you turn
+them on. ferrolex asks for that when you download a dictionary on a terminal for the first
+time. Without online services, both commands only accept files that are already there, and
+otherwise print the address of the archive.
 
 Nothing is downloaded implicitly. Checking words, tests, and builds work offline.
 
-## As a ZIP archive
+## By hand
 
 Download an archive from the [catalog](#catalog) and unpack it into the directory for
-your dictionaries. The files are then in the same place as after `install`:
+your dictionaries. This is also the way for CI, where online services are not available.
+The files are then in the same place as after `install`:
 
 ```sh
 unzip pl_PL.zip -d .ferrolex-dictionaries
@@ -102,18 +109,6 @@ Chinese, Japanese, and Swedish. These languages are missing:
 
 ## Guarantees
 
-For downloads with the command line and the Rust API:
-
-- Only `https://` addresses at the pinned revision are used, and redirects are refused.
-- Every file must have the SHA-256 checksum from the catalog before it is written.
-- A file that is already in the cache and has the right checksum is used without a
-  download. A file with other content is kept, and the command fails.
-- Files are written completely or not at all, also when several processes install the same
-  dictionary at the same time.
-- There are no retries, updates, or usage statistics.
-- Connecting may take 10 seconds, the start of the answer 15 seconds, a file 60 seconds,
-  and a request 75 seconds in total. After that, the command fails and names the address.
-
 For the archives:
 
 - An address always gives the same file. A new archive gets a new address, and the old one
@@ -121,9 +116,25 @@ For the archives:
 - The catalog has the SHA-256 checksum of every archive. In Rust, use
   `find_locale("de_DE")` with `archive()` and `sources()`.
 
+For downloads with the command line and the Rust API:
+
+- Only `https://` addresses from the catalog are used, and redirects are refused.
+- An archive must have the SHA-256 checksum from the catalog before it is unpacked, and
+  each file before it is written.
+- A file that is already in the cache and has the right checksum is used without a
+  download. A file with other content is kept, and the command fails.
+- Each file is written completely or not at all, also when several processes install the
+  same dictionary at the same time. If the command fails, one of the two files can already
+  be there. The next run uses it.
+- A dictionary is never updated by itself.
+- A download may take 60 seconds on the command line, and 75 seconds per file with the Rust
+  API. After that, it fails and names the address.
+
 ## Rust API
 
-The `ferrolex` crate offers the same functions:
+The `ferrolex` crate has the catalog and an installer with the same guarantees. It does not
+use our server: `UreqFetcher` downloads the original files from the repository of LibreOffice.
+You can also pass your own `Fetcher`, or unpack an archive and only load the files.
 
 ```rust,no_run
 use ferrolex::{

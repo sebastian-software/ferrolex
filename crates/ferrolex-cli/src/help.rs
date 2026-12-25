@@ -18,6 +18,7 @@ Usage: ferrolex --help | --version
        ferrolex dictionary fetch <LOCALE> --cache <PATH>
        ferrolex dictionary install <LOCALE> --cache <PATH>
        ferrolex dictionary add-word [--workspace <PATH> | --global] <WORD>
+       ferrolex telemetry [services | status | preview | disable | delete | ...]
 
 SOURCES are any of:
   --dictionary <PATH>    Plain word list (repeatable)
@@ -126,9 +127,33 @@ Usage: ferrolex dictionary <list | fetch | install | add-word> [OPTIONS]
 
 Lists reviewed dictionaries, downloads one, or records a user word.
 User words are automatically included by check, suggest, and analyze.
+Downloads need online services. The first one on a terminal asks whether you want them.
+Without them, download an archive from the catalog and unpack it into the cache.
   list                               Print the catalog
   fetch <LOCALE> --cache <PATH>      Download and verify a dictionary
   install <LOCALE> --cache <PATH>    Download, verify, and load a dictionary
   add-word [--workspace <PATH> | --global] <WORD>
 
 Example: ferrolex dictionary install pl_PL --cache .ferrolex-dictionaries";
+
+pub(crate) const TELEMETRY: &str = "\
+Usage: ferrolex telemetry [<COMMAND>]
+
+Shows and changes your choices for online services and usage reports. Everything is off
+until you turn it on, and your files and their text never leave your computer.
+  services            Choose online services and statistics
+  status              Show the current choices (default)
+  preview             Show the usage reports that wait to be sent
+  enable [--accept]   Turn usage reports on
+  enable-ci           Turn usage reports on for one CI job
+  disable             Turn usage reports and statistics off
+  delete              Turn everything off and delete the reports on the server
+  sync                Send pending changes of your choices now
+  history <enable [--accept] | disable | status | sync>
+                      Keep monthly summaries for 24 months
+  publication <enable [--accept] | disable | status | sync>
+                      Include your usage in published monthly totals
+  profile <enable [--accept] | disable | status | sync | reset --all-tools>
+                      Link the reports of our tools on this computer
+
+Example: ferrolex telemetry services";

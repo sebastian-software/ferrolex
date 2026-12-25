@@ -3,10 +3,11 @@
 //! ```sh
 //! cargo run --release -p ferrolex-dictionaries --example dictionary_archives -- <command>
 //!
-//! list                          prints locale, SHA-256, size, and address of all files
-//! build <directory> [<file>...] packs dictionaries, downloads the archives with their
-//!                               sources, and compares both with the catalog
-//! update <directory>            packs all dictionaries and writes src/archives.rs
+//! list                            prints locale, SHA-256, size, and address of all files
+//! fetch <directory> [<locale>...] downloads the original files, for tests and comparisons
+//! build <directory> [<file>...]   packs dictionaries, downloads the archives with their
+//!                                 sources, and compares both with the catalog
+//! update <directory>              packs all dictionaries and writes src/archives.rs
 //! ```
 //!
 //! The same files always give the same archive, as long as the compression library in
@@ -18,18 +19,21 @@ use std::fmt::{Display, Write as _};
 use std::fs;
 use std::io::Write as _;
 use std::path::Path;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use ferrolex_dictionaries::{
-    DictionaryInstaller, FetchError, Fetcher, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION,
-    LibreOfficeDictionary, UreqFetcher,
+    DictionaryInstaller, FetchError, Fetcher, InstalledDictionary, LIBREOFFICE_CATALOG,
+    LIBREOFFICE_REVISION, LibreOfficeDictionary, UreqFetcher, find_locale,
 };
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
 use rawzip::time::UtcDateTime;
 use rawzip::{CompressionMethod, ZipArchiveWriter};
+use rustls::crypto::ring;
 use sha2::{Digest as _, Sha256};
+use ureq::tls::TlsConfig;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -85,10 +89,32 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        ["fetch", directory, locales @ ..] => {
+            for dictionary in dictionaries(locales)? {
+                fetch(dictionary, Path::new(directory))?;
+            }
+            Ok(())
+        }
         ["build", directory, names @ ..] => build(Path::new(directory), names),
         ["update", directory] => update(Path::new(directory)),
         _ => Err("see the first lines of this program for its commands".into()),
     }
+}
+
+/// The entries for the locales, or the whole catalog if there are none.
+fn dictionaries(locales: &[&str]) -> Result<Vec<LibreOfficeDictionary>> {
+    if locales.is_empty() {
+        return Ok(LIBREOFFICE_CATALOG.to_vec());
+    }
+    locales
+        .iter()
+        .map(|locale| Ok(find_locale(locale).ok_or(format!("{locale} is not in the catalog"))?))
+        .collect()
+}
+
+/// Downloads the original files into `<directory>/<locale>`.
+fn fetch(source: LibreOfficeDictionary, directory: &Path) -> Result<InstalledDictionary> {
+    Ok(DictionaryInstaller::new(PatientFetcher).install(&source.manifest()?, directory)?)
 }
 
 /// A file on the download server.
@@ -197,8 +223,7 @@ fn update(directory: &Path) -> Result<()> {
 fn pack(source: LibreOfficeDictionary, directory: &Path) -> Result<Vec<u8>> {
     let locale = source.locale();
     let manifest = source.manifest()?;
-    let installed =
-        DictionaryInstaller::new(PatientFetcher).install(&manifest, &directory.join("files"))?;
+    let installed = fetch(source, &directory.join("files"))?;
 
     let mut files = vec![
         (
@@ -358,11 +383,20 @@ fn patiently<E: Display>(
 
 /// Downloads an archive with sources. Unlike `UreqFetcher`, it follows redirects, because
 /// the projects use them. The checksum shows whether it is the right file.
+#[expect(
+    deprecated,
+    reason = "ring is easier to build than the default, which also needs CMake on some platforms"
+)]
 fn download_source(url: &str) -> std::result::Result<Vec<u8>, ureq::Error> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .https_only(true)
             .timeout_global(Some(Duration::from_secs(300)))
+            .tls_config(
+                TlsConfig::builder()
+                    .unversioned_rustls_crypto_provider(Arc::new(ring::default_provider()))
+                    .build(),
+            )
             .build(),
     );
     agent

@@ -27,12 +27,16 @@ use crate::commands::analyze::{
 use crate::commands::explain::render_explanation;
 use crate::commands::suggest::completeness_code;
 use crate::error::CliError;
+use crate::help;
 use crate::output::{LineIndex, RunOutcome};
 use crate::sources::{import_hunspell_files, load_dictionaries, read_compiled_artifact};
 use crate::user_dictionary::{STALE_TEMPORARY_FILE_AGE, add_word, hidden_sibling, lock};
-use crate::{help, run};
 
 static NEXT_TEMPORARY_FILE: AtomicUsize = AtomicUsize::new(0);
+
+fn run(arguments: impl IntoIterator<Item = String>) -> Result<RunOutcome, CliError> {
+    crate::run(&parse_arguments(arguments)?)
+}
 
 /// Suggests "receive" for everything, always too late, and counts how often it is asked.
 struct CountingDictionary {

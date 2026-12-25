@@ -10,8 +10,8 @@ both `--option value` and `--option=value` forms.
 - `1`: `check` or `analyze` found a misspelling, or a dictionary is malformed.
 - `2`: the command invocation is invalid. The diagnostic is followed by the
   usage synopsis on standard error.
-- `3`: an operational failure occurred, such as a missing input file or a failed
-  download. The diagnostic is written to standard
+- `3`: an operational failure occurred, such as a missing input file, a failed
+  download, or a download without [online services](online-services.md). The diagnostic is written to standard
   error without a usage dump.
 
 Normal findings are written to standard output so callers can process them;
@@ -66,3 +66,6 @@ workspace and the global one are added automatically.
 files are read on every start, which takes between about 20 ms and one second depending
 on the size of the dictionary. `--tolerant` accepts
 [slightly malformed files](hunspell-format.md#slightly-malformed-files).
+
+`ferrolex dictionary install` downloads [reviewed dictionaries](dictionary-fetching.md) if
+you turn on [online services](online-services.md).

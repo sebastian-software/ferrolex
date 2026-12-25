@@ -18,6 +18,12 @@ export const documents = [
     section: "guide",
   },
   {
+    source: "docs/online-services.md",
+    path: "guide/online-services",
+    title: "Online services",
+    section: "guide",
+  },
+  {
     source: "docs/compatibility.md",
     path: "evidence/compatibility",
     title: "Compatibility",

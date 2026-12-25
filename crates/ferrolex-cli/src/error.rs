@@ -5,6 +5,7 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use app_tracking::cli::TelemetryCommandError;
 use ferralk::WalkError;
 use ferralk::ferralk_glob::PatternError;
 use ferrolex_code::{AnalyzerConfigError, ProjectConfigError};
@@ -65,12 +66,16 @@ pub(crate) enum CliError {
     },
     DictionaryManifest(ManifestError),
     FetchDictionary(FetchError),
+    Telemetry(TelemetryCommandError),
     WriteOutput(io::Error),
 }
 
 impl CliError {
     pub(crate) const fn is_usage(&self) -> bool {
-        matches!(self, Self::Usage(_))
+        matches!(
+            self,
+            Self::Usage(_) | Self::Telemetry(TelemetryCommandError::Usage(_))
+        )
     }
 }
 
@@ -181,9 +186,13 @@ impl fmt::Display for CliError {
             Self::DictionaryManifest(source) => {
                 write!(formatter, "invalid dictionary review manifest: {source}")
             }
-            Self::FetchDictionary(source) => {
-                write!(formatter, "could not fetch dictionary: {source}")
+            Self::FetchDictionary(FetchError::Transport(reason)) => {
+                write!(formatter, "could not download the dictionary: {reason}")
             }
+            Self::FetchDictionary(source) => {
+                write!(formatter, "could not install the dictionary: {source}")
+            }
+            Self::Telemetry(source) => source.fmt(formatter),
             Self::WriteOutput(source) => {
                 write!(formatter, "could not write the output: {source}")
             }
@@ -211,6 +220,7 @@ impl Error for CliError {
             Self::ApplyProjectConfig { source, .. } => Some(source),
             Self::DictionaryManifest(source) => Some(source),
             Self::FetchDictionary(source) => Some(source),
+            Self::Telemetry(source) => source.source(),
             Self::InvalidDictionary(source) => Some(source),
             Self::InvalidUserWord(source) => Some(source),
         }
