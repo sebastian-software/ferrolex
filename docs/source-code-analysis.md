@@ -51,18 +51,16 @@ Unicode letter boundaries are respected. A caller can select whether a leading
 single uppercase letter remains attached to its following word (`OAuth`) or is
 returned independently (`O`, `Auth`).
 
-`recombine_identifier_suggestion` turns a suggested replacement for an
-identifier segment into one complete token edit. It retains the surrounding
-identifier text and follows lower-, upper-, and initial-uppercase segment
-casing, for example `OAuthAuthentcationProvider` becomes
-`OAuthAuthenticationProvider`.
+Every identifier `Finding` can turn a suggestion for one segment into a
+replacement for the whole token with `whole_identifier_suggestion`. It retains
+the surrounding identifier text and follows lower-, upper-, and
+initial-uppercase segment casing, for example `OAuthAuthentcationProvider`
+becomes `OAuthAuthenticationProvider`.
 
 For one-off integrations, `Analyzer::check_identifier` applies the same
-configured splitting and policy directly to an identifier. Every identifier
-`Finding` can turn a segment candidate into its full-token replacement with
-`whole_identifier_suggestion`; the older free recombination helper remains
-available. `ferrolex analyze --suggest` emits up to three bounded suggestions
-per finding and renders identifier candidates as full, case-preserving edits.
+configured splitting and policy directly to an identifier.
+`ferrolex analyze --suggest` emits up to three bounded suggestions per finding
+and renders identifier candidates as full, case-preserving edits.
 
 ## Classification and ignores
 

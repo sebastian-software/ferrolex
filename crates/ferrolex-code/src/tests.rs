@@ -1,0 +1,375 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use ferrolex_core::{Checker, Dictionary, Normalization, UserDictionary, WordList};
+
+use crate::token::classify;
+use crate::{
+    Analyzer, CommentSyntax, DirectiveProblem, Document, IdentifierSegment, IdentifierSplitConfig,
+    ProjectConfig, ProjectConfigError, SingleLetterPrefix, TokenClass, split_identifier,
+};
+
+struct CountingDictionary {
+    accepted: &'static str,
+    lookups: AtomicUsize,
+}
+
+impl CountingDictionary {
+    const fn new(accepted: &'static str) -> Self {
+        Self {
+            accepted,
+            lookups: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl Dictionary for CountingDictionary {
+    fn contains(&self, word: &str) -> bool {
+        self.lookups.fetch_add(1, Ordering::Relaxed);
+        word == self.accepted
+    }
+}
+
+struct ChangingDictionary {
+    lookups: AtomicUsize,
+}
+
+impl Dictionary for ChangingDictionary {
+    fn contains(&self, word: &str) -> bool {
+        word == "typo" && self.lookups.fetch_add(1, Ordering::Relaxed) > 0
+    }
+}
+
+#[test]
+fn splits_rfc_identifiers_with_unicode_and_digits() {
+    let segments = |identifier| {
+        split_identifier(identifier, IdentifierSplitConfig::default())
+            .into_iter()
+            .map(|segment| segment.text().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(segments("userAuthenticator"), ["user", "Authenticator"]);
+    assert_eq!(
+        segments("OAuthAuthenticationProvider"),
+        ["OAuth", "Authentication", "Provider"]
+    );
+    assert_eq!(segments("HTTPResponseCode"), ["HTTP", "Response", "Code"]);
+    assert_eq!(segments("user_profile_image"), ["user", "profile", "image"]);
+    assert_eq!(segments("StraßeÜberblick"), ["Straße", "Überblick"]);
+    assert_eq!(segments("version2Parser"), ["version", "2", "Parser"]);
+    assert_eq!(segments("cafe\u{301}"), ["cafe\u{301}"]);
+}
+
+#[test]
+fn joins_a_single_letter_only_with_a_following_word() {
+    let segments = |identifier| -> Vec<_> {
+        split_identifier(identifier, IdentifierSplitConfig::default())
+            .iter()
+            .map(IdentifierSegment::text)
+            .collect()
+    };
+    assert_eq!(segments("AAuth"), ["AAuth"]);
+    assert_eq!(segments("A1Parser"), ["A", "1", "Parser"]);
+    assert_eq!(segments("one-AAuthTwo"), ["one", "AAuth", "Two"]);
+}
+
+#[test]
+fn avoids_duplicate_nfc_lookups_without_hiding_live_updates() {
+    let misses = CountingDictionary::new("");
+    let analyzer = Analyzer::builder(&misses).build();
+    assert_eq!(analyzer.check(&Document::new("typo")).findings().len(), 1);
+    assert_eq!(misses.lookups.load(Ordering::Relaxed), 1);
+
+    let normalized = CountingDictionary::new("café");
+    let analyzer = Analyzer::builder(&normalized).build();
+    assert!(
+        analyzer
+            .check(&Document::new("cafe\u{301}"))
+            .findings()
+            .is_empty()
+    );
+    assert_eq!(normalized.lookups.load(Ordering::Relaxed), 2);
+
+    let changing = ChangingDictionary {
+        lookups: AtomicUsize::new(0),
+    };
+    let analyzer = Analyzer::builder(&changing).build();
+    assert_eq!(
+        analyzer.check(&Document::new("typo typo")).findings().len(),
+        1
+    );
+}
+
+#[test]
+fn supports_the_alternative_single_letter_prefix_policy() {
+    let segments = split_identifier(
+        "OAuth",
+        IdentifierSplitConfig::with_single_letter_prefix(SingleLetterPrefix::Separate),
+    );
+
+    assert_eq!(
+        segments
+            .into_iter()
+            .map(|segment| segment.text())
+            .collect::<Vec<_>>(),
+        ["O", "Auth"]
+    );
+}
+
+#[test]
+fn project_configuration_round_trips_and_changes_analysis() {
+    let config = ProjectConfig::from_text(
+        "# project policy\nignore-word = Ferrolex\nignore-pattern = ^generated_[a-z]+$\nminimum-word-length = 3\nsingle-letter-prefix = separate\ninclude = **/*.rs\nexclude = target/**\n",
+    )
+    .expect("configuration is valid");
+    assert_eq!(
+        ProjectConfig::from_text(&config.to_text()),
+        Ok(config.clone())
+    );
+
+    let dictionary = WordList::new(["Auth"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary)
+        .project_config(&config)
+        .expect("pattern compiles")
+        .build();
+    let analysis = analyzer.check(&Document::new("Ferrolex generated_token OAuth"));
+
+    assert!(analysis.findings().is_empty());
+    assert_eq!(config.include_patterns().collect::<Vec<_>>(), ["**/*.rs"]);
+    assert_eq!(config.exclude_patterns().collect::<Vec<_>>(), ["target/**"]);
+}
+
+#[test]
+fn project_configuration_reports_line_or_pattern_errors() {
+    assert_eq!(
+        ProjectConfig::from_text("unknown = value\n"),
+        Err(ProjectConfigError::InvalidLine {
+            line: 1,
+            message: "unknown key `unknown`".to_owned(),
+        })
+    );
+
+    let config =
+        ProjectConfig::from_text("ignore-pattern = [\n").expect("syntax alone is preserved");
+    let empty = WordList::new(std::iter::empty::<&str>()).expect("empty dictionary is valid");
+    assert!(Analyzer::builder(&empty).project_config(&config).is_err());
+}
+
+#[test]
+fn classifies_unambiguous_special_tokens_before_identifiers() {
+    assert_eq!(classify("https://example.com"), TokenClass::Url);
+    assert_eq!(classify("maintainer@example.com"), TokenClass::Email);
+    assert_eq!(classify("0xdeadbeef"), TokenClass::Hash);
+    assert_eq!(classify("2026"), TokenClass::Number);
+    assert_eq!(
+        classify("crates/ferrolex-code/src/lib.rs"),
+        TokenClass::Path
+    );
+    assert_eq!(
+        classify(r"crates\ferrolex-code\src\lib.rs"),
+        TokenClass::Path
+    );
+    assert_eq!(
+        classify("QXV0aGVudGljYXRpb25Qcm92aWRlcg=="),
+        TokenClass::Base64
+    );
+    assert_eq!(
+        classify("6f1c2b3a-4d5e-6f70-8123-456789abcdef"),
+        TokenClass::Uuid
+    );
+    assert_eq!(classify("example.com"), TokenClass::Domain);
+    assert_eq!(classify("__generated_token__"), TokenClass::GeneratedToken);
+    assert_eq!(classify("HTTP"), TokenClass::Acronym);
+}
+
+#[test]
+fn keeps_words_and_identifiers_out_of_machine_token_classes() {
+    assert_eq!(classify("defaced"), TokenClass::NaturalWord);
+    assert_eq!(classify("acceded"), TokenClass::NaturalWord);
+    assert_eq!(
+        classify("sha256HexDigestValidatorTyop"),
+        TokenClass::Identifier
+    );
+}
+
+#[test]
+fn checks_identifier_segments_and_preserves_the_whole_identifier() {
+    let dictionary = WordList::new(["let", "user", "Authentication", "Provider", "build"])
+        .expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary).build();
+    let source = "let userAuthentcationProvider = build();";
+
+    let analysis = analyzer.check(&Document::new(source));
+    let finding = analysis.findings().first().expect("the typo is reported");
+
+    assert_eq!(finding.word(), "Authentcation");
+    assert_eq!(finding.token(), "userAuthentcationProvider");
+    assert_eq!(finding.class(), TokenClass::Identifier);
+    assert_eq!(&source[finding.range()], finding.word());
+    assert_eq!(&source[finding.token_range()], finding.token());
+}
+
+#[test]
+fn checks_one_identifier_and_exposes_a_whole_identifier_suggestion() {
+    let dictionary =
+        WordList::new(["OAuth", "Authentication", "Provider"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary).build();
+
+    let analysis = analyzer.check_identifier("OAuthAuthentcationProvider");
+    let finding = analysis.findings().first().expect("the typo is reported");
+
+    assert_eq!(finding.word(), "Authentcation");
+    assert_eq!(
+        finding.whole_identifier_suggestion("authentication"),
+        Some("OAuthAuthenticationProvider".to_owned())
+    );
+}
+
+#[test]
+fn normalizes_nfd_lookup_and_keeps_apostrophes_in_prose_words() {
+    let dictionary = WordList::new(["café", "don't"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary).build();
+    let source = "cafe\u{301} don't typo";
+
+    let analysis = analyzer.check(&Document::new(source));
+    let findings = analysis.findings();
+
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].word(), "typo");
+    assert_eq!(&source[findings[0].range()], "typo");
+}
+
+#[test]
+fn ignores_default_machine_tokens_and_full_regex_matches() {
+    let dictionary = WordList::new(["generated", "token"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary)
+        .ignore_pattern("generated_[A-Za-z]+")
+        .expect("pattern is valid")
+        .build();
+    let source = "https://example.com maintainer@example.com 0xdeadbeef crates/ferrolex-code/src/lib.rs QXV0aGVudGljYXRpb25Qcm92aWRlcg== generated_value";
+
+    assert!(analyzer.check(&Document::new(source)).findings().is_empty());
+}
+
+#[test]
+fn anchors_ignore_patterns_before_compilation() {
+    let dictionary = WordList::new(std::iter::empty::<&str>()).expect("empty dictionary is valid");
+    let analyzer = Analyzer::builder(&dictionary)
+        .ignore_pattern("foo|foobar")
+        .expect("pattern is valid")
+        .build();
+
+    assert!(
+        analyzer
+            .check(&Document::new("foobar"))
+            .findings()
+            .is_empty()
+    );
+}
+
+#[test]
+fn directives_only_apply_inside_configured_comments() {
+    let dictionary = WordList::new(["known"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary).build();
+    let source =
+        "// ferrolex:ignore local\nlocal typo\n// ferrolex:disable\ntypo\n// ferrolex:enable\ntypo";
+
+    let analysis =
+        analyzer.check(&Document::new(source).with_comment_syntax(CommentSyntax::line("//")));
+
+    assert_eq!(
+        analysis
+            .findings()
+            .iter()
+            .map(super::Finding::word)
+            .collect::<Vec<_>>(),
+        ["typo", "typo"]
+    );
+    assert!(
+        analyzer
+            .check(&Document::new(source))
+            .findings()
+            .iter()
+            .any(|finding| finding.word() == "local")
+    );
+}
+
+#[test]
+fn directives_in_trailing_comments_are_ignored() {
+    let dictionary = WordList::new(["known"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary).build();
+    let source = "let value = 1; // ferrolex:ignore typo\ntypo";
+
+    let analysis =
+        analyzer.check(&Document::new(source).with_comment_syntax(CommentSyntax::line("//")));
+
+    assert!(analysis.directive_diagnostics().is_empty());
+    assert!(
+        analysis
+            .findings()
+            .iter()
+            .any(|finding| finding.word() == "typo")
+    );
+}
+
+#[test]
+fn recognizes_html_comment_directives() {
+    let dictionary = WordList::new(["known"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary).build();
+    let source = "<!-- ferrolex:ignore typo -->\ntypo";
+
+    assert!(
+        analyzer
+            .check(&Document::new(source).with_comment_syntax(CommentSyntax::Html))
+            .findings()
+            .is_empty()
+    );
+}
+
+#[test]
+fn reports_malformed_directives_without_stopping_analysis() {
+    let dictionary = WordList::new(["known"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary).build();
+    let source = "# ferrolex:ignore\nunknown";
+
+    let analysis =
+        analyzer.check(&Document::new(source).with_comment_syntax(CommentSyntax::line("#")));
+
+    assert_eq!(
+        analysis.directive_diagnostics()[0].problem(),
+        DirectiveProblem::MissingIgnoredWords
+    );
+    assert_eq!(analysis.findings()[0].word(), "unknown");
+}
+
+#[test]
+fn project_overlay_participates_in_code_analysis_immediately() {
+    let base = WordList::new(["Project"]).expect("test words are valid");
+    let overlay = UserDictionary::new(Normalization::Exact);
+    overlay.insert("Ferrolex").expect("word is valid");
+    let checker = Checker::builder()
+        .dictionary(base)
+        .dictionary(overlay)
+        .build();
+    let analyzer = Analyzer::builder(&checker).build();
+
+    assert!(
+        analyzer
+            .check(&Document::new("FerrolexProject"))
+            .findings()
+            .is_empty()
+    );
+}
+
+#[test]
+fn recombines_identifier_suggestions_with_segment_casing() {
+    let dictionary = WordList::new(["OAuth", "Provider"]).expect("test words");
+    let analyzer = Analyzer::builder(&dictionary).build();
+    let analysis = analyzer.check(&Document::new("OAuthAuthentcationProvider"));
+    let finding = analysis.findings().first().expect("one misspelled segment");
+
+    assert_eq!(
+        finding.whole_identifier_suggestion("authentication"),
+        Some("OAuthAuthenticationProvider".to_owned())
+    );
+}
