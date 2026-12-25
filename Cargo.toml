@@ -23,6 +23,11 @@ ferrolex-dictionaries.workspace = true
 ferrolex-hunspell.workspace = true
 ferrolex-suggest.workspace = true
 
+[dev-dependencies]
+ferrolex-code.workspace = true
+ferrolex-compiler.workspace = true
+serde_json.workspace = true
+
 [lints]
 workspace = true
 

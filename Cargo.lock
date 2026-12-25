@@ -376,10 +376,13 @@ dependencies = [
 name = "ferrolex"
 version = "0.4.0"
 dependencies = [
+ "ferrolex-code",
+ "ferrolex-compiler",
  "ferrolex-core",
  "ferrolex-dictionaries",
  "ferrolex-hunspell",
  "ferrolex-suggest",
+ "serde_json",
 ]
 
 [[package]]

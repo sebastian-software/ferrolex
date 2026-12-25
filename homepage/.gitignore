@@ -1,0 +1,13 @@
+node_modules/
+build/
+.DS_Store
+app/routes.ts
+app/data/site.json
+app/data/navigation.json
+app/data/comparison.json
+app/data/home-code.json
+# Generated from canonical repository documentation.
+app/routes/guide/
+app/routes/reference/
+app/routes/evidence/
+app/routes/changelog.md
