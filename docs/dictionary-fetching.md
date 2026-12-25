@@ -42,6 +42,12 @@ ferrolex.
 | `id_ID` | Indonesian | `id/id_ID.aff` | `LGPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/id/LICENSE-dict) |
 | `hi_IN` | Hindi | `hi_IN/hi_IN.aff` | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/hi_IN/COPYING) |
 | `bn_BD` | Bengali | `bn_BD/bn_BD.aff` | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/bn_BD/COPYING) |
+| `cs_CZ` | Czech | `cs_CZ/cs_CZ.aff` | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/cs_CZ/README_cs.txt) |
+| `el_GR` | Greek | `el_GR/el_GR.aff` | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/el_GR/README_el_GR.txt) |
+| `fa_IR` | Persian | `fa_IR/fa-IR.aff` | `Apache-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/fa_IR/LICENSE) |
+| `ko_KR` | Korean | `ko_KR/ko_KR.aff` | `GPL-3.0-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ko_KR/README_ko_KR.txt) |
+| `ro_RO` | Romanian | `ro/ro_RO.aff` | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ro/README_EN.txt) |
+| `vi_VN` | Vietnamese | `vi/vi_VN.aff` | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/vi/LICENSES-en.txt) |
 
 The license expressions were reviewed for the exact files. They are no legal advice.
 `OR` means that you can choose one of the licenses. If you pass a dictionary on, you
@@ -50,8 +56,16 @@ have to comply with its license; the license of ferrolex does not cover it.
 [Compatibility](compatibility.md) shows how well each dictionary works. The Bengali one
 is slightly malformed. `install` takes care of that; other commands need `--tolerant`.
 
-Chinese, Japanese, and Korean are missing because ferrolex cannot split texts in these
-languages into words. Urdu is missing because the collection has no dictionary for it.
+The catalog covers the 20 languages that
+[most websites use](https://w3techs.com/technologies/overview/content_language), except for
+Chinese and Japanese: ferrolex cannot split texts without spaces into words.
+
+These languages are missing for other reasons:
+
+- Danish: checking works, but three of four searches for suggestions reach the time limit
+  before they find anything.
+- Telugu: the dictionary rejects more than half of the words in correct texts.
+- Finnish and Urdu: the collection has no dictionaries for them.
 
 ## Guarantees
 

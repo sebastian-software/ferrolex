@@ -24,10 +24,11 @@ static NEXT_CACHE: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
 fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
-    assert_eq!(LIBREOFFICE_CATALOG.len(), 18);
+    assert_eq!(LIBREOFFICE_CATALOG.len(), 24);
     for locale in [
         "en_US", "de_DE", "hu_HU", "es_ES", "fr_FR", "it_IT", "pt_BR", "pt_PT", "nl_NL", "pl_PL",
-        "ru_RU", "tr_TR", "ar", "uk_UA", "sv_SE", "id_ID", "hi_IN", "bn_BD",
+        "ru_RU", "tr_TR", "ar", "uk_UA", "sv_SE", "id_ID", "hi_IN", "bn_BD", "cs_CZ", "el_GR",
+        "fa_IR", "ko_KR", "ro_RO", "vi_VN",
     ] {
         let dictionary = find_locale(locale).expect("catalog contains requested locale");
         assert_eq!(dictionary.revision(), LIBREOFFICE_REVISION);
@@ -91,6 +92,12 @@ fn catalog_exposes_reviewed_spdx_expressions_for_each_locale() {
         ("id_ID", "LGPL-3.0-only"),
         ("hi_IN", "GPL-2.0-only"),
         ("bn_BD", "GPL-2.0-only"),
+        ("cs_CZ", "GPL-2.0-only"),
+        ("el_GR", "GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1"),
+        ("fa_IR", "Apache-2.0"),
+        ("ko_KR", "GPL-3.0-or-later"),
+        ("ro_RO", "GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1"),
+        ("vi_VN", "GPL-2.0-only"),
     ] {
         assert_eq!(
             find_locale(locale)
