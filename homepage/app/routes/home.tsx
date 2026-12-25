@@ -68,7 +68,7 @@ const installation = {
     {
       value: "cli",
       label: "CLI",
-      command: "cargo install --locked ferrolex-cli",
+      command: "cargo install ferrolex-cli",
       note: `Requires Rust ${rustVersion}+. Run ferrolex --help to see the commands.`,
     },
     {

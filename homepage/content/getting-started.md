@@ -7,7 +7,7 @@ can change in minor releases.
 ## Install the command-line tool
 
 ```sh
-cargo install --locked ferrolex-cli
+cargo install ferrolex-cli
 ```
 
 Ferrolex contains no dictionaries. Download a reviewed one into a folder of your choice:
