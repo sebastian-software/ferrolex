@@ -10,7 +10,7 @@ CLI contract.
 [`ferrolex-text`](https://docs.rs/ferrolex-text) is the canonical tokenizer for
 plain text and extracted catalog strings. `check_text` returns the original
 token and its UTF-8 byte range while applying the shared rules for Unicode
-letters, combining marks, apostrophes, and alphanumeric adjacency. Recognition
+letters, combining marks, apostrophes, joiners, and alphanumeric adjacency. Recognition
 is delegated to the caller-provided `ferrolex-core::Dictionary`.
 
 The crate deliberately does not parse Markdown, PO, source code, or any other

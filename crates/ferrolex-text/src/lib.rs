@@ -64,9 +64,11 @@ impl<'text> Iterator for Misspellings<'_, 'text> {
 /// Checks natural-language words in `text` against `dictionary`.
 ///
 /// Tokens comprise Unicode alphabetic characters and may contain a straight
-/// or curly apostrophe between letters. Alphabetic fragments directly adjacent
-/// to Unicode numeric characters are treated as part of an alphanumeric token
-/// and skipped. All returned ranges are valid UTF-8 byte boundaries in `text`.
+/// or curly apostrophe between letters, and zero-width joiners and non-joiners.
+/// Alphabetic fragments directly adjacent to Unicode numeric characters are
+/// treated as part of an alphanumeric token and skipped, and so are the ordinal
+/// indicators in `1.º` and `2.ª`. All returned ranges are valid UTF-8 byte
+/// boundaries in `text`.
 #[must_use]
 pub fn check_text<'dictionary, 'text>(
     dictionary: &'dictionary impl Dictionary,
@@ -105,7 +107,7 @@ impl<'text> Iterator for WordTokens<'text> {
 
             while let Some((offset, character)) = characters.next() {
                 let character_end = tail_start + offset + character.len_utf8();
-                if is_word_character(character) {
+                if is_word_character(character) || is_joiner(character) {
                     end = character_end;
                     continue;
                 }
@@ -124,6 +126,7 @@ impl<'text> Iterator for WordTokens<'text> {
             self.next_byte = end;
             if is_adjacent_to_numeric(self.text, start, end)
                 || contains_numeric_character(self.text, start, end)
+                || matches!(&self.text[start..end], "º" | "ª")
             {
                 continue;
             }
@@ -134,6 +137,12 @@ impl<'text> Iterator for WordTokens<'text> {
 
 fn is_word_character(character: char) -> bool {
     character.is_alphabetic() || canonical_combining_class(character) != 0
+}
+
+/// The zero-width non-joiner and joiner control how the letters around them connect.
+/// They occur inside words in Persian and in several Indian languages.
+fn is_joiner(character: char) -> bool {
+    matches!(character, '\u{200c}' | '\u{200d}')
 }
 
 fn is_adjacent_to_numeric(text: &str, start: usize, end: usize) -> bool {
@@ -205,6 +214,28 @@ mod tests {
         assert_eq!(misspellings.len(), 1);
         assert_eq!(misspellings[0].word(), "typo");
         assert_eq!(&text[misspellings[0].range()], "typo");
+    }
+
+    #[test]
+    fn keeps_words_with_joiners_together() {
+        let dictionary = WordList::new(["می\u{200c}شود", "এই"]).expect("test words are valid");
+        let text = "می\u{200c}شود، এ\u{200c}ই ই\u{200d} 👩\u{200d}💻";
+        let misspellings = check_text(&dictionary, text).collect::<Vec<_>>();
+
+        assert_eq!(misspellings.len(), 1);
+        assert_eq!(misspellings[0].word(), "ই\u{200d}");
+        assert_eq!(&text[misspellings[0].range()], "ই\u{200d}");
+    }
+
+    #[test]
+    fn skips_ordinal_indicators() {
+        let dictionary = WordList::new(["Artigo"]).expect("test word is valid");
+
+        assert!(
+            check_text(&dictionary, "Artigo 1.º, 2.ª 3º")
+                .next()
+                .is_none()
+        );
     }
 
     #[test]

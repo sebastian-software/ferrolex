@@ -145,14 +145,17 @@ fn next_run(text: &str, position: usize) -> Option<Range<usize>> {
     let is_part = |character: char| is_word_character(character) || character.is_numeric();
     let start = position + text[position..].find(is_part)?;
     let mut characters = text[start..].char_indices().peekable();
+    let mut follows_letter = false;
     while let Some((offset, character)) = characters.next() {
         let is_inner_apostrophe = matches!(character, '\'' | '’')
             && characters
                 .peek()
                 .is_some_and(|(_, next)| next.is_alphabetic());
-        if !is_part(character) && !is_inner_apostrophe {
+        let is_inner_joiner = follows_letter && is_joiner(character);
+        if !is_part(character) && !is_inner_apostrophe && !is_inner_joiner {
             return Some(start..start + offset);
         }
+        follows_letter = is_word_character(character) || is_inner_joiner;
     }
     Some(start..text.len())
 }
@@ -176,4 +179,10 @@ fn is_number(text: &str) -> bool {
 
 pub(crate) fn is_word_character(character: char) -> bool {
     character.is_alphabetic() || canonical_combining_class(character) != 0
+}
+
+/// The zero-width non-joiner and joiner control how the letters around them connect.
+/// They occur inside words in Persian and in several Indian languages.
+pub(crate) fn is_joiner(character: char) -> bool {
+    matches!(character, '\u{200c}' | '\u{200d}')
 }

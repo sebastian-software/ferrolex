@@ -81,7 +81,9 @@ dictionary lookup, ferrolex also tries its NFC form; this recognizes decomposed
 (NFD) text without rewriting source or silently changing a replacement range.
 Combining marks remain attached to their base letters, and straight or curly
 apostrophes between letters remain part of prose words such as `don't` and
-`l’esprit`.
+`l’esprit`. So do the zero-width joiner and non-joiner, which Persian and several Indian
+languages use inside words. A word with them is also accepted if the dictionary has it
+without them.
 
 Project and user vocabulary belongs in a layered `Dictionary`. `UserDictionary`
 is the mutable overlay: adding a word is immediately visible to concurrent
