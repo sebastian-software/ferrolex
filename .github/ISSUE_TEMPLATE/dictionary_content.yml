@@ -1,0 +1,46 @@
+name: Dictionary or compatibility report
+description: Report a dictionary that does not load, or a word that is judged wrongly.
+title: "[Dictionary]: "
+labels:
+  - bug
+  - area:dictionaries
+  - area:hunspell
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please look at the [known problems](https://github.com/sebastian-software/ferrolex/blob/main/docs/compatibility.md) first. If a word is missing in a dictionary, please report it to the authors of the dictionary. Do not attach dictionary files, because their licenses differ from that of ferrolex.
+
+  - type: input
+    id: dictionary
+    attributes:
+      label: Dictionary
+      description: The locale from `ferrolex dictionary list`, or a link to the exact version of another dictionary.
+      placeholder: de_DE
+    validations:
+      required: true
+
+  - type: textarea
+    id: words
+    attributes:
+      label: Words and results
+      description: The words, what ferrolex does with them, and what you expect. The output of `ferrolex explain` helps.
+      render: shell
+    validations:
+      required: true
+
+  - type: input
+    id: reference
+    attributes:
+      label: Result of Hunspell or Apache Lucene
+      description: If you know it. Please include the version.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I have not attached files or contents of third-party dictionaries.
+          required: true
+        - label: I searched existing issues for duplicates.
+          required: true
