@@ -191,8 +191,18 @@ impl Dictionary {
         self.input_cleaning().is_needed(input)
     }
 
-    pub(crate) fn clean_input(&self, input: &[char]) -> Vec<char> {
+    /// Returns nothing if `ICONV` makes the word too long. The dictionary cannot contain
+    /// such words.
+    pub(crate) fn clean_input(&self, input: &[char]) -> Option<Vec<char>> {
         self.input_cleaning().clean(input)
+    }
+
+    /// Applies `OCONV` to a word, unless that makes it too long.
+    pub(crate) fn convert_output(&self, word: Vec<char>) -> Vec<char> {
+        let oconv = self.directives.oconv.as_ref();
+        oconv
+            .and_then(|oconv| oconv.apply_mappings(&word))
+            .unwrap_or(word)
     }
 
     fn input_cleaning(&self) -> InputCleaning<'_> {
@@ -234,18 +244,19 @@ impl InputCleaning<'_> {
             })
     }
 
-    pub(crate) fn clean(self, input: &[char]) -> Vec<char> {
+    /// Returns nothing if `ICONV` makes the word too long.
+    pub(crate) fn clean(self, input: &[char]) -> Option<Vec<char>> {
         let mut cleaned: Vec<char> = input
             .iter()
             .copied()
             .filter(|&c| !self.is_ignored(c))
             .collect();
         if let Some(iconv) = &self.directives.iconv {
-            cleaned = iconv.apply_mappings(&cleaned);
+            cleaned = iconv.apply_mappings(&cleaned)?;
         }
         if self.ignore_case {
             cleaned = self.directives.casing.to_lower_case(&cleaned);
         }
-        cleaned
+        Some(cleaned)
     }
 }

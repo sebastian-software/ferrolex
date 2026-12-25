@@ -3,6 +3,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use ferrolex_core::Completeness;
 use ferrolex_hunspell::{
     Explanation, HunspellDictionary, ImportOptions, import, import_with_options,
 };
@@ -267,4 +268,46 @@ fn damage(length: usize) -> impl Strategy<Value = Vec<(usize, Vec<u8>)>> {
         proptest::sample::select(b"\n \t0/[(^$,\\".to_vec()).prop_map(|byte| vec![byte]),
     ];
     proptest::collection::vec((0..length, replacement), 0..4)
+}
+
+/// The word `a` repeated.
+fn repeated(count: usize) -> String {
+    "a".repeat(count)
+}
+
+fn load(affix: &str, words: &str) -> HunspellDictionary {
+    import(affix.as_bytes(), words.as_bytes()).expect("the dictionary is valid")
+}
+
+#[test]
+fn conversions_that_make_words_much_longer() {
+    let long = "b".repeat(1500);
+    let affix = format!("SET UTF-8\nICONV 1\nICONV a {long}\nMAP 1\nMAP yz\nMAXNGRAMSUGS 0\n");
+    use_with(&load(&affix, "1\nx\n"), &repeated(90));
+
+    // Every part between word breaks is converted again.
+    let affix = "SET UTF-8\nICONV 1\nICONV a aa\nBREAK 1\nBREAK ^a\nMAP 1\nMAP ab\n";
+    use_with(&load(affix, "1\nx\n"), "aaa");
+
+    // The converted word has dashes, and the parts between them are converted again.
+    let affix = "SET UTF-8\nICONV 1\nICONV a a-b\nMAXNGRAMSUGS 0\n";
+    use_with(&load(affix, "1\nx\n"), "a");
+}
+
+#[test]
+fn the_time_limit_stops_replacements_of_related_characters() {
+    // All replacements are beginnings of the entry, but only few of them differ.
+    let entry = repeated(200);
+    let dictionary = load("MAP 1\nMAP a(aa)\n", &format!("1\n{entry}x\n"));
+    let suggestions = dictionary.suggest_within(&repeated(60), Some(Duration::from_millis(5)));
+    assert_eq!(suggestions.completeness, Completeness::TimeLimitReached);
+}
+
+#[test]
+fn nested_repetitions_in_conditions() {
+    let stars = "*".repeat(40);
+    let affix = format!("SFX A Y 1\nSFX A 0 x .{stars}\n");
+    let stem = repeated(41);
+    let dictionary = load(&affix, &format!("1\n{stem}/A\n"));
+    assert!(dictionary.contains(&format!("{stem}x")));
 }

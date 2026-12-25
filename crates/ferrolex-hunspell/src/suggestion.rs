@@ -40,16 +40,16 @@ impl Suggestion {
     ) -> Checked<Self> {
         let adjusted = adjust_case(&raw, misspelled, original_case);
         let result = if adjusted.contains(&' ') || speller.spell(&adjusted)? {
-            &adjusted
+            adjusted
         } else {
-            &raw
+            raw.clone()
         };
-        let mut results = vec![clean_output(speller, result)];
+        let mut results = vec![speller.dictionary.convert_output(result)];
         if original_case == WordCase::Upper
             && speller.dictionary.directives.check_sharp_s
             && raw.contains(&'ß')
         {
-            results.push(clean_output(speller, &raw));
+            results.push(speller.dictionary.convert_output(raw.clone()));
         }
         Ok(Self { raw, results })
     }
@@ -74,13 +74,6 @@ fn adjust_case(candidate: &[char], misspelled: &[char], original_case: WordCase)
         *first = to_upper(*first);
     }
     adjusted
-}
-
-fn clean_output(speller: &Hunspell<'_>, text: &[char]) -> Vec<char> {
-    match &speller.dictionary.directives.oconv {
-        Some(oconv) => oconv.apply_mappings(text),
-        None => text.to_vec(),
-    }
 }
 
 /// Suggestions in the order they were found, without duplicates.

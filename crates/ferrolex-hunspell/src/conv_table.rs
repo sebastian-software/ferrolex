@@ -21,6 +21,11 @@
 
 use std::collections::BTreeMap;
 
+/// How many characters longer a text can become. Real dictionaries replace
+/// characters by a few others. Without a limit, a hostile dictionary could fill the
+/// memory, because words can be converted again after they have been modified.
+pub(crate) const MAX_GROWTH: usize = 256;
+
 /// Replaces the longest matching key at every position.
 #[derive(Debug)]
 pub(crate) struct ConvTable {
@@ -59,7 +64,8 @@ impl ConvTable {
         }
     }
 
-    pub(crate) fn apply_mappings(&self, text: &[char]) -> Vec<char> {
+    /// Returns nothing if the text would grow by more than [`MAX_GROWTH`].
+    pub(crate) fn apply_mappings(&self, text: &[char]) -> Option<Vec<char>> {
         let mut result = Vec::with_capacity(text.len());
         let mut position = 0;
         while position < text.len() {
@@ -70,8 +76,11 @@ impl ConvTable {
                 result.push(text[position]);
                 position += 1;
             }
+            if result.len() > text.len() + MAX_GROWTH {
+                return None;
+            }
         }
-        result
+        Some(result)
     }
 
     fn longest_match(&self, text: &[char]) -> Option<&Mapping> {
@@ -106,7 +115,7 @@ mod tests {
                 .collect(),
         );
         let text: Vec<char> = text.chars().collect();
-        table.apply_mappings(&text).into_iter().collect()
+        table.apply_mappings(&text).unwrap().into_iter().collect()
     }
 
     #[test]
@@ -120,6 +129,16 @@ mod tests {
     #[test]
     fn does_not_convert_its_own_output() {
         assert_eq!(convert(&[("a", "aa")], "aba"), "aabaa");
+    }
+
+    #[test]
+    fn limits_the_growth() {
+        let table = ConvTable::new(BTreeMap::from([(vec!['a'], vec!['b'; MAX_GROWTH / 2 + 1])]));
+        assert_eq!(
+            table.apply_mappings(&['a', 'a']).map(|text| text.len()),
+            Some(MAX_GROWTH + 2)
+        );
+        assert_eq!(table.apply_mappings(&['a', 'a', 'a']), None);
     }
 
     #[test]

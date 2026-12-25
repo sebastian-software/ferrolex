@@ -36,6 +36,10 @@ use crate::word_case::WordCase;
 /// Longer words get no suggestions.
 const MAX_WORD_LENGTH: usize = 100;
 
+/// How often a word is split at its dashes, and then the parts again. They only have
+/// dashes if `ICONV` adds some.
+const MAX_SPLITS: usize = 3;
+
 /// A generator for misspelled word corrections based on Hunspell flags. The
 /// suggestions are searched for in two main ways:
 ///
@@ -128,7 +132,7 @@ impl<'d> Suggester<'d> {
 
     pub(crate) fn suggest_within(&self, word: &[char], time_limit: &TimeLimit) -> SuggesterOutput {
         let mut suggestions = Suggestions::default();
-        let result = self.collect(word, &mut suggestions, time_limit);
+        let result = self.collect(word, &mut suggestions, time_limit, MAX_SPLITS);
         SuggesterOutput {
             words: suggestions.output(),
             is_stopped: result.is_err(),
@@ -140,6 +144,7 @@ impl<'d> Suggester<'d> {
         word: &[char],
         suggestions: &mut Suggestions,
         time_limit: &TimeLimit,
+        remaining_splits: usize,
     ) -> Checked<()> {
         let dictionary = self.dictionary;
         time_limit.check()?;
@@ -148,7 +153,10 @@ impl<'d> Suggester<'d> {
         }
         let cleaned;
         let word = if dictionary.needs_input_cleaning(word) {
-            cleaned = dictionary.clean_input(word);
+            let Some(converted) = dictionary.clean_input(word) else {
+                return Ok(());
+            };
+            cleaned = converted;
             &cleaned
         } else {
             word
@@ -190,12 +198,19 @@ impl<'d> Suggester<'d> {
             }
         }
 
-        if word.contains(&'-')
+        if remaining_splits > 0
+            && word.contains(&'-')
             && !suggestions
                 .iter()
                 .any(|suggestion| suggestion.raw.contains(&'-'))
         {
-            for raw in self.modify_chunks_between_dashes(word, &speller, time_limit)? {
+            let modified = self.modify_chunks_between_dashes(
+                word,
+                &speller,
+                time_limit,
+                remaining_splits - 1,
+            )?;
+            for raw in modified {
                 suggestions.add(Suggestion::new(raw, word, word_case, &speller)?);
             }
         }
@@ -207,6 +222,7 @@ impl<'d> Suggester<'d> {
         word: &[char],
         speller: &Hunspell<'_>,
         time_limit: &TimeLimit,
+        remaining_splits: usize,
     ) -> Checked<Vec<Vec<char>>> {
         let mut result = Vec::new();
         let mut start = 0;
@@ -214,7 +230,7 @@ impl<'d> Suggester<'d> {
             let end = start + chunk.len();
             if !chunk.is_empty() && !speller.spell(chunk)? {
                 let mut suggestions = Suggestions::default();
-                self.collect(chunk, &mut suggestions, time_limit)?;
+                self.collect(chunk, &mut suggestions, time_limit, remaining_splits)?;
                 for suggestion in suggestions.output() {
                     let suggestion: Vec<char> = suggestion.chars().collect();
                     let replaced = [&word[..start], &suggestion, &word[end..]].concat();

@@ -199,7 +199,7 @@ fn input_conversion_with_a_common_first_letter() {
     assert!(!dictionary.needs_input_cleaning(&to_chars("мама")));
     let accented = to_chars("ма́ма");
     assert!(dictionary.needs_input_cleaning(&accented));
-    assert_eq!(dictionary.clean_input(&accented), to_chars("мама"));
+    assert_eq!(dictionary.clean_input(&accented), Some(to_chars("мама")));
 }
 
 #[test]

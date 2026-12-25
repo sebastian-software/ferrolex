@@ -139,7 +139,10 @@ impl<'d> Stemmer<'d> {
 
     pub(crate) fn analyze(self, word: &[char], processor: &mut dyn FnMut(&FoundRoot<'_>)) {
         let word = if self.dictionary.needs_input_cleaning(word) {
-            Cow::Owned(self.dictionary.clean_input(word))
+            let Some(cleaned) = self.dictionary.clean_input(word) else {
+                return;
+            };
+            Cow::Owned(cleaned)
         } else {
             Cow::Borrowed(word)
         };
@@ -328,10 +331,7 @@ impl<'d> Stemmer<'d> {
     fn output_stem(self, root: &FoundRoot<'_>) -> Vec<char> {
         let exception = self.stem_exception(root.morph_data_id);
         let stem = exception.map_or_else(|| root.stem.to_vec(), |stem| stem.chars().collect());
-        match &self.dictionary.directives.oconv {
-            Some(oconv) => oconv.apply_mappings(&stem),
-            None => stem,
-        }
+        self.dictionary.convert_output(stem)
     }
 
     fn stem_exception(self, morph_data_id: u32) -> Option<&'d str> {

@@ -2,11 +2,16 @@
 //!
 //! Lucene checks one part of a condition with `java.util.regex` and the other
 //! part with its own `RegExp` class. Both dialects are parsed into the same
-//! [`Pattern`]. Matching tracks the set of all reachable positions, so its cost
-//! is polynomial for every pattern a dictionary may contain.
+//! [`Pattern`]. Matching tracks the set of all reachable positions and remembers
+//! where repetitions and look-arounds lead, so its cost is polynomial for every
+//! pattern a dictionary may contain.
 
 use std::iter::Peekable;
+use std::ptr;
+use std::rc::Rc;
 use std::str::Chars;
+
+use rustc_hash::FxHashMap;
 
 /// Why a pattern could not be parsed.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -79,9 +84,11 @@ impl CharClass {
 impl Pattern {
     /// Whether the pattern matches the whole text.
     pub(crate) fn matches(&self, text: &[char]) -> bool {
-        let mut start = vec![false; text.len() + 1];
-        start[0] = true;
-        self.step(text, &start)[text.len()]
+        let mut search = Search {
+            text,
+            reached: FxHashMap::default(),
+        };
+        search.step(self, &search.only(0))[text.len()]
     }
 
     /// The character classes of a pattern that is a plain sequence of characters.
@@ -99,78 +106,6 @@ impl Pattern {
         }
     }
 
-    /// All positions that are reachable from the given ones.
-    fn step(&self, text: &[char], from: &[bool]) -> Vec<bool> {
-        match self {
-            Self::Class(class) => {
-                let mut to = vec![false; from.len()];
-                for (position, &c) in text.iter().enumerate() {
-                    to[position + 1] = from[position] && class.contains(c);
-                }
-                to
-            }
-            Self::Concat(parts) => parts
-                .iter()
-                .fold(from.to_vec(), |positions, part| part.step(text, &positions)),
-            Self::Union(options) => {
-                let mut to = vec![false; from.len()];
-                for option in options {
-                    merge(&mut to, &option.step(text, from));
-                }
-                to
-            }
-            Self::Repeat { pattern, min, max } => {
-                // Positions never move back, so more rounds than there are
-                // positions cannot reach anything new.
-                let rounds = from.len() + 1;
-                let mut current = from.to_vec();
-                for _ in 0..(*min).min(rounds) {
-                    current = pattern.step(text, &current);
-                }
-                let mut to = current.clone();
-                for _ in 0..max.map_or(rounds, |max| (max - min).min(rounds)) {
-                    current = pattern.step(text, &current);
-                    merge(&mut to, &current);
-                }
-                to
-            }
-            Self::Possessive { class, min, max } => {
-                let mut to = vec![false; from.len()];
-                for start in (0..from.len()).filter(|&start| from[start]) {
-                    let length = text[start..]
-                        .iter()
-                        .take(max.unwrap_or(usize::MAX))
-                        .take_while(|&&c| class.contains(c))
-                        .count();
-                    to[start + length] |= length >= *min;
-                }
-                to
-            }
-            Self::Start => at_only(from, 0),
-            Self::End => at_only(from, text.len()),
-            Self::Look {
-                pattern,
-                behind,
-                negative,
-            } => (0..from.len())
-                .map(|position| {
-                    from[position] && pattern.is_around(text, position, *behind) != *negative
-                })
-                .collect(),
-        }
-    }
-
-    fn is_around(&self, text: &[char], position: usize, behind: bool) -> bool {
-        let mut from = vec![false; text.len() + 1];
-        if behind {
-            from[..=position].fill(true);
-            self.step(text, &from)[position]
-        } else {
-            from[position] = true;
-            self.step(text, &from).contains(&true)
-        }
-    }
-
     /// Whether the number of characters the pattern may match is limited.
     fn is_bounded(&self) -> bool {
         match self {
@@ -182,16 +117,131 @@ impl Pattern {
     }
 }
 
+/// One match of a pattern. A set of positions in the text is a list that tells for
+/// every position whether it belongs to the set.
+struct Search<'t> {
+    text: &'t [char],
+    /// The positions that a repetition or a look-around reaches from one position.
+    /// They are needed several times if such patterns are nested.
+    reached: FxHashMap<(*const Pattern, usize), Rc<[bool]>>,
+}
+
+impl Search<'_> {
+    fn nowhere(&self) -> Vec<bool> {
+        vec![false; self.text.len() + 1]
+    }
+
+    fn only(&self, position: usize) -> Vec<bool> {
+        let mut positions = self.nowhere();
+        positions[position] = true;
+        positions
+    }
+
+    /// All positions that the pattern reaches from the given ones.
+    fn step(&mut self, pattern: &Pattern, from: &[bool]) -> Vec<bool> {
+        let mut to = self.nowhere();
+        match pattern {
+            Pattern::Class(class) => {
+                for (position, &c) in self.text.iter().enumerate() {
+                    to[position + 1] = from[position] && class.contains(c);
+                }
+            }
+            Pattern::Concat(parts) => {
+                return parts
+                    .iter()
+                    .fold(from.to_vec(), |positions, part| self.step(part, &positions));
+            }
+            Pattern::Union(options) => {
+                for option in options {
+                    merge(&mut to, &self.step(option, from));
+                }
+            }
+            Pattern::Repeat { .. } | Pattern::Look { .. } => {
+                for start in positions(from) {
+                    merge(&mut to, &self.reached_from(pattern, start));
+                }
+            }
+            Pattern::Possessive { class, min, max } => {
+                for start in positions(from) {
+                    let length = self.text[start..]
+                        .iter()
+                        .take(max.unwrap_or(usize::MAX))
+                        .take_while(|&&c| class.contains(c))
+                        .count();
+                    to[start + length] |= length >= *min;
+                }
+            }
+            Pattern::Start => to[0] = from[0],
+            Pattern::End => to[self.text.len()] = from[self.text.len()],
+        }
+        to
+    }
+
+    fn reached_from(&mut self, pattern: &Pattern, start: usize) -> Rc<[bool]> {
+        let key = (ptr::from_ref(pattern), start);
+        if let Some(reached) = self.reached.get(&key) {
+            return Rc::clone(reached);
+        }
+        let reached = match pattern {
+            Pattern::Repeat { pattern, min, max } => self.repeat(pattern, *min, *max, start),
+            Pattern::Look {
+                pattern,
+                behind,
+                negative,
+            } if self.is_around(pattern, start, *behind) != *negative => self.only(start),
+            _ => self.nowhere(),
+        };
+        let reached: Rc<[bool]> = reached.into();
+        self.reached.insert(key, Rc::clone(&reached));
+        reached
+    }
+
+    fn repeat(
+        &mut self,
+        pattern: &Pattern,
+        min: usize,
+        max: Option<usize>,
+        start: usize,
+    ) -> Vec<bool> {
+        let mut current = self.only(start);
+        // Positions never move back, so more rounds than there are positions do not
+        // change anything.
+        for _ in 0..min.min(current.len() + 1) {
+            current = self.step(pattern, &current);
+        }
+        let mut reached = current.clone();
+        let mut rounds = 0;
+        while current.contains(&true) && max.is_none_or(|max| rounds < max - min) {
+            current = self.step(pattern, &current);
+            // Positions that were reached earlier cannot lead to anything new.
+            for (current, reached) in current.iter_mut().zip(&mut reached) {
+                *current &= !*reached;
+                *reached |= *current;
+            }
+            rounds += 1;
+        }
+        reached
+    }
+
+    fn is_around(&mut self, pattern: &Pattern, position: usize, behind: bool) -> bool {
+        if behind {
+            let mut from = self.nowhere();
+            from[..=position].fill(true);
+            self.step(pattern, &from)[position]
+        } else {
+            self.step(pattern, &self.only(position)).contains(&true)
+        }
+    }
+}
+
+fn positions(set: &[bool]) -> impl Iterator<Item = usize> {
+    (0..set.len()).filter(|&position| set[position])
+}
+
 fn merge(into: &mut [bool], other: &[bool]) {
     for (target, &value) in into.iter_mut().zip(other) {
         *target |= value;
     }
-}
-
-fn at_only(from: &[bool], position: usize) -> Vec<bool> {
-    let mut to = vec![false; from.len()];
-    to[position] = from[position];
-    to
 }
 
 struct Parser<'p> {
@@ -668,6 +718,9 @@ mod tests {
         assert!(matches(parse_lucene("\\d[\\w]"), "1a"));
         assert!(matches(parse_lucene("()"), ""));
         assert!(matches(parse_lucene("(a*)*"), "aaaa"));
+        assert!(matches(parse_lucene("(a|bc){2}{2}"), "abcaa"));
+        assert!(!matches(parse_lucene("(a|bc){2}{2}"), "abca"));
+        assert!(!matches(parse_lucene("(a|bc){2}{2}"), "abcaaa"));
         for invalid in ["a)", "(a", "[a", "\"a", "a{x}", "a{3,2}", "\\a", "a|"] {
             assert!(parse_lucene(invalid).is_err(), "{invalid}");
         }
@@ -683,6 +736,17 @@ mod tests {
         assert!(matches(parse_java("ab$"), "ab"));
         assert!(matches(parse_java("a(?=b)."), "ab"));
         assert!(matches(parse_java("a|"), ""));
+    }
+
+    #[test]
+    fn nested_patterns_are_not_searched_again() {
+        let text = "a".repeat(40);
+        let stars = "*".repeat(45);
+        assert!(matches(parse_lucene(&format!("a{stars}")), &text));
+        assert!(!matches(parse_lucene(&format!("(a{stars})b")), &text));
+        let ahead = |last: &str| format!("{}{last}{}", "(?=.*".repeat(40), ").*".repeat(40));
+        assert!(matches(parse_java(&ahead("a")), &text));
+        assert!(!matches(parse_java(&ahead("b")), &text));
     }
 
     #[test]

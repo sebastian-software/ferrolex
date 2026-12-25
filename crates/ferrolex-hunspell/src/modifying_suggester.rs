@@ -235,6 +235,7 @@ impl<'s> ModifyingSuggester<'s> {
         accumulated: &mut Vec<char>,
         offset: usize,
     ) -> Checked<()> {
+        self.speller.check_time()?;
         if offset == word.len() {
             self.try_suggestion(accumulated)?;
             return Ok(());

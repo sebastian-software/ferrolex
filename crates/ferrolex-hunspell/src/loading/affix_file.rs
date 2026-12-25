@@ -22,7 +22,7 @@
 use std::collections::BTreeMap;
 
 use super::lines::{Lines, first_word};
-use super::{AffixRules, ImportOptions, Loaded, Loader, MAX_PROLOGUE_SCAN_WINDOW};
+use super::{AffixRules, ImportOptions, Loaded, Loader, MAX_PROLOGUE_SCAN_WINDOW, TOO_LONG};
 use crate::affix_condition::{AffixCondition, AffixKind};
 use crate::chars::{parse_int, split_by_space, to_chars, trim};
 use crate::check_compound_pattern::CheckCompoundPattern;
@@ -307,7 +307,7 @@ impl Loader {
         let mut text = to_chars(without_zero(text));
         let cleaning = self.input_cleaning();
         if cleaning.is_needed(&text) {
-            text = cleaning.clean(&text);
+            text = cleaning.clean(&text).ok_or(TOO_LONG)?;
         }
         if kind == AffixKind::Suffix {
             text.reverse();

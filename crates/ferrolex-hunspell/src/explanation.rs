@@ -156,7 +156,10 @@ fn applied_affix(dictionary: &Dictionary, kind: AffixKind, id: AffixId) -> Appli
 fn rejection(dictionary: &Dictionary, word: &[char]) -> Rejection {
     let mut word = word.to_vec();
     if dictionary.needs_input_cleaning(&word) {
-        word = dictionary.clean_input(&word);
+        let Some(cleaned) = dictionary.clean_input(&word) else {
+            return Rejection::NotFound;
+        };
+        word = cleaned;
     }
     while word.len() > 1 && word.ends_with(&['.']) {
         word.pop();

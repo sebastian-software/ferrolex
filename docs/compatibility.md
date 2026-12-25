@@ -84,6 +84,16 @@ include these languages.
 - Empty entries in `BREAK` and `MAP` tables are skipped. In Lucene, they lead to an endless
   loop or an exception.
 - Word breaks are limited to 256 levels, where Lucene can exceed the stack.
+- `ICONV` and `OCONV` can make a word at most 256 characters longer. Beyond that, a word is
+  not in the dictionary, a suggestion stays as it was before `OCONV`, and a dictionary with
+  such an entry cannot be loaded. In Lucene, some tables fill the memory or the stack.
+- For suggestions, a word is split at its dashes at most three times in a row. This only
+  matters if `ICONV` adds dashes to the parts, for which Lucene can exceed the stack.
+- Compounds have at most 258 parts, where Lucene can exceed the stack.
+- The part of an affix condition that covers the removed text can use the common syntax of
+  regular expressions, including groups and look-arounds. Lucene passes it to Java, which
+  also knows flags like `(?i)`, classes like `\p{L}`, and back references. ferrolex ignores
+  rules with these. Hunspell does not have them, and no dictionary in the catalog uses them.
 - With `COMPLEXPREFIXES`, the search for more prefixes ends after 256 of them. If prefixes
   do not make a word shorter, Lucene searches until it exceeds the stack.
 

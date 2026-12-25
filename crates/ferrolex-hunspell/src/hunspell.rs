@@ -193,7 +193,10 @@ impl<'d> Hunspell<'d> {
         }
         let cleaned;
         let word = if self.dictionary.needs_input_cleaning(word) {
-            cleaned = self.dictionary.clean_input(word);
+            let Some(converted) = self.dictionary.clean_input(word) else {
+                return Ok(false);
+            };
+            cleaned = converted;
             &cleaned
         } else {
             word

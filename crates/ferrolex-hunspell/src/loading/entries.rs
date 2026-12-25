@@ -24,7 +24,7 @@ use std::collections::hash_map::Entry;
 use rustc_hash::FxHashMap;
 
 use super::lines::Lines;
-use super::{Loaded, Loader};
+use super::{Loaded, Loader, TOO_LONG};
 use crate::chars::{is_letter, is_whitespace, parse_int, strip, to_chars, trim};
 use crate::dictionary::Dictionary;
 use crate::error::{ImportError, SourceFile};
@@ -142,14 +142,22 @@ impl Loader {
                 })?;
                 self.has_custom_morph_data = fields.iter().any(|field| !field.starts_with("ph:"));
             }
-            self.collect_normalized_entry(entries, start, &mut word);
+            self.collect_normalized_entry(entries, start, &mut word)
+                .map_err(|message| {
+                    ImportError::new(SourceFile::Dictionary, Some(lines.number), message)
+                })?;
         }
         Ok(())
     }
 
     /// Normalizes the entry that starts at the given position of the text. `word` is a
     /// buffer for its characters.
-    fn collect_normalized_entry(&self, entries: &mut Entries, start: usize, word: &mut Vec<char>) {
+    fn collect_normalized_entry(
+        &self,
+        entries: &mut Entries,
+        start: usize,
+        word: &mut Vec<char>,
+    ) -> Result<(), String> {
         let line = &entries.text[start..];
         let has_flags = line.contains(FLAG_SEPARATOR);
         let separator = if has_flags {
@@ -160,13 +168,13 @@ impl Loader {
         let mut end = start + line.find(separator).unwrap_or(line.len());
         if end == start {
             entries.text.truncate(start);
-            return;
+            return Ok(());
         }
         word.clear();
         word.extend(entries.text[start..end].chars());
         let cleaning = self.input_cleaning();
         if cleaning.is_needed(word) {
-            *word = cleaning.clean(word);
+            *word = cleaning.clean(word).ok_or(TOO_LONG)?;
             let cleaned: String = word.iter().collect();
             entries.text.replace_range(start..end, &cleaned);
             end = start + cleaned.len();
@@ -187,6 +195,7 @@ impl Loader {
             entries.text.extend_from_within(data_start..hidden_start);
             entries.finish_line(hidden_start);
         }
+        Ok(())
     }
 
     pub(super) fn finish(mut self, entries: &Entries) -> Loaded<Dictionary> {

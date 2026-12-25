@@ -46,6 +46,9 @@ use crate::word_storage::WordStorage;
 const MAX_PROLOGUE_SCAN_WINDOW: usize = 30 * 1024;
 const BOM_UTF8: &[u8] = b"\xef\xbb\xbf";
 
+/// The error for entries and affixes that exceed [`crate::conv_table::MAX_GROWTH`].
+const TOO_LONG: &str = "'ICONV' makes the text too long";
+
 /// Options for loading a Hunspell dictionary.
 ///
 /// All of them are off by default.
