@@ -37,7 +37,7 @@ function server(files = new Map()) {
 const stored = `/example${new URL(url).pathname}`;
 
 test("a list line needs a digest that is part of the address", () => {
-  assert.deepEqual(archive, { locale: "de_DE", sha256, bytes: content.length, url });
+  assert.deepEqual(archive, { name: "de_DE.zip", sha256, bytes: content.length, url });
   for (const invalid of [
     "",
     line.replace("de_DE/", "../"),
@@ -49,9 +49,23 @@ test("a list line needs a digest that is part of the address", () => {
     line.replace("https:", "http:"),
     line.replace("/dictionaries/", "/other/dictionaries/"),
     line.replace("https://", "https://user@"),
+    line.replace("de_DE.zip", ""),
+    line.replace("de_DE.zip", "de_DE.html"),
+    line.replace("de_DE.zip", ".zip"),
+    line.replace("de_DE.zip", "a%2Fb.zip"),
+    line.replace("de_DE.zip", "other/de_DE.zip"),
     `${line}?download`,
   ])
     assert.throws(() => parseList(invalid), /Invalid archive/, invalid);
+});
+
+test("a list also has the archives with the sources, and every name once", () => {
+  const source = line.replace("de_DE.zip", "igerman98-20161207.tar.bz2");
+  assert.deepEqual(
+    parseList(`${line}\n${source}\n`).map(({ name }) => name),
+    ["de_DE.zip", "igerman98-20161207.tar.bz2"],
+  );
+  assert.throws(() => parseList(`${line}\n${line}\n`), /same name/);
 });
 
 test("archives that are not served are missing", async () => {
@@ -76,6 +90,26 @@ test("an upload writes a new file once and reads it back", async () => {
   );
   assert.deepEqual(await upload([archive], async () => content, access, fetchImpl), []);
   assert.equal(requests.length, 4);
+});
+
+test("a dictionary is only uploaded after its sources", async () => {
+  const [source] = parseList(line.replace("de_DE.zip", "igerman98-20161207.tar.bz2"));
+  const working = server();
+  assert.deepEqual(
+    await upload([archive, source], async () => content, access, working.fetchImpl),
+    [source, archive],
+  );
+
+  const { files, fetchImpl } = server();
+  const failing = async (address, options) =>
+    options.method === "PUT" && address.endsWith(source.name)
+      ? new Response(null, { status: 503 })
+      : fetchImpl(address, options);
+  await assert.rejects(
+    upload([archive, source], async () => content, access, failing),
+    /HTTP 503/,
+  );
+  assert.equal(files.size, 0);
 });
 
 test("an upload never replaces a file", async () => {

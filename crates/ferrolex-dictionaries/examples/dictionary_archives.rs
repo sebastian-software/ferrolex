@@ -3,25 +3,27 @@
 //! ```sh
 //! cargo run --release -p ferrolex-dictionaries --example dictionary_archives -- <command>
 //!
-//! list                            prints locale, SHA-256, size, and address of all archives
-//! build <directory> [<locale>...] packs dictionaries and compares them with the catalog
-//! update <directory>              packs all dictionaries and writes src/archives.rs
+//! list                          prints locale, SHA-256, size, and address of all files
+//! build <directory> [<file>...] packs dictionaries, downloads the archives with their
+//!                               sources, and compares both with the catalog
+//! update <directory>            packs all dictionaries and writes src/archives.rs
 //! ```
 //!
 //! The same files always give the same archive, as long as the compression library in
-//! `Cargo.lock` stays the same. Archives that are on the server are never built again.
+//! `Cargo.lock` stays the same. Archives that are on the server are only built again
+//! if a source is not there yet.
 
 use std::error::Error;
-use std::fmt::Write as _;
+use std::fmt::{Display, Write as _};
 use std::fs;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
 use ferrolex_dictionaries::{
     DictionaryInstaller, FetchError, Fetcher, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION,
-    LibreOfficeDictionary, UreqFetcher, find_locale,
+    LibreOfficeDictionary, UreqFetcher,
 };
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
@@ -62,51 +64,102 @@ const PROJECTS: &[(&str, &str)] = &[
     ("ko_KR", "https://github.com/spellcheck-ko/hunspell-dict-ko"),
 ];
 
+/// What the archives with the sources do not contain.
+const SOURCE_REMARKS: &[(&str, &str)] = &[(
+    "de_DE",
+    "The words that \"frami\" adds are not in there. We know no other source for them than\n\
+     this dictionary.",
+)];
+
 fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match arguments.as_slice() {
         ["list"] => {
-            for source in LIBREOFFICE_CATALOG {
-                let archive = source.archive();
-                println!(
-                    "{}\t{}\t{}\t{}",
-                    source.locale(),
-                    archive.sha256(),
-                    archive.bytes(),
-                    archive.url()
-                );
+            for dictionary in LIBREOFFICE_CATALOG {
+                for file in files(dictionary) {
+                    let File {
+                        sha256, bytes, url, ..
+                    } = file;
+                    println!("{}\t{sha256}\t{bytes}\t{url}", dictionary.locale());
+                }
             }
             Ok(())
         }
-        ["build", directory, locales @ ..] => build(Path::new(directory), locales),
+        ["build", directory, names @ ..] => build(Path::new(directory), names),
         ["update", directory] => update(Path::new(directory)),
-        _ => Err("usage: dictionary_archives list | build <directory> [<locale>...] | update <directory>".into()),
+        _ => Err("see the first lines of this program for its commands".into()),
     }
 }
 
-fn build(directory: &Path, locales: &[&str]) -> Result<()> {
-    let mut sources = LIBREOFFICE_CATALOG.to_vec();
-    if !locales.is_empty() {
-        sources = locales
-            .iter()
-            .map(|locale| find_locale(locale).ok_or(format!("{locale} is not in the catalog")))
-            .collect::<std::result::Result<_, _>>()?;
-    }
+/// A file on the download server.
+struct File {
+    name: String,
+    sha256: &'static str,
+    bytes: u64,
+    url: String,
+    /// Where an archive with the sources of a dictionary comes from.
+    origin: Option<&'static str>,
+}
+
+/// The archive of a dictionary and those with its sources.
+fn files(dictionary: LibreOfficeDictionary) -> Vec<File> {
+    let archive = dictionary.archive();
+    let mut files = vec![File {
+        name: format!("{}.zip", dictionary.locale()),
+        sha256: archive.sha256(),
+        bytes: archive.bytes(),
+        url: archive.url(),
+        origin: None,
+    }];
+    files.extend(dictionary.sources().iter().map(|source| File {
+        name: source.file_name().to_owned(),
+        sha256: source.sha256(),
+        bytes: source.bytes(),
+        url: source.url(),
+        origin: Some(source.origin()),
+    }));
+    files
+}
+
+/// Writes the files with these names, or all of them if there are no names.
+fn build(directory: &Path, names: &[&str]) -> Result<()> {
+    fs::create_dir_all(directory)?;
+    let mut unknown = names.to_vec();
     let mut outdated = Vec::new();
-    for source in sources {
-        let archive = pack(source, directory)?;
-        if hex_digest(&archive) != source.archive().sha256()
-            || archive.len() as u64 != source.archive().bytes()
-        {
-            outdated.push(source.locale());
+    for dictionary in LIBREOFFICE_CATALOG {
+        let files = files(dictionary);
+        let is_wanted = |file: &File| names.is_empty() || names.contains(&file.name.as_str());
+        // The ZIP archive names the addresses of the sources. New sources need a new one.
+        let has_wanted_source = files
+            .iter()
+            .any(|file| file.origin.is_some() && is_wanted(file));
+        for file in files {
+            let is_archive = file.origin.is_none();
+            if !(is_wanted(&file) || is_archive && has_wanted_source) {
+                continue;
+            }
+            unknown.retain(|name| *name != file.name);
+            let contents = match file.origin {
+                None => pack(dictionary, directory)?,
+                Some(origin) => patiently(origin, download_source)?,
+            };
+            if hex_digest(&contents) != file.sha256 || contents.len() as u64 != file.bytes {
+                outdated.push(file.name);
+                continue;
+            }
+            fs::write(directory.join(&file.name), &contents)?;
+            eprintln!("{}: {} bytes", file.name, contents.len());
         }
+    }
+    if !unknown.is_empty() {
+        return Err(format!("the catalog has no {}", unknown.join(", ")).into());
     }
     if outdated.is_empty() {
         return Ok(());
     }
     Err(format!(
-        "src/archives.rs does not describe the archives of {}; run `update`",
+        "the catalog describes other files for {}; `update` corrects the ZIP archives",
         outdated.join(", ")
     )
     .into())
@@ -118,6 +171,7 @@ fn update(directory: &Path) -> Result<()> {
     sources.sort_by_key(|source| source.locale());
     for source in sources {
         let archive = pack(source, directory)?;
+        fs::write(directory.join(format!("{}.zip", source.locale())), &archive)?;
         write!(
             entries,
             "\npub(crate) const {}: DictionaryArchive = DictionaryArchive {{\n    \
@@ -139,8 +193,8 @@ fn update(directory: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Writes `<directory>/<locale>.zip`, whose files are all in a folder with the name of
-/// the locale. Unpacked into a cache, they are where `DictionaryInstaller` puts them.
+/// Packs a dictionary. All files are in a folder with the name of the locale. Unpacked into
+/// a cache, they are where `DictionaryInstaller` puts them.
 fn pack(source: LibreOfficeDictionary, directory: &Path) -> Result<Vec<u8>> {
     let locale = source.locale();
     let manifest = source.manifest()?;
@@ -198,9 +252,6 @@ fn pack(source: LibreOfficeDictionary, directory: &Path) -> Result<Vec<u8>> {
         entry.finish(descriptor)?;
     }
     writer.finish()?;
-    let path: PathBuf = directory.join(format!("{locale}.zip"));
-    fs::write(&path, &archive)?;
-    eprintln!("{}: {} bytes", path.display(), archive.len());
     Ok(archive)
 }
 
@@ -221,6 +272,19 @@ fn readme(
     if let Some(project) = values(PROJECTS, locale) {
         text += "They are based on this project:\n\n  ";
         text += project;
+        text += "\n\n";
+    }
+    if !source.sources().is_empty() {
+        text += "They were generated from other files, which you can download here:\n\n";
+        for archive in source.sources() {
+            text += "  ";
+            text += &archive.url();
+            text += "\n";
+        }
+        text += "\n";
+    }
+    if let Some(remark) = values(SOURCE_REMARKS, locale) {
+        text += remark;
         text += "\n\n";
     }
     let license = source.license_spdx_expression();
@@ -275,15 +339,40 @@ struct PatientFetcher;
 
 impl Fetcher for PatientFetcher {
     fn fetch(&self, url: &str) -> std::result::Result<Vec<u8>, FetchError> {
-        for seconds in [2, 10, 30] {
-            match UreqFetcher.fetch(url) {
-                Ok(bytes) => return Ok(bytes),
-                Err(error) => eprintln!("{url}: {error}; trying again"),
-            }
-            thread::sleep(Duration::from_secs(seconds));
-        }
-        UreqFetcher.fetch(url)
+        patiently(url, |url| UreqFetcher.fetch(url))
     }
+}
+
+fn patiently<E: Display>(
+    url: &str,
+    download: impl Fn(&str) -> std::result::Result<Vec<u8>, E>,
+) -> std::result::Result<Vec<u8>, E> {
+    for seconds in [2, 10, 30] {
+        match download(url) {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) => eprintln!("{url}: {error}; trying again"),
+        }
+        thread::sleep(Duration::from_secs(seconds));
+    }
+    download(url)
+}
+
+/// Downloads an archive with sources. Unlike `UreqFetcher`, it follows redirects, because
+/// the projects use them. The checksum shows whether it is the right file.
+fn download_source(url: &str) -> std::result::Result<Vec<u8>, ureq::Error> {
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .https_only(true)
+            .timeout_global(Some(Duration::from_secs(300)))
+            .build(),
+    );
+    agent
+        .get(url)
+        .call()?
+        .body_mut()
+        .with_config()
+        .limit(64 * 1024 * 1024)
+        .read_to_vec()
 }
 
 fn hex_digest(bytes: &[u8]) -> String {

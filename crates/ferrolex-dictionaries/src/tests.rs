@@ -56,7 +56,23 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
                 &archive.sha256()[..16]
             )
         );
+        for source in dictionary.sources() {
+            assert!(source.origin().starts_with("https://"));
+            assert_eq!(source.sha256().len(), 64);
+            assert!(source.bytes() > 0);
+            assert_eq!(
+                source.url(),
+                format!(
+                    "https://assets.ferrolex.dev/dictionaries/{locale}/{}/{}",
+                    &source.sha256()[..16],
+                    source.file_name()
+                )
+            );
+        }
     }
+    let has_sources = |locale| !find_locale(locale).expect("it exists").sources().is_empty();
+    assert!(["en_US", "de_DE", "ko_KR"].into_iter().all(has_sources));
+    assert!(!has_sources("fr_FR"));
     assert!(find_locale("en_GB").is_none());
     assert!(
         find_locale("de_DE")

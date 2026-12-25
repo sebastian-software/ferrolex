@@ -29,6 +29,11 @@ that the expression names, and the origin. With version 3 of the LGPL, it also c
 GPL, which the LGPL refers to. If another project maintains the dictionary or its basis, the
 archive names that project.
 
+The GPL and the LGPL ask everybody who passes on a generated file to offer its source. If a
+dictionary was generated from files that its project publishes, our server therefore also
+offers an unchanged copy of these files, and the archive names its address. A link to the
+project alone would not be enough: the project can remove the file at any time.
+
 Archives are immutable. Their address contains a part of their digest, the catalog pins
 size and digest, and nothing on the server is replaced or deleted, because released
 versions refer to it.
@@ -81,7 +86,9 @@ with other programs.
 - Each install is an explicit network action and needs a caller-supplied cache
   location; normal runtime behavior remains offline and deterministic.
 - Old archives stay on the server, so its storage only grows. All archives of the first
-  catalog together have 33 MB.
+  catalog together have 33 MB, and the source files 19 MB.
+- We can only offer source files that we find. We found none for the additional words of the
+  German dictionary and none for the Swedish one, whose project site is gone.
 
 ## Validation and review triggers
 

@@ -45,9 +45,9 @@ jobs:
           node scripts/publish-dictionary-archives.mjs missing target/archives/list.tsv > target/archives/missing.txt
       - name: Build them and compare them with the catalog
         run: |
-          mapfile -t locales < target/archives/missing.txt
-          if (( ${#locales[@]} > 0 )); then
-            cargo run --locked --release -p ferrolex-dictionaries --example dictionary_archives -- build target/archives "${locales[@]}"
+          mapfile -t files < target/archives/missing.txt
+          if (( ${#files[@]} > 0 )); then
+            cargo run --locked --release -p ferrolex-dictionaries --example dictionary_archives -- build target/archives "${files[@]}"
           fi
       - name: Upload them
         if: github.repository == 'sebastian-software/ferrolex' && github.ref == 'refs/heads/main'

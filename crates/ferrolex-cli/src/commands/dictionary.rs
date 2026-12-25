@@ -66,7 +66,11 @@ fn print_installation(
     }
     let license = source.license_spdx_expression();
     print_line(format_args!("license: {license}"))?;
-    print_line(format_args!("notice: {}", source.license_notice_url()))
+    print_line(format_args!("notice: {}", source.license_notice_url()))?;
+    for archive in source.sources() {
+        print_line(format_args!("source: {}", archive.url()))?;
+    }
+    Ok(())
 }
 
 fn print_tolerance_hint(source: LibreOfficeDictionary) -> Result<(), CliError> {

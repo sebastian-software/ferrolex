@@ -138,6 +138,10 @@ cargo test --test dictionary_docs
 
 The test prints the rows that have to change in `docs/dictionary-fetching.md`.
 
+If a dictionary with the GPL or LGPL as its only choice was generated from other files, add
+an archive with these files to `crates/ferrolex-dictionaries/src/sources.rs`. Its version
+has to be the one from which the dictionary was generated.
+
 Pull requests build all archives that are not on the server yet and compare them with the
 checksums. After the merge, the
 [workflow](.github/workflows/dictionary-archives.yml) uploads them to Bunny Storage. It

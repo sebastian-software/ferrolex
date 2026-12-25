@@ -16,7 +16,7 @@ ferrolex check --hunspell .ferrolex-dictionaries/pl_PL/pl_PL.aff słowami
 
 `install` downloads the dictionary, verifies it, and loads it once to make sure that it
 works. `fetch` does the same without loading it. Both print the paths of the files, the
-license, and the address of the license notice.
+license, and the addresses of the license notice and the [source files](#source-files).
 
 Nothing is downloaded implicitly. Checking words, tests, and builds work offline.
 
@@ -43,8 +43,8 @@ ferrolex.
 
 | Locale | Language | Download | License | Notice |
 | --- | --- | --- | --- | --- |
-| `en_US` | English (US) | [en_US.zip](https://assets.ferrolex.dev/dictionaries/en_US/a15ef58a7f48c31c/en_US.zip), 212&nbsp;KB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/en/license.txt) |
-| `de_DE` | German | [de_DE.zip](https://assets.ferrolex.dev/dictionaries/de_DE/02c86b166f85b889/de_DE.zip), 1.2&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/de/README_de_DE_frami.txt) |
+| `en_US` | English (US) | [en_US.zip](https://assets.ferrolex.dev/dictionaries/en_US/51f5d57269765833/en_US.zip), 212&nbsp;KB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/en/license.txt) |
+| `de_DE` | German | [de_DE.zip](https://assets.ferrolex.dev/dictionaries/de_DE/0dc41ec8744146d7/de_DE.zip), 1.2&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/de/README_de_DE_frami.txt) |
 | `hu_HU` | Hungarian | [hu_HU.zip](https://assets.ferrolex.dev/dictionaries/hu_HU/807212a6f7c83ead/hu_HU.zip), 889&nbsp;KB | `MPL-2.0 OR LGPL-3.0-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/hu_HU/README_hu_HU.txt) |
 | `es_ES` | Spanish | [es_ES.zip](https://assets.ferrolex.dev/dictionaries/es_ES/6d948cd5a128b855/es_ES.zip), 272&nbsp;KB | `GPL-3.0-or-later OR LGPL-3.0-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/es/LICENSE.md) |
 | `fr_FR` | French | [fr_FR.zip](https://assets.ferrolex.dev/dictionaries/fr_FR/c3f2671ddfa19e1f/fr_FR.zip), 348&nbsp;KB | `MPL-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/fr_FR/dictionaries/README_dict_fr.txt) |
@@ -64,13 +64,27 @@ ferrolex.
 | `cs_CZ` | Czech | [cs_CZ.zip](https://assets.ferrolex.dev/dictionaries/cs_CZ/005f2305d964d834/cs_CZ.zip), 1.0&nbsp;MB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/cs_CZ/README_cs.txt) |
 | `el_GR` | Greek | [el_GR.zip](https://assets.ferrolex.dev/dictionaries/el_GR/98140511694725fb/el_GR.zip), 2.2&nbsp;MB | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/el_GR/README_el_GR.txt) |
 | `fa_IR` | Persian | [fa_IR.zip](https://assets.ferrolex.dev/dictionaries/fa_IR/0ce28b9bfd0022d9/fa_IR.zip), 373&nbsp;KB | `Apache-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/fa_IR/LICENSE) |
-| `ko_KR` | Korean | [ko_KR.zip](https://assets.ferrolex.dev/dictionaries/ko_KR/80e72b3488ae463f/ko_KR.zip), 868&nbsp;KB | `GPL-3.0-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ko_KR/README_ko_KR.txt) |
+| `ko_KR` | Korean | [ko_KR.zip](https://assets.ferrolex.dev/dictionaries/ko_KR/9e5b78585e9fd2e8/ko_KR.zip), 868&nbsp;KB | `GPL-3.0-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ko_KR/README_ko_KR.txt) |
 | `ro_RO` | Romanian | [ro_RO.zip](https://assets.ferrolex.dev/dictionaries/ro_RO/f6b34c4f70038a92/ro_RO.zip), 621&nbsp;KB | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ro/README_EN.txt) |
 | `vi_VN` | Vietnamese | [vi_VN.zip](https://assets.ferrolex.dev/dictionaries/vi_VN/081187198c36cb33/vi_VN.zip), 25&nbsp;KB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/vi/LICENSES-en.txt) |
+
+### Source files
+
+Some dictionaries were generated from other files, and their licenses ask us to offer
+those files as well. They are unchanged copies from the projects:
+
+- `en_US`: [scowl-2020.12.07.tar.gz](https://assets.ferrolex.dev/dictionaries/en_US/5587667caa20c489/scowl-2020.12.07.tar.gz), 2.6&nbsp;MB
+- `de_DE`: [igerman98-20161207.tar.bz2](https://assets.ferrolex.dev/dictionaries/de_DE/17296f03c5fea62d/igerman98-20161207.tar.bz2), 470&nbsp;KB. The words that the `frami` version adds are not in there. We know no
+  other source for them than the dictionary.
+- `ko_KR`: [hunspell-dict-ko-0.7.94.tar.gz](https://assets.ferrolex.dev/dictionaries/ko_KR/8c80596ad5108448/hunspell-dict-ko-0.7.94.tar.gz), 16.0&nbsp;MB
+
+### Licenses
 
 The license expressions were reviewed for the exact files. They are no legal advice.
 `OR` means that you can choose one of the licenses. If you pass a dictionary on, you
 have to comply with its license; the license of ferrolex does not cover it.
+
+### Languages
 
 [Compatibility](compatibility.md) shows how well each dictionary works. The Bengali one
 is slightly malformed. `install` takes care of that; other commands need `--tolerant`.
@@ -105,7 +119,7 @@ For the archives:
 - An address always gives the same file. A new archive gets a new address, and the old one
   stays available.
 - The catalog has the SHA-256 checksum of every archive. In Rust, use
-  `find_locale("de_DE")` and `archive()`.
+  `find_locale("de_DE")` with `archive()` and `sources()`.
 
 ## Rust API
 
