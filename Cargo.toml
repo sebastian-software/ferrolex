@@ -1,3 +1,31 @@
+[package]
+name = "ferrolex"
+version = "0.4.0"
+description = "Spell checking for text and code"
+include = ["/src/**", "/Cargo.toml", "/CHANGELOG.md", "/LICENSE", "/NOTICE", "/README.md"]
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+ferrolex-core.workspace = true
+ferrolex-dictionaries.workspace = true
+ferrolex-hunspell.workspace = true
+ferrolex-suggest.workspace = true
+
+[lints]
+workspace = true
+
 [workspace]
 members = [
     "crates/ferrolex-core",
@@ -9,6 +37,7 @@ members = [
     "crates/ferrolex-compiler",
 ]
 default-members = [
+    ".",
     "crates/ferrolex-core",
     "crates/ferrolex-text",
     "crates/ferrolex-code",
