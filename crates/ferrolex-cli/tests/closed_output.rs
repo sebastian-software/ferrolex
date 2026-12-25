@@ -14,7 +14,7 @@ fn commands_end_quietly_when_nobody_reads_the_output() {
     fs::write(directory.join("source.txt"), "mispelt\n").expect("source fixture is written");
 
     let words = ["--dictionary", "words.txt"];
-    let commands: [&[&str]; 7] = [
+    let commands: [&[&str]; 8] = [
         &["--version"],
         &["check", words[0], words[1], "correct"],
         &["check", words[0], words[1], "--format", "json", "wrong"],
@@ -22,12 +22,15 @@ fn commands_end_quietly_when_nobody_reads_the_output() {
         &["analyze", words[0], words[1], "source.txt"],
         &["suggest", words[0], words[1], "corect"],
         &["dictionary", "list"],
+        &["telemetry"],
     ];
     for arguments in commands {
         let (reader, writer) = std::io::pipe().expect("a pipe is available");
         drop(reader);
         let output = Command::new(env!("CARGO_BIN_EXE_ferrolex"))
             .current_dir(&directory)
+            .env("DO_NOT_TRACK", "1")
+            .env("APP_TRACKING_STATE_DIR", directory.join("no-state"))
             .args(arguments)
             .stdout(writer)
             .stderr(Stdio::piped())

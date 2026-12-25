@@ -37,3 +37,4 @@ configuration, CI, and the [GitHub delivery epics](https://github.com/sebastian-
 | [0010](0010-external-integration-support-tiers.md) | Node.js is the only direct runtime integration | accepted |
 | [0011](0011-readme-theme-composition.md) | README theme composition | accepted |
 | [0012](0012-port-lucene-hunspell-engine.md) | Port the Hunspell engine from Apache Lucene | accepted |
+| [0013](0013-optional-online-services.md) | Online services only after consent | accepted |

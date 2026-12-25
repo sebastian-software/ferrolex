@@ -21,6 +21,7 @@ name = "ferrolex"
 path = "src/main.rs"
 
 [dependencies]
+app-tracking.workspace = true
 clap.workspace = true
 ferralk.workspace = true
 ferrolex-code.workspace = true
@@ -31,6 +32,8 @@ ferrolex.workspace = true
 ferrolex-hunspell.workspace = true
 ferrolex-suggest.workspace = true
 ferrolex-text.workspace = true
+flate2.workspace = true
+rawzip.workspace = true
 same-file.workspace = true
 serde_json.workspace = true
 

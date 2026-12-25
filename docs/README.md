@@ -10,6 +10,8 @@ installation, the command line, and the Rust API.
 - [Node.js package](bindings.md): API, supported platforms, and releases.
 - [Dictionary fetching](dictionary-fetching.md): the reviewed catalog with downloads and
   licenses, and the local cache.
+- [Online services](online-services.md): downloads, update notices, and usage reports, which
+  are off until you turn them on.
 - [Source-code analysis](source-code-analysis.md): how `ferrolex analyze` finds words
   in source files.
 

@@ -12,6 +12,10 @@ ferrolex dictionary install en_US --cache dictionaries
 ferrolex check --hunspell dictionaries/en_US/en_US.aff --file README.md
 ```
 
+The first download asks whether you want
+[online services](https://github.com/sebastian-software/ferrolex/blob/main/docs/online-services.md).
+They are off until you turn them on.
+
 See the [command-line workflow](https://github.com/sebastian-software/ferrolex/blob/main/docs/command-line-workflow.md).
 
 The CLI is a supporting interface. Library consumers should use the public

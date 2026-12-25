@@ -312,7 +312,7 @@ jobs:
       - run: npm run build --prefix crates/ferrolex-node
       - run: git diff --exit-code -- crates/ferrolex-node/index.js crates/ferrolex-node/index.d.ts
       - run: npm test --prefix crates/ferrolex-node
-      - run: cargo run --quiet -p ferrolex-cli -- dictionary fetch en_US --cache "$RUNNER_TEMP/ferrolex-node-cache"
+      - run: cargo run --quiet -p ferrolex-dictionaries --example dictionary_archives -- fetch "$RUNNER_TEMP/ferrolex-node-cache" en_US
       - run: npm test --prefix crates/ferrolex-node
         env:
           FERROLEX_NODE_MANAGED_CACHE: ${{ runner.temp }}/ferrolex-node-cache

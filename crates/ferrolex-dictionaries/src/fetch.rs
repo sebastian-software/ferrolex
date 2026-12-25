@@ -4,7 +4,11 @@ use std::error::Error;
 use std::fmt;
 use std::io::{self, Read};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
+
+use rustls::crypto::ring;
+use ureq::tls::TlsConfig;
 
 use crate::manifest::is_https_url;
 
@@ -49,6 +53,10 @@ pub trait Fetcher {
 pub struct UreqFetcher;
 
 impl UreqFetcher {
+    #[expect(
+        deprecated,
+        reason = "ring is easier to build than the default, which also needs CMake on some platforms"
+    )]
     pub(crate) fn agent() -> ureq::Agent {
         ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
@@ -57,6 +65,11 @@ impl UreqFetcher {
                 .timeout_recv_response(Some(RESPONSE_HEADER_TIMEOUT))
                 .timeout_recv_body(Some(RESPONSE_BODY_TIMEOUT))
                 .timeout_global(Some(REQUEST_TIMEOUT))
+                .tls_config(
+                    TlsConfig::builder()
+                        .unversioned_rustls_crypto_provider(Arc::new(ring::default_provider()))
+                        .build(),
+                )
                 .build(),
         )
     }

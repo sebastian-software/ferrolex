@@ -23,7 +23,9 @@ that ferrolex offers. Every entry pins an immutable upstream revision, paths, SH
 digests of the source bytes, an SPDX license expression, and the license notice.
 
 We offer every dictionary of the catalog as a ZIP archive on our own server,
-`assets.ferrolex.dev`, for everyone who wants to download it by hand. An archive contains
+`assets.ferrolex.dev`. People can download it by hand, and the command-line tool downloads
+it for users who turned [online services](0013-optional-online-services.md) on. An archive
+contains
 the unchanged `.aff` and `.dic` files, the notices of the authors, the texts of all licenses
 that the expression names, and the origin. With version 3 of the LGPL, it also contains the
 GPL, which the LGPL refers to. If another project maintains the dictionary or its basis, the
@@ -38,11 +40,14 @@ Archives are immutable. Their address contains a part of their digest, the catal
 size and digest, and nothing on the server is replaced or deleted, because released
 versions refer to it.
 
-`ferrolex dictionary fetch <locale>` downloads the upstream files into a cache that the
-caller chooses. The installer verifies bytes before its cache write. It never downloads
+`ferrolex dictionary fetch <locale>` unpacks the archive into a cache that the caller
+chooses. The installer verifies bytes before its cache write. It never downloads
 during normal checking, compilation, tests, or CI; it follows no redirects and performs no
 background updates. `dictionary install` additionally loads the dictionary once to make sure
 that it works.
+
+The installer of the library crates verifies files in the same way, but leaves the transport
+to the caller. The included `UreqFetcher` downloads the upstream files.
 
 A product that redistributes a dictionary must retain and comply with that locale's
 recorded license notice. This also applies to our archives.
@@ -65,7 +70,7 @@ Keeps the engine license-clean without redistributing third-party content. It ma
 download depend on a server that we do not control, and it offers nothing for manual
 downloads.
 
-### Own archives in addition to upstream sources (chosen)
+### Own archives (chosen)
 
 Adds a build, an upload, and the duties of redistribution. In return, there is one file per
 language with everything that its license asks for, and the origin stays verifiable because

@@ -21,9 +21,10 @@ const DICTIONARY_TERMS = [
     term: "Downloaded when you ask",
     description: (
       <>
-        <code>ferrolex dictionary install</code> downloads a pair into a folder you name and refuses
-        a file whose bytes differ from the catalog. Every dictionary is also a ZIP archive that you
-        can <Link to="/guide/dictionaries/">download yourself</Link>.
+        Every dictionary is a ZIP archive that you can{" "}
+        <Link to="/guide/dictionaries/">download yourself</Link>. If you turn on{" "}
+        <Link to="/guide/online-services/">online services</Link>,{" "}
+        <code>ferrolex dictionary install</code> does it for you.
       </>
     ),
   },

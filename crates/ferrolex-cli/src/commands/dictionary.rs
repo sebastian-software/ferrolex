@@ -5,11 +5,13 @@ use std::path::Path;
 use ferrolex::catalog_import_options;
 use ferrolex_dictionaries::{
     DictionaryInstaller, InstalledDictionary, LIBREOFFICE_CATALOG, LibreOfficeDictionary,
-    UreqFetcher, find_locale,
+    find_locale,
 };
 
+use crate::archive::ArchiveFetcher;
 use crate::args::DictionaryCommand;
 use crate::error::CliError;
+use crate::online;
 use crate::output::{RunOutcome, print_line};
 use crate::sources::import_hunspell_files;
 use crate::user_dictionary::add_word;
@@ -19,7 +21,7 @@ pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliE
         DictionaryCommand::List => {
             for source in LIBREOFFICE_CATALOG {
                 print_line(format_args!(
-                    "{}\trevision={}\timport={}\tspdx={}\tnotice={}",
+                    "{}\trevision={}\timport={}\tspdx={}\tnotice={}\tarchive={}",
                     source.locale(),
                     source.revision(),
                     if source.requires_tolerant_import() {
@@ -28,7 +30,8 @@ pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliE
                         "default"
                     },
                     source.license_spdx_expression(),
-                    source.license_notice_url()
+                    source.license_notice_url(),
+                    source.archive().url()
                 ))?;
             }
             Ok(RunOutcome::Success)
@@ -80,24 +83,45 @@ fn print_tolerance_hint(source: LibreOfficeDictionary) -> Result<(), CliError> {
     Ok(())
 }
 
-pub(crate) fn fetch_catalog_dictionary(
+fn fetch_catalog_dictionary(
     locale: &str,
     cache_path: &Path,
 ) -> Result<(LibreOfficeDictionary, InstalledDictionary), CliError> {
     let source = find_locale(locale).ok_or_else(|| {
         CliError::Usage(format!(
-            "unsupported LibreOffice locale `{locale}`; run `ferrolex dictionary list`"
+            "unsupported locale `{locale}`; run `ferrolex dictionary list`"
         ))
     })?;
     let manifest = source.manifest().map_err(CliError::DictionaryManifest)?;
-    let aff_url = source.aff_url();
-    let host = aff_url
-        .strip_prefix("https://")
-        .and_then(|url| url.split('/').next())
-        .unwrap_or("the pinned dictionary source");
-    eprintln!("fetching {locale} from {host}...");
-    let installed = DictionaryInstaller::new(UreqFetcher)
+    let fetcher = ArchiveFetcher::new(source.locale(), || download_archive(source, cache_path));
+    let installed = DictionaryInstaller::new(fetcher)
         .install(&manifest, cache_path)
         .map_err(CliError::FetchDictionary)?;
     Ok((source, installed))
+}
+
+/// Downloads the archive if the user wants online services.
+///
+/// Otherwise, or if the download fails, the error says how to get the archive by hand.
+fn download_archive(source: LibreOfficeDictionary, cache_path: &Path) -> Result<Vec<u8>, String> {
+    let locale = source.locale();
+    let url = source.archive().url();
+    let reason = match online::download_client() {
+        Ok(Some(client)) => {
+            eprintln!("downloading {url}");
+            match online::download_archive(&client, source) {
+                Ok(archive) => return Ok(archive),
+                Err(error) => error.to_string(),
+            }
+        }
+        Ok(None) if online::is_ci() => "online services are not available in CI".to_owned(),
+        Ok(None) => {
+            "online services are off; `ferrolex telemetry services` turns them on".to_owned()
+        }
+        Err(error) => error.to_string(),
+    };
+    Err(format!(
+        "{reason}\n\nYou can also download {locale} yourself and unpack it into `{}`:\n  {url}",
+        cache_path.display()
+    ))
 }
