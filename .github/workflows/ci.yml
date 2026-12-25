@@ -201,7 +201,8 @@ jobs:
       - name: Install pinned fuzz toolchain
         run: rustup toolchain install "$(python3 scripts/fuzz-toolchain.py)" --profile minimal
       - run: |
-          export RUSTUP_TOOLCHAIN="$(python3 scripts/fuzz-toolchain.py)"
+          RUSTUP_TOOLCHAIN="$(python3 scripts/fuzz-toolchain.py)"
+          export RUSTUP_TOOLCHAIN
           host_target="$(rustc --version --verbose | sed -n 's/^host: //p')"
           for target in hunspell_import compiled_loader suggestion_input compound_evaluation analyze_source project_config word_list; do
             cargo fuzz run "$target" --target "$host_target" -- -runs=256
@@ -241,7 +242,8 @@ jobs:
       - name: Install pinned fuzz toolchain
         run: rustup toolchain install "$(python3 scripts/fuzz-toolchain.py)" --profile minimal
       - run: |
-          export RUSTUP_TOOLCHAIN="$(python3 scripts/fuzz-toolchain.py)"
+          RUSTUP_TOOLCHAIN="$(python3 scripts/fuzz-toolchain.py)"
+          export RUSTUP_TOOLCHAIN
           host_target="$(rustc --version --verbose | sed -n 's/^host: //p')"
           cargo fuzz run "${{ matrix.target }}" --target "$host_target" -- -max_total_time=600
 
@@ -262,14 +264,16 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           relevant='^(Cargo\.(toml|lock)|rust-toolchain\.toml|crates/|reference/|scripts/|\.github/workflows/)'
+          is_relevant=true
           # Manual runs and new branches have no base to compare with.
-          if git cat-file -e "$BASE^{commit}" 2>/dev/null &&
-            ! git diff --name-only "$BASE" "$HEAD" | grep -Eq "$relevant"; then
-            echo 'relevant=false' >> "$GITHUB_OUTPUT"
-            echo 'No code, dependency, script, or CI paths changed.'
-          else
-            echo 'relevant=true' >> "$GITHUB_OUTPUT"
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            changed=$(git diff --name-only "$BASE" "$HEAD")
+            if ! grep -Eq "$relevant" <<< "$changed"; then
+              is_relevant=false
+              echo 'No code, dependency, script, or CI paths changed.'
+            fi
           fi
+          echo "relevant=$is_relevant" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
         if: steps.changes.outputs.relevant == 'true'
         with:
