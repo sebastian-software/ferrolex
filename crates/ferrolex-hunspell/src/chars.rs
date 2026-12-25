@@ -153,6 +153,9 @@ pub(crate) fn parse_int(text: &str) -> Option<i32> {
 }
 
 fn digit(c: char) -> Option<u32> {
+    if c.is_ascii() {
+        return c.to_digit(10);
+    }
     let index = DIGIT_ZEROS.partition_point(|&zero| zero <= c);
     let zero = *DIGIT_ZEROS.get(index.checked_sub(1)?)?;
     Some(u32::from(c) - u32::from(zero)).filter(|&value| value < 10)

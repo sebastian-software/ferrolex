@@ -19,7 +19,6 @@
 
 //! Parsing and printing of the flags in affix and dictionary files.
 
-use crate::chars::parse_int;
 use crate::decoding::decode_utf8;
 
 /// A flag: one UTF-16 code unit, two ASCII characters, or a number.
@@ -156,12 +155,19 @@ impl FlagParsing {
 fn parse_num_flags(raw: &str) -> Result<Vec<Flag>, String> {
     let mut flags = Vec::new();
     for group in raw.split(',') {
-        let digits: String = group.chars().filter(char::is_ascii_digit).collect();
-        if digits.is_empty() {
+        let mut digits = group.bytes().filter(u8::is_ascii_digit).peekable();
+        if digits.peek().is_none() {
             // Empty flags occur in Danish, for example.
             continue;
         }
-        let number = parse_int(&digits).ok_or_else(|| format!("Invalid number: {digits}"))?;
+        let number = digits
+            .try_fold(0_i32, |number, digit| {
+                number.checked_mul(10)?.checked_add(i32::from(digit - b'0'))
+            })
+            .ok_or_else(|| {
+                let digits: String = group.chars().filter(char::is_ascii_digit).collect();
+                format!("Invalid number: {digits}")
+            })?;
         let flag = Flag::try_from(number)
             .ok()
             .filter(|&flag| flag < DEFAULT_FLAGS)

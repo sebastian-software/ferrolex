@@ -21,6 +21,7 @@
 
 use std::convert::Infallible;
 
+use crate::chars::is_upper;
 use crate::dictionary::Dictionary;
 use crate::trigram_scorer::CharSet;
 use crate::word_case::WordCase;
@@ -39,7 +40,6 @@ pub(crate) struct SuggestibleEntryCache {
 struct Section {
     /// The words one after another.
     roots: Vec<char>,
-    lower_case_roots: Vec<char>,
     /// The characters of each word in lower case.
     char_sets: Vec<CharSet>,
     entries: Vec<EntryData>,
@@ -48,6 +48,7 @@ struct Section {
 #[derive(Clone, Copy, Debug)]
 struct EntryData {
     has_title_case: bool,
+    is_lower_case: bool,
     form_count: u32,
     forms_position: usize,
 }
@@ -55,9 +56,9 @@ struct EntryData {
 /// An entry of the [`SuggestibleEntryCache`].
 pub(crate) struct CachedEntry<'c> {
     pub(crate) root: &'c [char],
-    pub(crate) lower_case_root: &'c [char],
     pub(crate) char_set: CharSet,
     pub(crate) has_title_case: bool,
+    pub(crate) is_lower_case: bool,
     pub(crate) forms: Forms<'c>,
 }
 
@@ -74,11 +75,13 @@ impl SuggestibleEntryCache {
                 let section = &mut sections[length];
                 section.roots.extend_from_slice(entry.root);
                 let lower_case_root = entry.root.iter().map(|&c| dictionary.case_fold(c));
-                section.lower_case_roots.extend(lower_case_root.clone());
+                let is_lower_case = lower_case_root.clone().eq(entry.root.iter().copied());
                 section.char_sets.push(CharSet::of(lower_case_root));
                 let (forms_position, form_count) = dictionary.words.locate_forms(entry.forms);
                 section.entries.push(EntryData {
-                    has_title_case: WordCase::of(entry.root) == WordCase::Title,
+                    has_title_case: is_upper(entry.root[0])
+                        && WordCase::of(entry.root) == WordCase::Title,
+                    is_lower_case,
                     form_count,
                     forms_position,
                 });
@@ -100,19 +103,13 @@ impl SuggestibleEntryCache {
         for length in min_length.max(1)..end {
             let section = &self.sections[length];
             let roots = section.roots.chunks_exact(length);
-            let lower_case_roots = section.lower_case_roots.chunks_exact(length);
-            for (((entry, root), lower_case_root), &char_set) in section
-                .entries
-                .iter()
-                .zip(roots)
-                .zip(lower_case_roots)
-                .zip(&section.char_sets)
-            {
+            let entries = section.entries.iter();
+            for ((entry, root), &char_set) in entries.zip(roots).zip(&section.char_sets) {
                 processor(CachedEntry {
                     root,
-                    lower_case_root,
                     char_set,
                     has_title_case: entry.has_title_case,
+                    is_lower_case: entry.is_lower_case,
                     forms: dictionary
                         .words
                         .forms_at(entry.forms_position, entry.form_count),

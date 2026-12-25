@@ -21,9 +21,6 @@
 
 use std::borrow::Cow;
 
-use crate::flag_enumerator::FlagEnumerator;
-use crate::flags::{Flag, HIDDEN_FLAG};
-
 const OFFSET_BITS: u32 = 25;
 const OFFSET_MASK: u32 = (1 << OFFSET_BITS) - 1;
 const COLLISION_MASK: u32 = 0x40;
@@ -428,40 +425,43 @@ fn has_length_in_range(mask: u32, min_length: usize, max_length: usize) -> bool 
     }
 }
 
-pub(crate) struct Builder<'f> {
+/// The flags of one homonym, as far as the storage needs to know them.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct EntryFlags {
+    /// The id of the flag set.
+    pub(crate) id: u32,
+    /// Whether the entry was only added for a different capitalization.
+    pub(crate) is_hidden: bool,
+    /// Whether the flags rule out that the word is suggested.
+    pub(crate) is_not_suggested: bool,
+}
+
+pub(crate) struct Builder {
     has_custom_morph_data: bool,
-    no_suggest_flags: Vec<Flag>,
     hash_table: Vec<u32>,
     bits: Vec<u8>,
     chain_lengths: Vec<u8>,
     word_data: Vec<u8>,
-    flags: &'f mut FlagEnumerator,
     current_entry: Vec<char>,
-    group: Vec<(Vec<Flag>, u32)>,
+    /// The homonyms of the current entry with the ids of their morphological data.
+    group: Vec<(EntryFlags, u32)>,
     common_prefix_length: usize,
     common_prefix_position: u32,
     max_entry_length: usize,
 }
 
-impl<'f> Builder<'f> {
+impl Builder {
     /// `word_count` is the number of the words in the resulting dictionary, used to
     /// size the hash table. It may be larger than the actual number, but not
     /// smaller.
-    pub(crate) fn new(
-        word_count: usize,
-        has_custom_morph_data: bool,
-        flags: &'f mut FlagEnumerator,
-        no_suggest_flags: Vec<Flag>,
-    ) -> Self {
+    pub(crate) fn new(word_count: usize, has_custom_morph_data: bool) -> Self {
         Self {
             has_custom_morph_data,
-            no_suggest_flags,
             hash_table: vec![0; word_count.max(1)],
             bits: vec![0; word_count.max(1)],
             chain_lengths: vec![0; word_count.max(1)],
             // The zero position is the root and contains nothing.
             word_data: vec![0],
-            flags,
             current_entry: Vec::new(),
             group: Vec::new(),
             common_prefix_length: 0,
@@ -477,23 +477,22 @@ impl<'f> Builder<'f> {
     pub(crate) fn add(
         &mut self,
         entry: &[char],
-        flags: Vec<Flag>,
+        flags: EntryFlags,
         morph_data_id: u32,
     ) -> Result<(), String> {
-        if *entry < *self.current_entry {
-            let describe = |entry: &[char]| entry.iter().collect::<String>();
-            return Err(format!(
-                "out of order: {:?} < {:?}",
-                describe(entry),
-                describe(&self.current_entry)
-            ));
-        }
-        self.max_entry_length = self.max_entry_length.max(entry.len());
-        if entry != self.current_entry {
+        let common = common_prefix(&self.current_entry, entry);
+        if common < self.current_entry.len().max(entry.len()) {
+            if entry.get(common) < self.current_entry.get(common) {
+                let describe = |entry: &[char]| entry.iter().collect::<String>();
+                return Err(format!(
+                    "out of order: {:?} < {:?}",
+                    describe(entry),
+                    describe(&self.current_entry)
+                ));
+            }
             if !self.current_entry.is_empty() {
                 let mut position = self.flush_group()?;
-                self.common_prefix_length = common_prefix(&self.current_entry, entry);
-                for _ in self.common_prefix_length..self.current_entry.len() {
+                for _ in common..self.current_entry.len() {
                     let mut reader = Reader {
                         data: &self.word_data,
                         position: position as usize,
@@ -501,35 +500,23 @@ impl<'f> Builder<'f> {
                     reader.read();
                     position -= reader.read();
                 }
+                self.common_prefix_length = common;
                 self.common_prefix_position = position;
             }
-            self.current_entry.clear();
-            self.current_entry.extend_from_slice(entry);
+            self.current_entry.truncate(common);
+            self.current_entry.extend_from_slice(&entry[common..]);
+            self.max_entry_length = self.max_entry_length.max(entry.len());
         }
         self.group.push((flags, morph_data_id));
         Ok(())
     }
 
     fn flush_group(&mut self) -> Result<u32, String> {
-        let group = std::mem::take(&mut self.group);
-        let is_hidden = |flags: &[Flag]| flags.contains(&HIDDEN_FLAG);
-        let has_non_hidden = group.iter().any(|(flags, _)| !is_hidden(flags));
-        let is_suggestible = group.iter().any(|(flags, _)| {
-            !flags
-                .iter()
-                .any(|flag| self.no_suggest_flags.contains(flag))
-        });
-
-        let mut forms = Vec::new();
-        let is_single = group.len() == 1;
-        for (flags, morph_data_id) in group {
-            if has_non_hidden && !is_single && is_hidden(&flags) {
-                continue;
-            }
-            forms.push(self.flags.add(flags)?);
-            if self.has_custom_morph_data {
-                forms.push(morph_data_id);
-            }
+        let mut group = std::mem::take(&mut self.group);
+        let is_suggestible = group.iter().any(|(flags, _)| !flags.is_not_suggested);
+        let has_non_hidden = group.iter().any(|(flags, _)| !flags.is_hidden);
+        if has_non_hidden {
+            group.retain(|(flags, _)| !flags.is_hidden);
         }
 
         // The entries without forms for the characters after the shared prefix,
@@ -567,11 +554,17 @@ impl<'f> Builder<'f> {
                 .push(u8::try_from(previous_code >> OFFSET_BITS).unwrap_or(u8::MAX));
             self.write(position - (previous_code & OFFSET_MASK));
         }
-        self.write(u32::try_from(forms.len()).map_err(|_| "Too many homonyms".to_owned())?);
-        for form in forms {
-            self.write(form);
+        let numbers_per_form = if self.has_custom_morph_data { 2 } else { 1 };
+        let count = u32::try_from(group.len() * numbers_per_form);
+        self.write(count.map_err(|_| "Too many homonyms".to_owned())?);
+        for (flags, morph_data_id) in group.drain(..) {
+            self.write(flags.id);
+            if self.has_custom_morph_data {
+                self.write(morph_data_id);
+            }
         }
         self.current_entry = entry;
+        self.group = group;
         Ok(position)
     }
 

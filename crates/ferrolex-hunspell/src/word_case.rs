@@ -45,6 +45,13 @@ enum CharCase {
 
 impl CharCase {
     fn of(c: char) -> Self {
+        if c.is_ascii() {
+            return match c {
+                'A'..='Z' => Self::Upper,
+                'a'..='z' => Self::Lower,
+                _ => Self::Neutral,
+            };
+        }
         if is_upper(c) {
             Self::Upper
         } else if is_lower(c) && to_upper(c) != c {

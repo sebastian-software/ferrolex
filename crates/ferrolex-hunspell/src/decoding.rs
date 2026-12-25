@@ -1,5 +1,7 @@
 //! Decoding of dictionary files with the semantics of Java's charset decoders.
 
+use std::borrow::Cow;
+
 use crate::charset_data::{CHARSETS, SingleByteCharset};
 
 const REPLACEMENT: char = '\u{fffd}';
@@ -60,7 +62,7 @@ impl Charset {
 
     /// Decodes a file. Malformed UTF-8 is replaced, while a byte that has no
     /// character in a single-byte charset is an error.
-    pub(crate) fn decode(self, bytes: &[u8]) -> Result<String, UndefinedByte> {
+    pub(crate) fn decode(self, bytes: &[u8]) -> Result<Cow<'_, str>, UndefinedByte> {
         match self {
             Self::Utf8 => Ok(decode_utf8(bytes)),
             Self::SingleByte(charset) => {
@@ -76,7 +78,7 @@ impl Charset {
                         .ok_or(UndefinedByte { byte, offset })?;
                     text.push(c);
                 }
-                Ok(text)
+                Ok(Cow::Owned(text))
             }
         }
     }
@@ -85,14 +87,17 @@ impl Charset {
 /// Decodes UTF-8 and replaces malformed input in the same units as Java. This
 /// matters because some dictionaries contain malformed flags, and the number of
 /// replacement characters becomes the number of flags.
-pub(crate) fn decode_utf8(bytes: &[u8]) -> String {
+pub(crate) fn decode_utf8(bytes: &[u8]) -> Cow<'_, str> {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return Cow::Borrowed(text);
+    }
     let mut text = String::with_capacity(bytes.len());
     let mut rest = bytes;
     loop {
         match std::str::from_utf8(rest) {
             Ok(valid) => {
                 text.push_str(valid);
-                return text;
+                return Cow::Owned(text);
             }
             Err(error) => {
                 let (valid, malformed) = rest.split_at(error.valid_up_to());

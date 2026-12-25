@@ -195,7 +195,12 @@ impl<'s> GeneratingSuggester<'s> {
                 {
                     return Ok(());
                 }
-                let score = scorer.score(entry.lower_case_root.iter().copied());
+                let root = entry.root.iter().copied();
+                let score = if entry.is_lower_case {
+                    scorer.score(root)
+                } else {
+                    scorer.score(root.map(|c| dictionary.case_fold(c)))
+                };
                 consider(&mut best, entry.root, score, entry.forms)
             })?;
         } else {

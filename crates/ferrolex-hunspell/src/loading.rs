@@ -19,7 +19,11 @@
 
 //! Reading of affix and dictionary files.
 
+use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use rustc_hash::FxHashMap;
 
 use crate::affix_condition::{ALWAYS_TRUE_KEY, AffixCondition, AffixKind};
 use crate::affix_trie::AffixTrie;
@@ -39,7 +43,7 @@ use crate::flags::{FLAG_UNSET, Flag, FlagParsing, HIDDEN_FLAG, SpecialFlags};
 use crate::pattern::PatternError;
 use crate::rep_entry::RepEntry;
 use crate::word_case::WordCase;
-use crate::word_storage::Builder;
+use crate::word_storage::{Builder, EntryFlags, WordStorage};
 
 /// `SET` and `FLAG` have to occur within this many bytes. Lucene derived the value
 /// from the dictionaries of `LibreOffice`.
@@ -105,7 +109,8 @@ impl<'t> Lines<'t> {
             return None;
         }
         self.number += 1;
-        let Some(end) = self.rest.find(['\n', '\r']) else {
+        let mut bytes = self.rest.bytes();
+        let Some(end) = bytes.position(|byte| matches!(byte, b'\n' | b'\r')) else {
             return Some(std::mem::take(&mut self.rest));
         };
         let (line, rest) = self.rest.split_at(end);
@@ -221,6 +226,83 @@ impl Aliases {
             .and_then(|id| self.values.get(id.checked_sub(1)?))
             .map(String::as_str)
             .ok_or_else(|| format!("Bad alias number: {id}"))
+    }
+}
+
+/// The normalized lines of dictionary files, one after another in the same text.
+#[derive(Default)]
+struct Entries {
+    text: String,
+    lines: Vec<EntryLine>,
+}
+
+#[derive(Clone, Copy)]
+struct EntryLine {
+    /// The first bytes of the line, which are usually enough to compare two lines.
+    key: u64,
+    start: usize,
+    end: usize,
+}
+
+impl Entries {
+    /// Adds everything from `start` to the end of the text as a line.
+    fn finish_line(&mut self, start: usize) {
+        let line = &self.text.as_bytes()[start..];
+        let mut key = [0; 8];
+        let length = line.len().min(key.len());
+        key[..length].copy_from_slice(&line[..length]);
+        self.lines.push(EntryLine {
+            key: u64::from_be_bytes(key),
+            start,
+            end: self.text.len(),
+        });
+    }
+
+    fn sort(&mut self) {
+        let text = self.text.as_bytes();
+        self.lines.sort_unstable_by(|a, b| {
+            a.key
+                .cmp(&b.key)
+                .then_with(|| text[a.start..a.end].cmp(&text[b.start..b.end]))
+        });
+    }
+
+    fn iter(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.lines
+            .iter()
+            .map(|line| &self.text[line.start..line.end])
+    }
+}
+
+/// The distinct morphological data of all entries.
+struct MorphData<'e> {
+    /// The first one is empty.
+    texts: Vec<String>,
+    ids: FxHashMap<String, u32>,
+    /// The ids for data as it is written in an entry, unless the entry also has a
+    /// pronunciation, which adds something for every word.
+    ids_by_source: FxHashMap<&'e str, u32>,
+}
+
+impl Default for MorphData<'_> {
+    fn default() -> Self {
+        Self {
+            texts: vec![String::new()],
+            ids: FxHashMap::from_iter([(String::new(), 0)]),
+            ids_by_source: FxHashMap::default(),
+        }
+    }
+}
+
+impl MorphData<'_> {
+    fn add(&mut self, text: String) -> u32 {
+        if let Some(&id) = self.ids.get(&text) {
+            return id;
+        }
+        let id = u32::try_from(self.texts.len()).expect("fewer texts than bytes");
+        self.texts.push(text.clone());
+        self.ids.insert(text, id);
+        id
     }
 }
 
@@ -388,12 +470,12 @@ pub(crate) fn load(
     let affix = decode(charset, affix, SourceFile::Affix)?;
     loader.read_affix_file(&affix)?;
 
-    let mut entries = Vec::new();
+    let mut entries = Entries::default();
     for dictionary in dictionaries {
         let dictionary = decode(charset, dictionary, SourceFile::Dictionary)?;
         loader.collect_entries(&dictionary, &mut entries)?;
     }
-    entries.sort_unstable();
+    entries.sort();
     loader.finish(&entries)
 }
 
@@ -402,7 +484,7 @@ fn to_java_short(id: usize) -> Option<u16> {
     i16::try_from(id).ok().map(i16::unsigned_abs)
 }
 
-fn decode(charset: Charset, bytes: &[u8], file: SourceFile) -> Loaded<String> {
+fn decode(charset: Charset, bytes: &[u8], file: SourceFile) -> Loaded<Cow<'_, str>> {
     charset.decode(bytes).map_err(|undefined| {
         let before = &bytes[..undefined.offset];
         let line = before.split(|&byte| byte == b'\n').count();
@@ -745,7 +827,9 @@ impl Loader {
     }
 
     /// Normalizes the entries of a dictionary file, so that they can be sorted.
-    fn collect_entries(&mut self, text: &str, entries: &mut Vec<String>) -> Loaded<()> {
+    fn collect_entries(&mut self, text: &str, entries: &mut Entries) -> Loaded<()> {
+        entries.text.reserve(text.len() + text.len() / 4);
+        let mut word = Vec::new();
         let mut lines = Lines::new(text);
         // The first line is the number of entries (approximately, sometimes).
         lines.next();
@@ -754,91 +838,112 @@ impl Loader {
             if line.is_empty() || line.starts_with(['#', '\t']) {
                 continue;
             }
-            let line = unescape_entry(line);
+            let start = entries.text.len();
+            unescape_entry(line, &mut entries.text);
             // If we have not seen any custom morphological data, try to parse some.
             if !self.has_custom_morph_data
-                && let Some((_, data)) = line.split_once(MORPH_SEPARATOR)
+                && let Some((_, data)) = entries.text[start..].split_once(MORPH_SEPARATOR)
+                && !data.is_empty()
             {
                 let fields = self.split_morph_data(data).map_err(|message| {
                     ImportError::new(SourceFile::Dictionary, Some(lines.number), message)
                 })?;
                 self.has_custom_morph_data = fields.iter().any(|field| !field.starts_with("ph:"));
             }
-            self.collect_normalized_entry(line, entries);
+            self.collect_normalized_entry(entries, start, &mut word);
         }
         Ok(())
     }
 
-    fn collect_normalized_entry(&self, mut line: String, entries: &mut Vec<String>) {
+    /// Normalizes the entry that starts at the given position of the text. `word` is a
+    /// buffer for its characters.
+    fn collect_normalized_entry(&self, entries: &mut Entries, start: usize, word: &mut Vec<char>) {
+        let line = &entries.text[start..];
         let has_flags = line.contains(FLAG_SEPARATOR);
         let separator = if has_flags {
             FLAG_SEPARATOR
         } else {
             MORPH_SEPARATOR
         };
-        let end = line.find(separator).unwrap_or(line.len());
-        if end == 0 {
+        let mut end = start + line.find(separator).unwrap_or(line.len());
+        if end == start {
+            entries.text.truncate(start);
             return;
         }
-        let mut word = to_chars(&line[..end]);
+        word.clear();
+        word.extend(entries.text[start..end].chars());
         let cleaning = self.input_cleaning();
-        if cleaning.is_needed(&word) {
-            word = cleaning.clean(&word);
-            line.replace_range(..end, &word.iter().collect::<String>());
+        if cleaning.is_needed(word) {
+            *word = cleaning.clean(word);
+            let cleaned: String = word.iter().collect();
+            entries.text.replace_range(start..end, &cleaned);
+            end = start + cleaned.len();
         }
-        let word_case = WordCase::of(&word);
+        entries.finish_line(start);
+        let word_case = WordCase::of(word);
         if word_case == WordCase::Mixed || word_case == WordCase::Upper && has_flags {
-            let title = to_title_case(self.directives.alternate_casing, &word);
-            let end = line.find(separator).unwrap_or(line.len());
-            let data = line[end..]
-                .strip_prefix(FLAG_SEPARATOR)
-                .unwrap_or(&line[end..]);
-            let mut hidden = String::with_capacity(line.len() + HIDDEN_FLAG_CHAR.len_utf8());
-            hidden.extend(title);
-            hidden.push(FLAG_SEPARATOR);
-            hidden.push(HIDDEN_FLAG_CHAR);
-            hidden.push_str(data);
-            entries.push(hidden);
+            let hidden_start = entries.text.len();
+            let title = to_title_case(self.directives.alternate_casing, word);
+            entries.text.extend(title);
+            entries.text.push(FLAG_SEPARATOR);
+            entries.text.push(HIDDEN_FLAG_CHAR);
+            let data_start = if has_flags {
+                end + FLAG_SEPARATOR.len_utf8()
+            } else {
+                end
+            };
+            entries.text.extend_from_within(data_start..hidden_start);
+            entries.finish_line(hidden_start);
         }
-        entries.push(line);
     }
 
-    fn finish(mut self, entries: &[String]) -> Loaded<Dictionary> {
+    fn finish(mut self, entries: &Entries) -> Loaded<Dictionary> {
         let error = |message| ImportError::new(SourceFile::Dictionary, None, message);
-        let mut morph_data = vec![String::new()];
-        let mut morph_ids = HashMap::new();
-        let mut flags = std::mem::replace(&mut self.flags, FlagEnumerator::new());
-        let mut words = Builder::new(
-            entries.len(),
-            self.has_custom_morph_data,
-            &mut flags,
-            self.non_suggestible_flags(),
-        );
-        for line in entries {
+        let mut words = Builder::new(entries.lines.len(), self.has_custom_morph_data);
+        let mut flag_ids = FxHashMap::default();
+        let mut morph_data = MorphData::default();
+        let mut word_chars = Vec::new();
+        for line in entries.iter() {
             let (entry, data) = line.split_once(MORPH_SEPARATOR).unwrap_or((line, ""));
             let (word, flags) = match entry.split_once(FLAG_SEPARATOR) {
-                Some((word, flags)) => (word, self.parse_entry_flags(flags).map_err(error)?),
-                None => (entry, Vec::new()),
+                Some((word, flags)) => {
+                    let known = match flag_ids.entry(flags) {
+                        Entry::Occupied(known) => *known.get(),
+                        Entry::Vacant(new) => {
+                            *new.insert(self.read_entry_flags(flags).map_err(error)?)
+                        }
+                    };
+                    (word, known)
+                }
+                None => (entry, EntryFlags::default()),
             };
             if word.is_empty() {
                 continue;
             }
-            let mut morph_data_id = 0;
-            if !data.is_empty() {
-                let fields = self.read_morph_fields(word, data).map_err(error)?;
-                if !fields.is_empty() {
-                    morph_data_id = *morph_ids.entry(fields.join(" ")).or_insert_with_key(|key| {
-                        morph_data.push(key.clone());
-                        u32::try_from(morph_data.len() - 1).expect("fewer fields than bytes")
-                    });
-                }
-            }
+            let morph_data_id = if data.is_empty() {
+                0
+            } else {
+                self.read_morph_data(word, data, &mut morph_data)
+                    .map_err(error)?
+            };
+            word_chars.clear();
+            word_chars.extend(word.chars());
             words
-                .add(&to_chars(word), flags, morph_data_id)
+                .add(&word_chars, flags, morph_data_id)
                 .map_err(error)?;
         }
         let words = words.finish().map_err(error)?;
-        Ok(self.into_dictionary(words, flags, morph_data))
+        Ok(self.into_dictionary(words, morph_data.texts))
+    }
+
+    fn read_entry_flags(&mut self, flags: &str) -> Result<EntryFlags, String> {
+        let flags = self.parse_entry_flags(flags)?;
+        let not_suggested = self.non_suggestible_flags();
+        Ok(EntryFlags {
+            is_hidden: flags.contains(&HIDDEN_FLAG),
+            is_not_suggested: flags.iter().any(|flag| not_suggested.contains(flag)),
+            id: self.flags.add(flags)?,
+        })
     }
 
     fn parse_entry_flags(&self, flags: &str) -> Result<Vec<Flag>, String> {
@@ -871,16 +976,33 @@ impl Loader {
         .collect()
     }
 
-    fn read_morph_fields(&mut self, word: &str, data: &str) -> Result<Vec<String>, String> {
+    /// Returns the id of the morphological data of an entry.
+    fn read_morph_data<'e>(
+        &mut self,
+        word: &str,
+        data: &'e str,
+        known: &mut MorphData<'e>,
+    ) -> Result<u32, String> {
+        if let Some(&id) = known.ids_by_source.get(data) {
+            return Ok(id);
+        }
         let mut fields = Vec::new();
+        let mut has_pronunciation = false;
         for field in self.split_morph_data(data)? {
             match field.strip_prefix("ph:") {
-                Some(pronunciation) => self.add_phonetic_replacements(word, pronunciation),
+                Some(pronunciation) => {
+                    has_pronunciation = true;
+                    self.add_phonetic_replacements(word, pronunciation);
+                }
                 None => fields.push(field),
             }
         }
         fields.sort_unstable();
-        Ok(fields)
+        let id = known.add(fields.join(" "));
+        if !has_pronunciation {
+            known.ids_by_source.insert(data, id);
+        }
+        Ok(id)
     }
 
     fn split_morph_data(&self, data: &str) -> Result<Vec<String>, String> {
@@ -951,12 +1073,7 @@ impl Loader {
         self.directives.rep_table.push(entry);
     }
 
-    fn into_dictionary(
-        self,
-        words: crate::word_storage::WordStorage,
-        flags: FlagEnumerator,
-        morph_data: Vec<String>,
-    ) -> Dictionary {
+    fn into_dictionary(self, words: WordStorage, morph_data: Vec<String>) -> Dictionary {
         let directives = self.directives;
         let mut dictionary = Dictionary {
             prefixes: AffixTrie::new(&self.prefixes.by_text),
@@ -964,7 +1081,7 @@ impl Loader {
             breaks: directives.breaks,
             conditions: self.conditions,
             words,
-            flag_lookup: flags.finish(),
+            flag_lookup: self.flags.finish(),
             strip_data: self.strip_data,
             strip_offsets: self.strip_offsets,
             word_chars: directives.word_chars,
@@ -1126,27 +1243,31 @@ fn parse_breaks(line: &str, lines: &mut Lines<'_>) -> Loaded<Breaks> {
     Ok(breaks)
 }
 
-/// Resolves escapes and marks the boundaries between word, flags, and
-/// morphological data.
-fn unescape_entry(entry: &str) -> String {
-    let (word, data) = entry.split_at(morph_boundary(entry));
-    let mut unescaped = String::with_capacity(entry.len() + 2);
-    let mut chars = entry.char_indices();
-    while let Some((index, c)) = chars.next() {
-        if index >= word.len() {
-            break;
+/// Resolves escapes, marks the boundaries between word, flags, and morphological data,
+/// and adds the result to the text.
+fn unescape_entry(entry: &str, unescaped: &mut String) {
+    let word_end = morph_boundary(entry);
+    // All special characters are ASCII, so they cannot be a part of another one.
+    let bytes = entry.as_bytes();
+    let mut copied = 0;
+    let mut index = 0;
+    while index < word_end {
+        let c = char::from(bytes[index]);
+        let is_escape = c == '\\' && index + 1 < bytes.len();
+        let is_separator = c == '/' && index > 0;
+        if is_escape || is_separator || should_skip(c) {
+            unescaped.push_str(&entry[copied..index]);
+            copied = index + 1;
         }
-        if c == '\\' && index + 1 < entry.len() {
-            unescaped.extend(chars.next().map(|(_, c)| c));
-        } else if c == '/' && index > 0 {
+        if is_separator {
             unescaped.push(FLAG_SEPARATOR);
-        } else if !should_skip(c) {
-            unescaped.push(c);
         }
+        // The character after an escape stands for itself.
+        index += if is_escape { 2 } else { 1 };
     }
+    unescaped.push_str(&entry[copied..index.max(word_end)]);
     unescaped.push(MORPH_SEPARATOR);
-    unescaped.extend(data.chars().filter(|&c| !should_skip(c)));
-    unescaped
+    unescaped.extend(entry[word_end..].split(should_skip));
 }
 
 /// Some dictionaries contain binary data.
@@ -1157,7 +1278,10 @@ fn should_skip(c: char) -> bool {
 /// The position of the white space before the morphological data.
 fn morph_boundary(line: &str) -> usize {
     let mut start = 0;
-    while let Some(found) = line[start..].find([' ', '\t']) {
+    while let Some(found) = line[start..]
+        .bytes()
+        .position(|b| matches!(b, b' ' | b'\t'))
+    {
         let position = start + found;
         if line.as_bytes()[position] == b'\t' {
             return position;
@@ -1203,7 +1327,9 @@ mod tests {
             ("word\\", "word\\\u{1e}"),
             ("w\u{1f}ord", "word\u{1e}"),
         ] {
-            assert_eq!(unescape_entry(entry), expected, "{entry}");
+            let mut unescaped = String::new();
+            unescape_entry(entry, &mut unescaped);
+            assert_eq!(unescaped, expected, "{entry}");
         }
     }
 
