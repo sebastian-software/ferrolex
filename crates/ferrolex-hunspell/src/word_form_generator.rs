@@ -33,6 +33,9 @@ use crate::flags::{DEFAULT_FLAGS, Flag};
 use crate::priority_queue::PriorityQueue;
 use crate::stemmer::Stemmer;
 
+/// Lucene uses this flag for directives that the affix file does not have.
+const UNSET: Flag = 0;
+
 /// A word form with the affixes that were added to a dictionary entry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct AffixedWord {
@@ -238,6 +241,7 @@ impl<'d> WordFormGenerator<'d> {
         Some(derived)
     }
 
+    /// Lucene confuses the flag 0 in the files with [`UNSET`].
     fn should_consider_at_all(&self, flags: &[Flag]) -> bool {
         let directives = &self.dictionary.directives;
         ![
@@ -248,17 +252,18 @@ impl<'d> WordFormGenerator<'d> {
             directives.only_in_compound,
         ]
         .iter()
-        .flatten()
-        .any(|flag| flags.contains(flag))
+        .any(|flag| flags.contains(&flag.unwrap_or(UNSET)))
     }
 
     fn update_flags(&self, flags: &[Flag], to_remove: Flag, to_append: &[Flag]) -> Vec<Flag> {
-        let need_affix = self.dictionary.directives.need_affix;
-        let kept = flags
+        let need_affix = self.dictionary.directives.need_affix.unwrap_or(UNSET);
+        let updated: BTreeSet<Flag> = flags
             .iter()
-            .filter(|&&flag| flag != to_remove && Some(flag) != need_affix);
-        let updated: BTreeSet<Flag> = kept.chain(to_append).copied().collect();
-        // Lucene fills up the array with zeros here, which is not a flag of any affix.
+            .filter(|&&flag| flag != to_remove)
+            // Lucene leaves a gap in the new array, which looks like the flag 0.
+            .map(|&flag| if flag == need_affix { UNSET } else { flag })
+            .chain(to_append.iter().copied())
+            .collect();
         updated.into_iter().collect()
     }
 
@@ -586,4 +591,31 @@ impl<'g, 'd> WordCompressor<'g, 'd> {
 fn flatten(flag_sets: &BTreeSet<FlagSet>) -> Vec<Flag> {
     let flags: BTreeSet<Flag> = flag_sets.iter().flatten().copied().collect();
     flags.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::loading::{ImportOptions, load};
+
+    fn forms(affix: &str, words: &str) -> Vec<String> {
+        let dictionary = load(
+            affix.as_bytes(),
+            &[words.as_bytes()],
+            ImportOptions::default(),
+        )
+        .unwrap();
+        let forms = WordFormGenerator::new(&dictionary).all_word_forms(&['a']);
+        forms
+            .iter()
+            .map(|form| form.word.iter().collect())
+            .collect()
+    }
+
+    #[test]
+    fn ignores_entries_with_the_flag_0() {
+        let affix = "FLAG num\nSFX 0 N 1\nSFX 0 0 x .\nSFX 1 N 1\nSFX 1 0 y .\n";
+        assert_eq!(forms(affix, "1\na/1\n"), ["a", "ay"]);
+        assert!(forms(affix, "1\na/0,1\n").is_empty());
+    }
 }

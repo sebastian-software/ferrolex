@@ -49,7 +49,7 @@ class Generator:
 
     def flag(self, number: int) -> str:
         if self.flag_type == "num":
-            return str(number + 1)
+            return str(number)
         letter = chr(ord("A") + number)
         return letter + "x" if self.flag_type == "long" else letter
 
