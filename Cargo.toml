@@ -1,6 +1,6 @@
 [package]
 name = "ferrolex"
-version = "0.4.0"
+version = "0.5.0"
 description = "Spell checking for text and code"
 include = ["/src/**", "/Cargo.toml", "/CHANGELOG.md", "/LICENSE", "/NOTICE", "/README.md"]
 authors.workspace = true
@@ -61,14 +61,14 @@ resolver = "2"
 clap = { version = "4.5.20", features = ["derive"] }
 criterion = "0.5.1"
 ferralk = "1.4.0"
-ferrolex = { path = ".", version = "0.4.0" }
-ferrolex-code = { path = "crates/ferrolex-code", version = "0.4.0" }
-ferrolex-compiler = { path = "crates/ferrolex-compiler", version = "0.4.0" }
-ferrolex-core = { path = "crates/ferrolex-core", version = "0.4.0" }
-ferrolex-dictionaries = { path = "crates/ferrolex-dictionaries", version = "0.4.0" }
-ferrolex-hunspell = { path = "crates/ferrolex-hunspell", version = "0.4.0" }
-ferrolex-suggest = { path = "crates/ferrolex-suggest", version = "0.4.0" }
-ferrolex-text = { path = "crates/ferrolex-text", version = "0.4.0" }
+ferrolex = { path = ".", version = "0.5.0" }
+ferrolex-code = { path = "crates/ferrolex-code", version = "0.5.0" }
+ferrolex-compiler = { path = "crates/ferrolex-compiler", version = "0.5.0" }
+ferrolex-core = { path = "crates/ferrolex-core", version = "0.5.0" }
+ferrolex-dictionaries = { path = "crates/ferrolex-dictionaries", version = "0.5.0" }
+ferrolex-hunspell = { path = "crates/ferrolex-hunspell", version = "0.5.0" }
+ferrolex-suggest = { path = "crates/ferrolex-suggest", version = "0.5.0" }
+ferrolex-text = { path = "crates/ferrolex-text", version = "0.5.0" }
 fst = "0.4.7"
 napi = { version = "=3.12.1", default-features = false, features = ["dyn-symbols", "napi8"] }
 napi-build = "=2.4.1"
