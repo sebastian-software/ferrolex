@@ -1,0 +1,70 @@
+{
+  "name": "@ferrolex/node",
+  "version": "0.4.0",
+  "description": "Native Node.js bindings for the ferrolex spell-checking engine",
+  "homepage": "https://ferrolex.dev/",
+  "bugs": "https://github.com/sebastian-software/ferrolex/issues",
+  "license": "Apache-2.0",
+  "author": "Sebastian Software GmbH",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sebastian-software/ferrolex.git",
+    "directory": "crates/ferrolex-node"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "main": "index.js",
+  "types": "index.d.ts",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "artifacts": "napi artifacts --output-dir artifacts --npm-dir npm",
+    "build": "node scripts/build-platform.mjs",
+    "build:debug": "napi build --platform -- --locked",
+    "create-npm-dirs": "napi create-npm-dirs && node scripts/prepare-package.mjs",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check .",
+    "lint": "oxlint",
+    "postbuild": "node scripts/normalize-loader.mjs",
+    "postbuild:debug": "node scripts/normalize-loader.mjs",
+    "prepack": "node scripts/normalize-loader.mjs && node scripts/prepare-package.mjs",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "3.9.0",
+    "oxfmt": "^0.70.0",
+    "oxlint": "^1.85.0"
+  },
+  "optionalDependencies": {
+    "@ferrolex/node-darwin-arm64": "0.4.0",
+    "@ferrolex/node-linux-arm64-gnu": "0.4.0",
+    "@ferrolex/node-linux-arm64-musl": "0.4.0",
+    "@ferrolex/node-linux-x64-gnu": "0.4.0",
+    "@ferrolex/node-linux-x64-musl": "0.4.0",
+    "@ferrolex/node-win32-arm64-msvc": "0.4.0",
+    "@ferrolex/node-win32-x64-msvc": "0.4.0"
+  },
+  "napi": {
+    "binaryName": "ferrolex_node",
+    "packageName": "@ferrolex/node",
+    "targets": [
+      "aarch64-apple-darwin",
+      "aarch64-pc-windows-msvc",
+      "x86_64-pc-windows-msvc",
+      "aarch64-unknown-linux-gnu",
+      "aarch64-unknown-linux-musl",
+      "x86_64-unknown-linux-musl",
+      "x86_64-unknown-linux-gnu"
+    ]
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}
