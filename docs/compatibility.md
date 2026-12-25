@@ -19,22 +19,28 @@ misspellings.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `ar` | 10,185 | 0.00% | 0 | 0 | 73% |
 | `bn_BD` | 9,815 | 0.02% | 0 | 2 | 92% |
+| `cs_CZ` | 13,256 | 0.01% | 1 | 0 | 92% |
 | `de_DE` | 11,214 | 0.04% | 3 | 2 | 91% |
+| `el_GR` | 9,571 | 0.00% | 0 | 0 | 99% |
 | `en_US` | 10,994 | 0.01% | 0 | 1 | 93% |
 | `es_ES` | 11,342 | 0.00% | 0 | 0 | 93% |
+| `fa_IR` | 7,085 | 0.00% | 0 | 0 | 86% |
 | `fr_FR` | 13,209 | 0.73% | 0 | 96 | 92% |
 | `hi_IN` | 9,393 | 0.00% | 0 | 0 | 95% |
 | `hu_HU` | 9,879 | 2.55% | 214 | 38 | 74% |
 | `id_ID` | 10,195 | 0.04% | 3 | 1 | 88% |
 | `it_IT` | 11,738 | 0.01% | 0 | 1 | 92% |
+| `ko_KR` | 6,667 | 0.00% | 0 | 0 | 91% |
 | `nl_NL` | 10,223 | 0.33% | 34 | 0 | 86% |
 | `pl_PL` | 12,336 | 0.00% | 0 | 0 | 91% |
 | `pt_BR` | 11,251 | 0.00% | 0 | 0 | 93% |
 | `pt_PT` | 11,309 | 0.00% | 0 | 0 | 93% |
+| `ro_RO` | 11,910 | 0.01% | 0 | 1 | 92% |
 | `ru_RU` | 12,840 | 0.00% | 0 | 0 | 94% |
 | `sv_SE` | 10,711 | 0.06% | 6 | 0 | 89% |
 | `tr_TR` | 12,544 | 0.00% | 0 | 0 | 90% |
 | `uk_UA` | 12,684 | 0.00% | 0 | 0 | 95% |
+| `vi_VN` | 9,452 | 0.00% | 0 | 0 | 84% |
 
 *Different* is the share of words that only one of the two accepts. *Same first
 suggestion* refers to 300 misspelled words for each language, except for those on which
@@ -57,6 +63,10 @@ in real texts are distributed differently.
 - **Bengali**: the affix file is slightly malformed and has to be loaded with
   [tolerance](hunspell-format.md#slightly-malformed-files). `ferrolex dictionary
   install` does that by itself.
+- **Greek** words in capitals are usually written without their accents, for example
+  `ΑΡΘΡΟ` for `άρθρο`. Both ferrolex and Hunspell reject them.
+- **Vietnamese** texts have a space after every syllable. The dictionary lists syllables,
+  so it finds wrong ones but not wrong combinations of correct ones.
 - **Suggestions** can differ in order and number, as the last column shows. In languages
   with rich inflection, both engines often find different good corrections.
 
@@ -71,9 +81,9 @@ that Lucene does not have, such as phonetic rules (`PHONE`).
 
 ## Languages without dictionaries
 
-Chinese, Japanese, and Korean are written without spaces between words. Hunspell
-dictionaries do not solve how to find the words in a text, so the catalog does not
-include these languages.
+Chinese and Japanese are written without spaces between words. Hunspell dictionaries do
+not solve how to find the words in a text, so the catalog does not include these
+languages.
 
 ## Differences from Lucene
 
