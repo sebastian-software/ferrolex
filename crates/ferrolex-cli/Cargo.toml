@@ -1,0 +1,39 @@
+[package]
+name = "ferrolex-cli"
+version = "0.4.0"
+description = "Command-line interface for ferrolex"
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/ferrolex-cli"
+keywords = ["spell-checking", "hunspell", "command-line", "dictionary", "ferramenta"]
+categories.workspace = true
+readme = "README.md"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[[bin]]
+name = "ferrolex"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+ferralk.workspace = true
+ferrolex-code.workspace = true
+ferrolex-compiler.workspace = true
+ferrolex-core.workspace = true
+ferrolex-dictionaries.workspace = true
+ferrolex.workspace = true
+ferrolex-hunspell.workspace = true
+ferrolex-suggest.workspace = true
+ferrolex-text.workspace = true
+fs2.workspace = true
+same-file.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

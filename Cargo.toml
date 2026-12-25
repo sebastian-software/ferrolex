@@ -35,6 +35,7 @@ members = [
     "crates/ferrolex-suggest",
     "crates/ferrolex-dictionaries",
     "crates/ferrolex-compiler",
+    "crates/ferrolex-cli",
 ]
 default-members = [
     ".",
@@ -45,6 +46,7 @@ default-members = [
     "crates/ferrolex-suggest",
     "crates/ferrolex-dictionaries",
     "crates/ferrolex-compiler",
+    "crates/ferrolex-cli",
 ]
 resolver = "2"
 
