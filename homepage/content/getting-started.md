@@ -60,7 +60,7 @@ The [overview](../../README.md.src#rust) shows how to combine dictionaries, and
 
 ## Choose a dictionary
 
-The catalog has dictionaries for 24 languages and regions from the LibreOffice
+The catalog has dictionaries for 23 languages and regions from the LibreOffice
 collection. Ferrolex downloads one only when you ask for it. You can also download them
 as ZIP archives. Each has its own license, which matters if you ship it with your product;
 see [Dictionaries](../../docs/dictionary-fetching.md). Other Hunspell dictionaries work as

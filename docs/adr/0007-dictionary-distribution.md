@@ -87,8 +87,10 @@ with other programs.
   location; normal runtime behavior remains offline and deterministic.
 - Old archives stay on the server, so its storage only grows. All archives of the first
   catalog together have 33 MB, and the source files 19 MB.
-- We can only offer source files that we find. We found none for the additional words of the
-  German dictionary and none for the Swedish one, whose project site is gone.
+- We can only offer source files that we find. The catalog therefore has no Swedish
+  dictionary: it is only available under the LGPL 3 and looks generated, and the site of its
+  project is gone. We also found no source for the additional words of the German dictionary,
+  and the catalog says so.
 
 ## Validation and review triggers
 

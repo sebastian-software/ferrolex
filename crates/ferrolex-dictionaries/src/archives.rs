@@ -123,12 +123,6 @@ pub(crate) const RU_RU: DictionaryArchive = DictionaryArchive {
     bytes: 603_501,
 };
 
-pub(crate) const SV_SE: DictionaryArchive = DictionaryArchive {
-    locale: "sv_SE",
-    sha256: "104cad720b7388e9b8aadf44f0f460d4c43eafe2f4573968207252644dcfce8c",
-    bytes: 759_522,
-};
-
 pub(crate) const TR_TR: DictionaryArchive = DictionaryArchive {
     locale: "tr_TR",
     sha256: "747751aa5ed3d8e55953520ae30c9d8f837e44dba0899d1dc3a9ca96f8b66a29",

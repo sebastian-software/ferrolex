@@ -24,11 +24,11 @@ static NEXT_CACHE: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
 fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
-    assert_eq!(LIBREOFFICE_CATALOG.len(), 24);
+    assert_eq!(LIBREOFFICE_CATALOG.len(), 23);
     for locale in [
         "en_US", "de_DE", "hu_HU", "es_ES", "fr_FR", "it_IT", "pt_BR", "pt_PT", "nl_NL", "pl_PL",
-        "ru_RU", "tr_TR", "ar", "uk_UA", "sv_SE", "id_ID", "hi_IN", "bn_BD", "cs_CZ", "el_GR",
-        "fa_IR", "ko_KR", "ro_RO", "vi_VN",
+        "ru_RU", "tr_TR", "ar", "uk_UA", "id_ID", "hi_IN", "bn_BD", "cs_CZ", "el_GR", "fa_IR",
+        "ko_KR", "ro_RO", "vi_VN",
     ] {
         let dictionary = find_locale(locale).expect("catalog contains requested locale");
         assert_eq!(dictionary.revision(), LIBREOFFICE_REVISION);
@@ -74,6 +74,8 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
     assert!(["en_US", "de_DE", "ko_KR"].into_iter().all(has_sources));
     assert!(!has_sources("fr_FR"));
     assert!(find_locale("en_GB").is_none());
+    // Its license asks for source files, and nobody offers them any more.
+    assert!(find_locale("sv_SE").is_none());
     assert!(
         find_locale("de_DE")
             .expect("German exists")
@@ -114,7 +116,6 @@ fn catalog_exposes_reviewed_spdx_expressions_for_each_locale() {
         ("tr_TR", "MPL-2.0"),
         ("ar", "GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1"),
         ("uk_UA", "MPL-1.1"),
-        ("sv_SE", "LGPL-3.0-only"),
         ("id_ID", "LGPL-3.0-only"),
         ("hi_IN", "GPL-2.0-only"),
         ("bn_BD", "GPL-2.0-only"),

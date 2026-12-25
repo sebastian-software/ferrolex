@@ -45,7 +45,6 @@ const MORE_NOTICES: &[(&str, &[&str])] = &[
     ("pt_PT", &["pt_PT/README_pt_PT.txt"]),
     ("tr_TR", &["tr_TR/README.txt"]),
     ("ar", &["ar/AUTHORS.txt", "ar/README_ar.txt"]),
-    ("sv_SE", &["sv_SE/LICENSE_en_US.txt"]),
     ("id_ID", &["id/README-dict.adoc"]),
     ("hi_IN", &["hi_IN/Copyright", "hi_IN/README_hi_IN.txt"]),
     ("cs_CZ", &["cs_CZ/README_en.txt"]),
