@@ -2,10 +2,13 @@
 
 `@ferrolex/node` makes the engine available in Node.js. It is the only binding besides
 the Rust API.
-The repository and release owner is `sebastian-software`. The package is
-publication-ready but has not yet been published to npm; the first publication
-requires verified registry access and an npm Trusted Publisher for the
-`release-please.yml` workflow.
+
+```sh
+npm install @ferrolex/node
+```
+
+npm installs the native package for your platform with it, so you do not need a compiler.
+Every release of ferrolex publishes both with the same version.
 
 The package requires Node.js 22.13 or newer and uses Node-API 8. Its generated
 CommonJS loader and TypeScript declarations are checked in so changes to the
@@ -76,7 +79,8 @@ checks that napi-rs regenerates the committed loader and declarations without a
 diff, then installs the packed root and platform tarballs in an empty consumer
 directory. Linux CI additionally exercises the managed `en_US` path against a
 fresh verified cache. The release-version contract keeps the Cargo crate, npm
-root package, lockfile, and platform-package pins on the same version.
+root package, and lockfile on the same version. The platform packages are added to the
+root package when it is packed, because npm has them only after a release.
 
 For a checkout on a supported host:
 
@@ -85,12 +89,6 @@ npm ci --prefix crates/ferrolex-node --ignore-scripts
 npm run build --prefix crates/ferrolex-node
 npm test --prefix crates/ferrolex-node
 bash scripts/test-node-package.sh
-```
-
-After registry publication, consumers install only the root package:
-
-```sh
-npm install @ferrolex/node
 ```
 
 ## Reproducible benchmark

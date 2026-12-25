@@ -92,10 +92,10 @@ const layers: readonly MonoLayerItem[] = [
   {
     code: "L4",
     role: "Interfaces",
-    title: "Prose and code, from Rust or the command line",
-    metric: "2",
+    title: "Prose and code, from Rust, Node.js or the command line",
+    metric: "3",
     status: "interfaces you can use today",
-    chips: ["ferrolex crate", "ferrolex command", "Node.js binding, not on npm yet"],
+    chips: ["ferrolex crate", "@ferrolex/node package", "ferrolex command"],
     tone: "ecosystem",
   },
 ];
@@ -165,9 +165,8 @@ export function Fit() {
             words, whatever the language.
           </p>
           <p>
-            It is alpha. The Rust interfaces can still change between minor versions, and the
-            compiled format can change with them. The Node.js binding is built and tested but not
-            published.
+            It is alpha. The interfaces can still change between minor versions, and the compiled
+            format can change with them.
           </p>
         </>
       }

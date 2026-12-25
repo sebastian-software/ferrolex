@@ -28,14 +28,14 @@ formats. Tools that know a format select the text and call ferrolex.
 ## Status
 
 ferrolex is pre-1.0. APIs can change in minor releases, and the
-[changelog](CHANGELOG.md) lists breaking changes. The Node.js package `@ferrolex/node` is
-built and tested in CI but not published to npm yet.
+[changelog](CHANGELOG.md) lists breaking changes.
 
 ## Install
 
 ```sh
 cargo install ferrolex-cli   # the command-line tool
 cargo add ferrolex           # the Rust library
+npm install @ferrolex/node   # the Node.js package
 ```
 
 ## Try it
