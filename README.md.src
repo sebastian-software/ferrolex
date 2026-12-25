@@ -103,7 +103,7 @@ the order and the options.
 ```js
 import { SpellChecker } from '@ferrolex/node'
 
-const checker = await SpellChecker.install('en_US', 'dictionaries')
+const checker = SpellChecker.fromHunspell('en_US.aff', 'en_US.dic')
 checker.check('spelling') // true
 checker.suggest('speling').suggestions // ['spelling', …]
 ```

@@ -22,13 +22,6 @@ export declare class SpellChecker {
    * Throws an error when a file cannot be read or is malformed.
    */
   static fromHunspell(affPath: string, dicPath: string, options?: HunspellOptions | undefined | null): SpellChecker
-  /**
-   * Installs and loads a digest-pinned catalog dictionary.
-   *
-   * Network, verification, and loading work runs outside the JavaScript event
-   * loop. The cache root is always selected by the caller.
-   */
-  static install(locale: string, cacheRoot: string, options?: CheckerOptions | undefined | null): Promise<SpellChecker>
   /** Returns whether this checker recognizes a word. */
   check(word: string): boolean
   /**
@@ -61,26 +54,11 @@ export declare class SpellChecker {
   userWords(): Array<string>
 }
 
-/** Reviewed source metadata for one managed dictionary. */
-export interface CatalogDictionary {
-  /** Locale identifier accepted by `SpellChecker.install`. */
-  locale: string
-  /** Pinned upstream revision. */
-  revision: string
-  /** Reviewed SPDX expression for the dictionary data. */
-  license: string
-  /** Immutable upstream license-notice URL. */
-  licenseNoticeUrl: string
-}
-
 /** Options for creating a checker. */
 export interface CheckerOptions {
   /** Explicit Unicode normalization policy. Defaults to `exact`. */
   normalization?: NormalizationMode
 }
-
-/** Returns the digest-pinned managed dictionary catalog. */
-export declare function dictionaryCatalog(): Array<CatalogDictionary>
 
 /** Options for loading Hunspell files. */
 export interface HunspellOptions {

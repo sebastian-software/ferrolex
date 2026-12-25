@@ -10,10 +10,9 @@ checker.check('spelling') // true
 checker.suggest('speling').suggestions // ['spelling', …]
 ```
 
-`new SpellChecker(text)` creates a checker from a plain word list, and
-`await SpellChecker.install(locale, cacheRoot)` downloads and verifies one of the
-reviewed dictionaries. Dictionary data is never bundled; callers always select its
-source files or cache directory.
+`new SpellChecker(text)` creates a checker from a plain word list. The package contains no
+dictionaries and downloads none. You can get 24 reviewed ones as ZIP archives from
+[ferrolex.dev](https://ferrolex.dev/guide/dictionaries/).
 
 Supported prebuilt targets cover Linux x64/arm64 glibc and musl, macOS arm64,
 and Windows x64 and arm64. The release workflow builds the musl

@@ -15,7 +15,7 @@
 //! if a source is not there yet.
 
 use std::error::Error;
-use std::fmt::{Display, Write as _};
+use std::fmt::Write as _;
 use std::fs;
 use std::io::Write as _;
 use std::path::Path;
@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use ferrolex_dictionaries::{
     DictionaryInstaller, FetchError, Fetcher, InstalledDictionary, LIBREOFFICE_CATALOG,
-    LIBREOFFICE_REVISION, LibreOfficeDictionary, UreqFetcher, find_locale,
+    LIBREOFFICE_REVISION, LibreOfficeDictionary, find_locale,
 };
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
@@ -114,7 +114,7 @@ fn dictionaries(locales: &[&str]) -> Result<Vec<LibreOfficeDictionary>> {
 
 /// Downloads the original files into `<directory>/<locale>`.
 fn fetch(source: LibreOfficeDictionary, directory: &Path) -> Result<InstalledDictionary> {
-    Ok(DictionaryInstaller::new(PatientFetcher).install(&source.manifest()?, directory)?)
+    Ok(DictionaryInstaller::new(Downloader).install(&source.manifest()?, directory)?)
 }
 
 /// A file on the download server.
@@ -167,7 +167,7 @@ fn build(directory: &Path, names: &[&str]) -> Result<()> {
             unknown.retain(|name| *name != file.name);
             let contents = match file.origin {
                 None => pack(dictionary, directory)?,
-                Some(origin) => patiently(origin, download_source)?,
+                Some(origin) => download(origin)?,
             };
             if hex_digest(&contents) != file.sha256 || contents.len() as u64 != file.bytes {
                 outdated.push(file.name);
@@ -245,16 +245,13 @@ fn pack(source: LibreOfficeDictionary, directory: &Path) -> Result<Vec<u8>> {
     }));
     for url in notices {
         let name = url.rsplit('/').next().ok_or("the notice has no name")?;
-        files.push((format!("notices/{name}"), PatientFetcher.fetch(&url)?));
+        files.push((format!("notices/{name}"), download(&url)?));
     }
     for license in license_texts(source.license_spdx_expression()) {
         let url = format!(
             "https://raw.githubusercontent.com/spdx/license-list-data/{SPDX_REVISION}/text/{license}.txt"
         );
-        files.push((
-            format!("LICENSES/{license}.txt"),
-            PatientFetcher.fetch(&url)?,
-        ));
+        files.push((format!("LICENSES/{license}.txt"), download(&url)?));
     }
 
     // The date of the LibreOffice revision. Programs show it for the unpacked files.
@@ -358,36 +355,33 @@ fn values<T: Copy>(table: &[(&str, T)], locale: &str) -> Option<T> {
         .find_map(|&(key, value)| (key == locale).then_some(value))
 }
 
-/// GitHub sometimes answers with an error although the file exists.
-struct PatientFetcher;
+struct Downloader;
 
-impl Fetcher for PatientFetcher {
+impl Fetcher for Downloader {
     fn fetch(&self, url: &str) -> std::result::Result<Vec<u8>, FetchError> {
-        patiently(url, |url| UreqFetcher.fetch(url))
+        download(url).map_err(|error| FetchError::Transport(error.to_string()))
     }
 }
 
-fn patiently<E: Display>(
-    url: &str,
-    download: impl Fn(&str) -> std::result::Result<Vec<u8>, E>,
-) -> std::result::Result<Vec<u8>, E> {
+/// Downloads a file. GitHub sometimes answers with an error although the file exists.
+fn download(url: &str) -> std::result::Result<Vec<u8>, ureq::Error> {
     for seconds in [2, 10, 30, 60, 120] {
-        match download(url) {
+        match download_once(url) {
             Ok(bytes) => return Ok(bytes),
             Err(error) => eprintln!("{url}: {error}; trying again"),
         }
         thread::sleep(Duration::from_secs(seconds));
     }
-    download(url)
+    download_once(url)
 }
 
-/// Downloads an archive with sources. Unlike `UreqFetcher`, it follows redirects, because
-/// the projects use them. The checksum shows whether it is the right file.
+/// It follows redirects, because some projects use them. The checksums of the catalog show
+/// whether it was the right file.
 #[expect(
     deprecated,
     reason = "ring is easier to build than the default, which also needs CMake on some platforms"
 )]
-fn download_source(url: &str) -> std::result::Result<Vec<u8>, ureq::Error> {
+fn download_once(url: &str) -> std::result::Result<Vec<u8>, ureq::Error> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .https_only(true)

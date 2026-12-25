@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 
-const { SpellChecker, dictionaryCatalog } = require("../index.js");
+const { SpellChecker } = require("../index.js");
 
 test("word lists expose deterministic checking and suggestions", () => {
   const checker = new SpellChecker("ferrolex\nFerris");
@@ -66,23 +66,3 @@ test("slightly malformed Hunspell files need the tolerant option", () => {
     assert.equal(checker.check("ferrolex"), true);
   });
 });
-
-test("the managed catalog exposes pinned source and license metadata", () => {
-  const english = dictionaryCatalog().find(({ locale }) => locale === "en_US");
-
-  assert.ok(english);
-  assert.match(english.revision, /^[0-9a-f]{40}$/);
-  assert.notEqual(english.license, "");
-  assert.match(english.licenseNoticeUrl, /^https:\/\//);
-});
-
-test(
-  "a pre-populated managed cache is verified and loaded off the event loop",
-  { skip: !process.env.FERROLEX_NODE_MANAGED_CACHE },
-  async () => {
-    const checker = await SpellChecker.install("en_US", process.env.FERROLEX_NODE_MANAGED_CACHE);
-
-    assert.equal(checker.check("colors"), true);
-    assert.equal(checker.check("ferrolexcompatnotaword"), false);
-  },
-);

@@ -9,16 +9,14 @@
 )]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use ferrolex_core::{Checker, Completeness, Dictionary, Normalization, UserDictionary, WordList};
-use ferrolex_dictionaries::{DictionaryInstaller, LIBREOFFICE_CATALOG, UreqFetcher, find_locale};
 use ferrolex_hunspell::{HunspellDictionary, ImportOptions, SourceFile, import_with_options};
 use ferrolex_suggest::{SuggestOptions, Suggester};
-use napi::bindgen_prelude::AsyncTask;
-use napi::{Env, Error, Result, Status, Task};
+use napi::{Error, Result, Status};
 use napi_derive::napi;
 
 /// Unicode normalization applied to word-list, query, and user-word input.
@@ -173,24 +171,6 @@ impl SpellChecker {
         ))
     }
 
-    /// Installs and loads a digest-pinned catalog dictionary.
-    ///
-    /// Network, verification, and loading work runs outside the JavaScript event
-    /// loop. The cache root is always selected by the caller.
-    #[napi(ts_return_type = "Promise<SpellChecker>")]
-    #[must_use]
-    pub fn install(
-        locale: String,
-        cache_root: String,
-        options: Option<CheckerOptions>,
-    ) -> AsyncTask<InstallDictionary> {
-        AsyncTask::new(InstallDictionary {
-            locale,
-            cache_root: PathBuf::from(cache_root),
-            normalization: resolve(options.and_then(|options| options.normalization)),
-        })
-    }
-
     /// Returns whether this checker recognizes a word.
     #[napi]
     #[must_use]
@@ -270,73 +250,6 @@ impl SpellChecker {
     }
 }
 
-/// Reviewed source metadata for one managed dictionary.
-#[napi(object)]
-pub struct CatalogDictionary {
-    /// Locale identifier accepted by `SpellChecker.install`.
-    pub locale: String,
-    /// Pinned upstream revision.
-    pub revision: String,
-    /// Reviewed SPDX expression for the dictionary data.
-    pub license: String,
-    /// Immutable upstream license-notice URL.
-    pub license_notice_url: String,
-}
-
-/// Returns the digest-pinned managed dictionary catalog.
-#[napi]
-#[must_use]
-pub fn dictionary_catalog() -> Vec<CatalogDictionary> {
-    LIBREOFFICE_CATALOG
-        .into_iter()
-        .map(|source| CatalogDictionary {
-            locale: source.locale().to_owned(),
-            revision: source.revision().to_owned(),
-            license: source.license_spdx_expression().to_owned(),
-            license_notice_url: source.license_notice_url(),
-        })
-        .collect()
-}
-
-/// Background work for a managed dictionary installation.
-pub struct InstallDictionary {
-    locale: String,
-    cache_root: PathBuf,
-    normalization: Normalization,
-}
-
-impl Task for InstallDictionary {
-    type Output = SpellChecker;
-    type JsValue = SpellChecker;
-
-    fn compute(&mut self) -> Result<Self::Output> {
-        let source = find_locale(&self.locale).ok_or_else(|| {
-            node_error(format!(
-                "unsupported managed dictionary locale `{}`",
-                self.locale
-            ))
-        })?;
-        let manifest = source.manifest().map_err(node_error)?;
-        let installed = DictionaryInstaller::new(UreqFetcher)
-            .install(&manifest, &self.cache_root)
-            .map_err(node_error)?;
-        let options = if source.requires_tolerant_import() {
-            ImportOptions::tolerant()
-        } else {
-            ImportOptions::default()
-        };
-        let dictionary = load_hunspell(installed.aff_path(), installed.dic_path(), options)?;
-        Ok(SpellChecker::with_dictionary(
-            dictionary,
-            self.normalization,
-        ))
-    }
-
-    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-        Ok(output)
-    }
-}
-
 fn resolve(normalization: Option<NormalizationMode>) -> Normalization {
     normalization.map_or(Normalization::Exact, Into::into)
 }
@@ -379,7 +292,7 @@ mod tests {
 
     use super::{
         CheckerOptions, HunspellOptions, NormalizationMode, SpellChecker, SuggestionCompleteness,
-        SuggestionOptions, dictionary_catalog,
+        SuggestionOptions,
     };
 
     static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
@@ -508,14 +421,5 @@ mod tests {
             ..HunspellOptions::default()
         };
         files.load(Some(tolerant)).unwrap();
-    }
-
-    #[test]
-    fn the_catalog_lists_dictionaries() {
-        assert!(
-            dictionary_catalog()
-                .iter()
-                .any(|entry| entry.locale == "en_US")
-        );
     }
 }

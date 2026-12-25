@@ -1,22 +1,17 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Cursor};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use crate::cache_file::{STALE_TEMPORARY_FILE_AGE, atomic_write_new_with_hard_link};
-use crate::fetch::{
-    CONNECT_TIMEOUT, DEFAULT_MAX_FILE_BYTES, REQUEST_TIMEOUT, RESPONSE_BODY_TIMEOUT,
-    RESPONSE_HEADER_TIMEOUT, enforce_response_limit, map_response_read_error, map_ureq_error,
-    read_response_with_limit, reject_redirect,
-};
+use crate::fetch::{DEFAULT_MAX_FILE_BYTES, enforce_response_limit};
 use crate::manifest::sha256;
 use crate::{
     DictionaryInstaller, FetchError, Fetcher, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION,
-    LibreOfficeDictionary, ManifestError, UreqFetcher, VerifiedDictionary, VerifiedFile,
-    find_locale,
+    LibreOfficeDictionary, ManifestError, VerifiedDictionary, VerifiedFile, find_locale,
 };
 
 const SHA256_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
@@ -330,55 +325,6 @@ fn concurrent_cache_creation_accepts_identical_verified_bytes() {
 }
 
 #[test]
-fn ureq_fetcher_uses_documented_timeouts_and_reports_the_timeout_stage() {
-    let timeouts = UreqFetcher::agent().config().timeouts();
-    assert_eq!(timeouts.connect, Some(CONNECT_TIMEOUT));
-    assert_eq!(timeouts.recv_response, Some(RESPONSE_HEADER_TIMEOUT));
-    assert_eq!(timeouts.recv_body, Some(RESPONSE_BODY_TIMEOUT));
-    assert_eq!(timeouts.global, Some(REQUEST_TIMEOUT));
-    assert!(CONNECT_TIMEOUT < RESPONSE_BODY_TIMEOUT);
-    assert_eq!(REQUEST_TIMEOUT, Duration::from_secs(75));
-
-    let url = "https://example.test/source.dic";
-    let connect_error = map_ureq_error(url, ureq::Error::Timeout(ureq::Timeout::Connect));
-    assert!(matches!(
-        connect_error,
-        FetchError::Timeout { url: timeout_url, stage }
-            if timeout_url == url && stage == "connect"
-    ));
-
-    let read_error =
-        map_response_read_error(url, ureq::Error::Timeout(ureq::Timeout::RecvBody).into_io());
-    assert!(matches!(
-        read_error,
-        FetchError::Timeout { url: timeout_url, stage }
-            if timeout_url == url && stage == "receive body"
-    ));
-}
-
-#[test]
-fn redirect_statuses_are_refused_with_the_original_url() {
-    let url = "https://example.test/source.dic";
-    let error = reject_redirect(url, ureq::http::StatusCode::TEMPORARY_REDIRECT)
-        .expect_err("redirects are rejected before their response body is read");
-    let message = error.to_string();
-
-    assert!(matches!(
-        error,
-        FetchError::Redirect {
-            url: redirect_url,
-            status: 307
-        } if redirect_url == url
-    ));
-    assert_eq!(
-        message,
-        "refusing HTTP redirect 307 from `https://example.test/source.dic`"
-    );
-    reject_redirect(url, ureq::http::StatusCode::OK)
-        .expect("successful statuses continue to body processing");
-}
-
-#[test]
 fn verified_cache_entries_are_reused_without_a_fetch() {
     let manifest = manifest();
     let cache = Cache::new();
@@ -480,32 +426,6 @@ fn installer_threads_raised_and_lowered_limits_into_the_fetcher() {
         }
     ));
     assert_eq!(installer.fetcher.requested_limit.get(), Some(2));
-}
-
-#[test]
-fn streaming_response_reader_stops_after_limit_plus_one_bytes() {
-    let url = "https://example.test/source.dic";
-    let mut oversized = Cursor::new(b"abcdef");
-
-    let error = read_response_with_limit(url, &mut oversized, 2)
-        .expect_err("the third byte proves that the two-byte limit was exceeded");
-
-    assert!(matches!(
-        error,
-        FetchError::FileTooLarge {
-            limit: 2,
-            actual: 3,
-            ..
-        }
-    ));
-    assert_eq!(oversized.position(), 3);
-
-    let mut accepted = Cursor::new(b"abcdef");
-    assert_eq!(
-        read_response_with_limit(url, &mut accepted, 6)
-            .expect("a response exactly at the limit is accepted"),
-        b"abcdef"
-    );
 }
 
 fn manifest() -> VerifiedDictionary {

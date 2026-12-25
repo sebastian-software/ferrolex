@@ -621,7 +621,6 @@ name = "ferrolex-node"
 version = "0.5.0"
 dependencies = [
  "ferrolex-core",
- "ferrolex-dictionaries",
  "ferrolex-hunspell",
  "ferrolex-suggest",
  "napi",

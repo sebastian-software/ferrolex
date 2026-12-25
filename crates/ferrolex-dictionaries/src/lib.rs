@@ -1,9 +1,9 @@
-//! Optional, verified acquisition of third-party dictionaries.
+//! A catalog of reviewed dictionaries and a verifying installer.
 //!
-//! This crate deliberately has no automatic update loop and no bundled
-//! dictionary data. Callers choose the cache directory and select a reviewed
-//! [`VerifiedDictionary`] manifest. Bytes are accepted only from HTTPS URLs,
-//! checked against the manifest's SHA-256 digests, and atomically installed.
+//! This crate contains no dictionaries and cannot download any. The installer takes
+//! the files from the caller, checks them against the SHA-256 digests of a reviewed
+//! [`VerifiedDictionary`] manifest, and atomically writes them into a directory that
+//! the caller chooses.
 //!
 //! ```
 //! use ferrolex_dictionaries::find_locale;
@@ -11,7 +11,7 @@
 //! assert_eq!(find_locale("en_US").expect("catalogued locale").locale(), "en_US");
 //! ```
 //!
-//! An installer receives an explicit cache root and a fetcher, so acquisition
+//! An installer receives an explicit cache root and a fetcher, so installation
 //! can be tested without a network and the cache location never comes from
 //! ambient process state:
 //!
@@ -74,6 +74,6 @@ pub use catalog::{
     DictionaryArchive, DictionarySource, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION,
     LibreOfficeDictionary, find_locale,
 };
-pub use fetch::{FetchError, Fetcher, UreqFetcher};
+pub use fetch::{FetchError, Fetcher};
 pub use install::{DictionaryInstaller, InstalledDictionary};
 pub use manifest::{ManifestError, VerifiedDictionary, VerifiedFile};
