@@ -118,8 +118,8 @@ The catalog contains reviewed dictionaries for Arabic, Bengali, Czech, Dutch, En
 French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Korean, Persian, Polish,
 Portuguese, Romanian, Russian, Spanish, Swedish, Turkish, Ukrainian, and Vietnamese from
 the LibreOffice collection. ferrolex downloads them only when you ask for it and verifies
-their checksums. Every dictionary has its own license; see
-[Dictionary fetching](docs/dictionary-fetching.md).
+their checksums. You can also download them as ZIP archives. Every dictionary has its own
+license; see [Dictionary fetching](docs/dictionary-fetching.md).
 
 Other Hunspell dictionaries work as well, for example those that come with your system.
 [Hunspell dictionaries](docs/hunspell-format.md) lists the supported directives.

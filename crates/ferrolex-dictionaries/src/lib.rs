@@ -60,6 +60,7 @@
 
 #![forbid(unsafe_code)]
 
+mod archives;
 mod cache_file;
 mod catalog;
 mod fetch;
@@ -68,7 +69,10 @@ mod manifest;
 #[cfg(test)]
 mod tests;
 
-pub use catalog::{LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, LibreOfficeDictionary, find_locale};
+pub use catalog::{
+    DictionaryArchive, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, LibreOfficeDictionary,
+    find_locale,
+};
 pub use fetch::{FetchError, Fetcher, UreqFetcher};
 pub use install::{DictionaryInstaller, InstalledDictionary};
 pub use manifest::{ManifestError, VerifiedDictionary, VerifiedFile};

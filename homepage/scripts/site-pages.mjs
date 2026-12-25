@@ -14,7 +14,7 @@ export const documents = [
   {
     source: "docs/dictionary-fetching.md",
     path: "guide/dictionaries",
-    title: "Downloading dictionaries",
+    title: "Dictionaries",
     section: "guide",
   },
   {

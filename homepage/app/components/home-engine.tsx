@@ -18,11 +18,12 @@ const english = dictionary("en_US");
 
 const DICTIONARY_TERMS = [
   {
-    term: "Installed when you ask",
+    term: "Downloaded when you ask",
     description: (
       <>
         <code>ferrolex dictionary install</code> downloads a pair into a folder you name and refuses
-        a file whose bytes differ from the catalog.
+        a file whose bytes differ from the catalog. Every dictionary is also a ZIP archive that you
+        can <Link to="/guide/dictionaries/">download yourself</Link>.
       </>
     ),
   },
@@ -55,7 +56,7 @@ export function Dictionaries() {
         <MonoTerms prose columns={3} items={DICTIONARY_TERMS} />
       </MonoWide>
       <MonoCredit>
-        <Link to="/guide/dictionaries/">How dictionary installation works</Link>
+        <Link to="/guide/dictionaries/">All dictionaries and downloads</Link>
       </MonoCredit>
     </MonoChapter>
   );

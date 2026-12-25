@@ -12,6 +12,7 @@ documentation = "https://docs.rs/ferrolex-dictionaries"
 keywords = ["spell-checking", "dictionaries", "hunspell", "download", "ferramenta"]
 categories.workspace = true
 readme = "README.md"
+exclude = ["/examples"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -19,6 +20,10 @@ all-features = true
 [dependencies]
 sha2.workspace = true
 ureq.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+rawzip.workspace = true
 
 [lints]
 workspace = true

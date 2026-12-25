@@ -41,9 +41,9 @@ pub use ferrolex_hunspell as hunspell;
 pub use ferrolex_suggest as suggest;
 
 pub use ferrolex_dictionaries::{
-    DictionaryInstaller, FetchError, Fetcher, InstalledDictionary, LIBREOFFICE_CATALOG,
-    LIBREOFFICE_REVISION, LibreOfficeDictionary, ManifestError, UreqFetcher, VerifiedDictionary,
-    VerifiedFile, find_locale,
+    DictionaryArchive, DictionaryInstaller, FetchError, Fetcher, InstalledDictionary,
+    LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, LibreOfficeDictionary, ManifestError, UreqFetcher,
+    VerifiedDictionary, VerifiedFile, find_locale,
 };
 pub use ferrolex_hunspell::{
     AcceptedPiece, AffixKind, AppliedAffix, Derivation, Explanation, HunspellDictionary,
