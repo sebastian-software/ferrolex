@@ -362,19 +362,12 @@ fn compare_suggestions(
         if line[1] == "timeout" {
             return None;
         }
-        // The faster way to iterate over the entries must not make a difference.
-        let uncached = crate::suggester::Suggester::new(&dictionary.dictionary)
-            .suggest(&to_chars(&line[0]), None);
-        let cached = dictionary.suggest_within(&line[0], None);
-        Some([cached.words, uncached.words])
+        Some(dictionary.suggest_within(&line[0], None).words)
     });
-    for (line, results) in lines.iter().zip(results) {
-        let Some(results) = results else {
-            report.skipped += 1;
-            continue;
-        };
-        for actual in results {
-            report.compare(&line[0], &line[2], &actual.join(SEPARATOR));
+    for (line, words) in lines.iter().zip(results) {
+        match words {
+            Some(words) => report.compare(&line[0], &line[2], &words.join(SEPARATOR)),
+            None => report.skipped += 1,
         }
     }
 }

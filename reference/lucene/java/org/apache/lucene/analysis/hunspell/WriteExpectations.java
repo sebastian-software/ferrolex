@@ -393,7 +393,9 @@ public final class WriteExpectations {
       if (!"1".equals(isCorrect) || wrong.contains(typo)) selected.add(typo);
     }
 
-    var suggester = new Suggester(dictionary);
+    // With the cache, Lucene visits the entries in another order. This can decide which of
+    // many homonyms are used. ferrolex always has the cache.
+    var suggester = new Suggester(dictionary).withSuggestibleEntryCache();
     List<String> lines =
         selected.parallelStream().map(typo -> typo + "\t" + suggest(suggester, typo)).toList();
     Files.write(output.resolve("suggest.tsv"), lines);
