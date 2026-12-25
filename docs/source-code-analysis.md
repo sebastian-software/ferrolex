@@ -94,7 +94,8 @@ The CLI stores workspace additions in `.ferrolex/words.txt` and global
 additions in `$XDG_CONFIG_HOME/ferrolex/words.txt` (or
 `$HOME/.config/ferrolex/words.txt`). Use `ferrolex dictionary add-word WORD`
 for the current workspace, `--workspace PATH` for an explicit project root, or
-`--global` for the user-wide list. Each update writes a sorted complete
+`--global` for the user-wide list. New words are added at the end; comments, the order
+of the words, and the permissions of the file stay. Each update writes a complete
 replacement to a synced temporary sibling, renames it atomically, and syncs the
 parent directory where the platform supports directory handles. An
 OS-managed exclusive lock on a persistent hidden sidecar serializes concurrent

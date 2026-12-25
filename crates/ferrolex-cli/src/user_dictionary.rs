@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 use ferrolex_core::{Normalization, UserDictionary, WordList};
 
 use crate::error::CliError;
-use crate::output::RunOutcome;
+use crate::output::{RunOutcome, print_line};
 
 pub(crate) const STALE_TEMPORARY_FILE_AGE: Duration = Duration::from_hours(1);
 
@@ -45,11 +45,14 @@ pub(crate) fn load_user_dictionaries() -> Result<Vec<WordList>, CliError> {
     Ok(dictionaries)
 }
 
+/// Adds a word at the end of the file. Everything else in it stays as it is.
 pub(crate) fn add_word(word: &str, path: &Path) -> Result<RunOutcome, CliError> {
     let parent = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(write_error(path))?;
-    let _lock = lock(path)?;
-    let text = match fs::read_to_string(path) {
+    // Replacing a link would separate the dictionary from the file it stands for.
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let _lock = lock(&target)?;
+    let mut text = match fs::read_to_string(&target) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         Err(source) => {
@@ -59,21 +62,35 @@ pub(crate) fn add_word(word: &str, path: &Path) -> Result<RunOutcome, CliError> 
             });
         }
     };
-    let dictionary = UserDictionary::from_text(Normalization::Nfc, &text);
-    let added = dictionary.insert(word).map_err(CliError::InvalidUserWord)?;
-    atomic_write(path, &dictionary.to_text())?;
-    println!(
+    let addition = UserDictionary::new(Normalization::Nfc);
+    addition.insert(word).map_err(CliError::InvalidUserWord)?;
+    let is_new = UserDictionary::from_text(Normalization::Nfc, &text)
+        .insert(word)
+        .map_err(CliError::InvalidUserWord)?;
+    if is_new {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&addition.to_text());
+        atomic_write(&target, &text)?;
+    }
+    print_line(format_args!(
         "{}: {}",
-        if added { "added" } else { "already present" },
+        if is_new { "added" } else { "already present" },
         path.display()
-    );
+    ))?;
     Ok(RunOutcome::Success)
 }
 
+/// Replaces a file completely or not at all. The new file has the same permissions.
 fn atomic_write(path: &Path, text: &str) -> Result<(), CliError> {
     let parent = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(write_error(path))?;
     sweep_stale_temporary_siblings(path);
+    let permissions = match fs::metadata(path) {
+        Ok(metadata) => Some(metadata.permissions()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(source) => return Err(write_error(path)(source)),
+    };
     let temporary = temporary_sibling(path);
     let mut created = false;
     let result = (|| {
@@ -83,6 +100,10 @@ fn atomic_write(path: &Path, text: &str) -> Result<(), CliError> {
             .open(&temporary)
             .map_err(write_error(&temporary))?;
         created = true;
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)
+                .map_err(write_error(&temporary))?;
+        }
         file.write_all(text.as_bytes())
             .map_err(write_error(&temporary))?;
         file.sync_all().map_err(write_error(&temporary))?;
@@ -146,11 +167,21 @@ fn sweep_stale_temporary_siblings(path: &Path) {
         let is_temporary = entry
             .file_name()
             .to_str()
-            .is_some_and(|file_name| file_name.starts_with(&prefix));
+            .and_then(|file_name| file_name.strip_prefix(&prefix))
+            .is_some_and(is_temporary_suffix)
+            && entry.file_type().is_ok_and(|kind| kind.is_file());
         if is_temporary && file_is_stale(&entry.path(), STALE_TEMPORARY_FILE_AGE) {
             let _ = fs::remove_file(entry.path());
         }
     }
+}
+
+/// Whether [`temporary_sibling`] gives out names with this end, so `backup` is safe.
+fn is_temporary_suffix(suffix: &str) -> bool {
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    suffix
+        .split_once('-')
+        .is_some_and(|(process, counter)| is_number(process) && is_number(counter))
 }
 
 fn file_is_stale(path: &Path, maximum_age: Duration) -> bool {

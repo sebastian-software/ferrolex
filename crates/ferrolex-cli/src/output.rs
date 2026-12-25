@@ -68,6 +68,9 @@ impl Report {
     }
 }
 
-pub(crate) fn print_json(value: impl fmt::Display) {
-    println!("{value}");
+/// Writes a single line to the standard output.
+///
+/// Unlike `println!`, it does not panic if nobody reads the output any more.
+pub(crate) fn print_line(line: impl fmt::Display) -> Result<(), CliError> {
+    writeln!(io::stdout(), "{line}").map_err(CliError::WriteOutput)
 }

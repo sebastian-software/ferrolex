@@ -4,12 +4,12 @@ use ferrolex_hunspell::{AcceptedPiece, AffixKind, Derivation, Explanation, Rejec
 
 use crate::args::ExplainCommand;
 use crate::error::CliError;
-use crate::output::RunOutcome;
+use crate::output::{RunOutcome, print_line};
 use crate::sources::load_hunspell_dictionary;
 
 pub(crate) fn explain(command: &ExplainCommand) -> Result<RunOutcome, CliError> {
     let dictionary = load_hunspell_dictionary(&command.hunspell_affix_path, command.tolerant)?;
-    print!("{}", render_explanation(&dictionary.explain(&command.word)));
+    print_line(render_explanation(&dictionary.explain(&command.word)))?;
     Ok(RunOutcome::Success)
 }
 
@@ -28,7 +28,7 @@ pub(crate) fn render_explanation(explanation: &Explanation) -> String {
         ],
         _ => vec!["status: unknown".to_owned()],
     };
-    lines.join("\n") + "\n"
+    lines.join("\n")
 }
 
 fn render_piece(lines: &mut Vec<String>, piece: &AcceptedPiece) {

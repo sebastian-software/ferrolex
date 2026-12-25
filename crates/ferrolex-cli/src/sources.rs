@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use ferrolex_compiler::{
-    CompiledDictionary, MAX_COMPILED_ARTIFACT_BYTES, is_frequency_word_list,
+    CompiledDictionary, LoadError, MAX_COMPILED_ARTIFACT_BYTES, is_frequency_word_list,
     parse_frequency_word_list,
 };
 use ferrolex_core::{Checker, Normalization, WordList};
@@ -111,10 +111,11 @@ pub(crate) fn read_compiled_artifact(path: &Path) -> Result<Vec<u8>, CliError> {
             source,
         })?
         .len();
-    if size > u64::try_from(MAX_COMPILED_ARTIFACT_BYTES).expect("usize fits u64") {
-        return Err(CliError::ArtifactTooLarge {
+    let actual = usize::try_from(size).unwrap_or(usize::MAX);
+    if actual > MAX_COMPILED_ARTIFACT_BYTES {
+        return Err(CliError::LoadArtifact {
             path: path.to_path_buf(),
-            actual: size,
+            source: LoadError::ArtifactTooLarge { actual },
         });
     }
     fs::read(path).map_err(|source| CliError::ReadInput {

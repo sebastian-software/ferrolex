@@ -8,9 +8,7 @@ use std::path::PathBuf;
 use ferralk::WalkError;
 use ferralk::ferralk_glob::PatternError;
 use ferrolex_code::{AnalyzerConfigError, ProjectConfigError};
-use ferrolex_compiler::{
-    CompileError, FrequencyListError, LoadError, MAX_COMPILED_ARTIFACT_BYTES, ValidationError,
-};
+use ferrolex_compiler::{CompileError, FrequencyListError, LoadError};
 use ferrolex_dictionaries::{FetchError, ManifestError};
 use ferrolex_hunspell::ImportError;
 
@@ -30,10 +28,6 @@ pub(crate) enum CliError {
         pattern: String,
         source: PatternError,
     },
-    ArtifactTooLarge {
-        path: PathBuf,
-        actual: u64,
-    },
     ImportHunspell {
         aff_path: PathBuf,
         source: ImportError,
@@ -50,10 +44,6 @@ pub(crate) enum CliError {
     LoadArtifact {
         path: PathBuf,
         source: LoadError,
-    },
-    ValidateArtifact {
-        path: PathBuf,
-        source: ValidationError,
     },
     WriteUserDictionary {
         path: PathBuf,
@@ -118,12 +108,6 @@ impl fmt::Display for CliError {
             Self::InvalidGlob { pattern, source } => {
                 write!(formatter, "invalid glob `{pattern}`: {source}")
             }
-            Self::ArtifactTooLarge { path, actual } => write!(
-                formatter,
-                "compiled artifact `{}` is {actual} bytes and exceeds the {} MiB runtime limit",
-                path.display(),
-                MAX_COMPILED_ARTIFACT_BYTES / (1024 * 1024)
-            ),
             Self::ImportHunspell {
                 aff_path,
                 source,
@@ -156,13 +140,6 @@ impl fmt::Display for CliError {
                 write!(formatter, "invalid dictionary: {source}")
             }
             Self::LoadArtifact { path, source } => {
-                write!(
-                    formatter,
-                    "invalid compiled artifact `{}`: {source}",
-                    path.display()
-                )
-            }
-            Self::ValidateArtifact { path, source } => {
                 write!(
                     formatter,
                     "invalid compiled artifact `{}`: {source}",
@@ -216,7 +193,7 @@ impl fmt::Display for CliError {
 impl Error for CliError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Usage(_) | Self::ArtifactTooLarge { .. } => None,
+            Self::Usage(_) => None,
             Self::ReadDictionary { source, .. }
             | Self::ReadInput { source, .. }
             | Self::WriteArtifact { source, .. }
@@ -229,7 +206,6 @@ impl Error for CliError {
             Self::CompileFrequencyList(source) => Some(source),
             Self::ImportHunspell { source, .. } => Some(source),
             Self::LoadArtifact { source, .. } => Some(source),
-            Self::ValidateArtifact { source, .. } => Some(source),
             Self::ProjectConfig { source, .. } => Some(source),
             Self::ApplyProjectConfig { source, .. } => Some(source),
             Self::DictionaryManifest(source) => Some(source),

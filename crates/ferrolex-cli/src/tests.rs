@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use ferrolex_code::{Analyzer, CommentSyntax, Document};
-use ferrolex_compiler::{CompiledDictionary, MAX_COMPILED_ARTIFACT_BYTES, ValidationError};
+use ferrolex_compiler::{CompiledDictionary, LoadError, MAX_COMPILED_ARTIFACT_BYTES};
 use ferrolex_core::{
     Completeness, Dictionary, SuggestionSource, Suggestions, WordList, WordListError,
 };
@@ -34,7 +34,7 @@ use crate::{help, run};
 
 static NEXT_TEMPORARY_FILE: AtomicUsize = AtomicUsize::new(0);
 
-/// Suggests "receive" for everything and counts how often it is asked.
+/// Suggests "receive" for everything, always too late, and counts how often it is asked.
 struct CountingDictionary {
     searches: AtomicUsize,
 }
@@ -52,7 +52,7 @@ impl Dictionary for CountingDictionary {
 impl SuggestionSource for CountingDictionary {
     fn suggest_within(&self, _word: &str, _time_limit: Option<Duration>) -> Suggestions {
         self.searches.fetch_add(1, Ordering::Relaxed);
-        Suggestions::new(vec!["receive".to_owned()], Completeness::Complete)
+        Suggestions::new(vec!["receive".to_owned()], Completeness::TimeLimitReached)
     }
 }
 
@@ -192,27 +192,27 @@ fn renders_explanations() {
     assert_eq!(
         explain("uproots"),
         "status: accepted\nword: uproots\n  stem: root\n  prefix: flag=P strip=\"\" add=\"up\"\n  \
-         suffix: flag=S strip=\"t\" add=\"ts\"\n"
+         suffix: flag=S strip=\"t\" add=\"ts\""
     );
     assert_eq!(
         explain("haustür"),
         "status: accepted\ncompound: haus + tür\npart: haus\n  stem: haus\npart: tür\n  \
-         stem: tür\n"
+         stem: tür"
     );
-    assert_eq!(explain("12"), "status: accepted\nnumber: 12\n");
+    assert_eq!(explain("12"), "status: accepted\nnumber: 12");
     assert_eq!(
         explain("bad"),
-        "status: rejected\nreason: the dictionary forbids it (bad)\n"
+        "status: rejected\nreason: the dictionary forbids it (bad)"
     );
     assert_eq!(
         explain("fugen"),
-        "status: rejected\nreason: only allowed in compounds (fugen)\n"
+        "status: rejected\nreason: only allowed in compounds (fugen)"
     );
     assert_eq!(
         explain("stem"),
-        "status: rejected\nreason: needs an affix (stem)\n"
+        "status: rejected\nreason: needs an affix (stem)"
     );
-    assert_eq!(explain("missing"), "status: rejected\nreason: not found\n");
+    assert_eq!(explain("missing"), "status: rejected\nreason: not found");
 }
 
 #[test]
@@ -234,19 +234,22 @@ fn permits_an_automatic_user_dictionary_source() {
 fn add_word_serializes_updates_and_sweeps_only_stale_temporary_files() {
     let directory = temporary_directory();
     let dictionary_path = directory.path.join("words.txt");
-    let stale_temporary = directory.path.join(".words.txt.tmp-stale");
-    let fresh_temporary = directory.path.join(".words.txt.tmp-active");
-    fs::write(&stale_temporary, "stale").expect("stale fixture is writable");
-    fs::write(&fresh_temporary, "active").expect("active fixture is writable");
+    let stale_temporary = directory.path.join(".words.txt.tmp-41-0");
+    let fresh_temporary = directory.path.join(".words.txt.tmp-42-0");
+    let backup = directory.path.join(".words.txt.tmp-backup");
     let stale_time = SystemTime::now()
         .checked_sub(STALE_TEMPORARY_FILE_AGE + Duration::from_secs(1))
         .expect("fixture timestamp remains representable");
-    fs::File::options()
-        .write(true)
-        .open(&stale_temporary)
-        .expect("stale fixture opens")
-        .set_times(fs::FileTimes::new().set_modified(stale_time))
-        .expect("stale fixture timestamp is writable");
+    for (path, modified) in [
+        (&stale_temporary, stale_time),
+        (&fresh_temporary, SystemTime::now()),
+        (&backup, stale_time),
+    ] {
+        fs::File::create(path)
+            .expect("fixture is writable")
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .expect("fixture timestamp is writable");
+    }
 
     let lock_path = hidden_sibling(&dictionary_path, "lock");
     fs::write(&lock_path, "persistent lock fixture").expect("lock fixture is writable");
@@ -275,6 +278,44 @@ fn add_word_serializes_updates_and_sweeps_only_stale_temporary_files() {
     );
     assert!(!stale_temporary.exists());
     assert!(fresh_temporary.exists());
+    assert!(backup.exists());
+}
+
+#[test]
+fn add_word_keeps_everything_else_in_the_file() {
+    let dictionary = temporary_file("# Names\nZoe\n\n# Terms\ncafé");
+    let read = || fs::read_to_string(&dictionary.path).expect("dictionary is readable");
+
+    // With another form of the last letter.
+    add_word("cafe\u{301}", &dictionary.path).expect("the word is valid");
+    assert_eq!(read(), "# Names\nZoe\n\n# Terms\ncafé");
+    add_word(" Adele\u{301} ", &dictionary.path).expect("the word is valid");
+    assert_eq!(read(), "# Names\nZoe\n\n# Terms\ncafé\nAdelé\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn add_word_keeps_permissions_and_links() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let directory = temporary_directory();
+    let dictionary = directory.path.join("shared.txt");
+    let link = directory.path.join("words.txt");
+    fs::write(&dictionary, "first\n").expect("dictionary is writable");
+    fs::set_permissions(&dictionary, fs::Permissions::from_mode(0o600))
+        .expect("permissions can change");
+    symlink(&dictionary, &link).expect("links are supported");
+
+    add_word("second", &link).expect("the word is valid");
+
+    let link_type = fs::symlink_metadata(&link).expect("the link exists");
+    assert!(link_type.is_symlink());
+    assert_eq!(
+        fs::read_to_string(&dictionary).expect("dictionary is readable"),
+        "first\nsecond\n"
+    );
+    let metadata = fs::metadata(&dictionary).expect("dictionary exists");
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
 }
 
 #[test]
@@ -921,8 +962,12 @@ fn analysis_suggestion_engine_memoizes_repeated_words() {
     };
     let mut engine = AnalysisSuggestionEngine::new(&dictionary);
 
-    assert_eq!(engine.base_suggestions("recieve"), ["receive"]);
-    assert_eq!(engine.base_suggestions("recieve"), ["receive"]);
+    // The second answer also has to tell that the search was not complete.
+    for _ in 0..2 {
+        let suggestions = engine.base_suggestions("recieve");
+        assert_eq!(suggestions.words, ["receive"]);
+        assert_eq!(suggestions.completeness, Completeness::TimeLimitReached);
+    }
     assert_eq!(dictionary.searches.load(Ordering::Relaxed), 1);
 }
 
@@ -938,11 +983,11 @@ fn cached_analysis_suggestions_keep_identifier_context() {
 
     assert_eq!(analysis.findings().len(), 2);
     assert_eq!(
-        engine.suggestions(&analysis.findings()[0]),
+        engine.suggestions(&analysis.findings()[0]).words,
         ["OAuthAuthenticationProvider"]
     );
     assert_eq!(
-        engine.suggestions(&analysis.findings()[1]),
+        engine.suggestions(&analysis.findings()[1]).words,
         ["AccountAuthenticationProvider"]
     );
 }
@@ -1215,7 +1260,10 @@ fn rejects_an_oversized_compiled_artifact_before_reading_it() {
 
     assert!(matches!(
         read_compiled_artifact(&artifact.path),
-        Err(CliError::ArtifactTooLarge { .. })
+        Err(CliError::LoadArtifact {
+            source: LoadError::ArtifactTooLarge { .. },
+            ..
+        })
     ));
 }
 
@@ -1276,13 +1324,10 @@ fn compiled_validation_runs_the_full_structural_check_after_fast_loading() {
         artifact.path.to_string_lossy().into_owned(),
     ];
 
-    assert!(matches!(
-        run(validate_arguments),
-        Err(CliError::ValidateArtifact {
-            source: ValidationError::InvalidUtf8 { entry: 0 },
-            ..
-        })
-    ));
+    assert_eq!(
+        run(validate_arguments).expect("the artifact is readable"),
+        RunOutcome::Misspelled
+    );
 }
 
 #[test]

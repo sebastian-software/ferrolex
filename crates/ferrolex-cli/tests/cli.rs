@@ -236,29 +236,35 @@ fn check_accepts_stdin_and_reports_its_source() {
 }
 
 #[test]
-fn check_ends_quietly_when_nobody_reads_the_findings() {
-    let directory = temporary_directory("check-closed-output");
-    fs::write(directory.join("words.txt"), "correct\n").expect("dictionary fixture is written");
+fn malformed_compiled_files_are_findings() {
+    let directory = temporary_directory("malformed-compiled");
+    fs::write(directory.join("words.flex"), "not compiled").expect("fixture is written");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ferrolex"))
-        .current_dir(&directory)
-        .args(["check", "--dictionary", "words.txt", "--file", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("CLI binary starts");
-    drop(child.stdout.take());
-    child
-        .stdin
-        .take()
-        .expect("stdin is piped")
-        .write_all(b"mispelt\n")
-        .expect("stdin fixture is written");
-    let output = child.wait_with_output().expect("CLI binary exits");
-
-    assert_eq!(output.status.code(), Some(3));
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    let validated = run_in(
+        &directory,
+        &["validate", "--format", "json", "--compiled", "words.flex"],
+    );
+    assert_eq!(validated.status.code(), Some(1));
+    assert_eq!(
+        json_lines(&validated),
+        [
+            serde_json::json!({
+                "type": "diagnostic",
+                "command": "validate",
+                "path": "words.flex",
+                "line": null,
+                "message": "compiled dictionary header is truncated (12 bytes)",
+                "tolerable": false,
+            }),
+            serde_json::json!({
+                "type": "validation",
+                "path": "words.flex",
+                "status": "invalid",
+            }),
+        ]
+    );
+    let missing = run_in(&directory, &["validate", "--compiled", "missing.flex"]);
+    assert_eq!(missing.status.code(), Some(3));
 
     fs::remove_dir_all(directory).expect("temporary fixture is removed");
 }
@@ -414,6 +420,20 @@ fn machine_readable_analyze_and_validate_emit_json_lines() {
             "suggestions": [],
         })]
     );
+
+    let suggested = run_in(
+        &directory,
+        &[
+            "analyze",
+            "--suggest",
+            "--format",
+            "json",
+            "--dictionary",
+            "words.txt",
+            "source.txt",
+        ],
+    );
+    assert_eq!(json_lines(&suggested)[0]["completeness"], "complete");
 
     let validated = run_in(
         &directory,

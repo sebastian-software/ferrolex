@@ -10,7 +10,7 @@ use ferrolex_dictionaries::{
 
 use crate::args::DictionaryCommand;
 use crate::error::CliError;
-use crate::output::RunOutcome;
+use crate::output::{RunOutcome, print_line};
 use crate::sources::import_hunspell_files;
 use crate::user_dictionary::add_word;
 
@@ -18,7 +18,7 @@ pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliE
     match command {
         DictionaryCommand::List => {
             for source in LIBREOFFICE_CATALOG {
-                println!(
+                print_line(format_args!(
                     "{}\trevision={}\timport={}\tspdx={}\tnotice={}",
                     source.locale(),
                     source.revision(),
@@ -29,43 +29,51 @@ pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliE
                     },
                     source.license_spdx_expression(),
                     source.license_notice_url()
-                );
+                ))?;
             }
             Ok(RunOutcome::Success)
         }
         DictionaryCommand::Fetch { locale, cache_path } => {
             let (source, installed) = fetch_catalog_dictionary(locale, cache_path)?;
-            println!("fetched: {}", installed.aff_path().display());
-            println!("fetched: {}", installed.dic_path().display());
-            println!("license: {}", source.license_spdx_expression());
-            println!("notice: {}", source.license_notice_url());
-            print_tolerance_hint(source);
+            print_installation("fetched", source, &installed)?;
+            print_tolerance_hint(source)?;
             Ok(RunOutcome::Success)
         }
         DictionaryCommand::Install { locale, cache_path } => {
             let (source, installed) = fetch_catalog_dictionary(locale, cache_path)?;
-            println!("installed: {}", installed.aff_path().display());
-            println!("installed: {}", installed.dic_path().display());
-            println!("license: {}", source.license_spdx_expression());
-            println!("notice: {}", source.license_notice_url());
+            print_installation("installed", source, &installed)?;
             eprintln!("loading {locale}...");
             import_hunspell_files(
                 installed.aff_path(),
                 installed.dic_path(),
                 catalog_import_options(source),
             )?;
-            println!("ready: {locale}");
-            print_tolerance_hint(source);
+            print_line(format_args!("ready: {locale}"))?;
+            print_tolerance_hint(source)?;
             Ok(RunOutcome::Success)
         }
         DictionaryCommand::AddWord { word, path } => add_word(word, path),
     }
 }
 
-fn print_tolerance_hint(source: LibreOfficeDictionary) {
-    if source.requires_tolerant_import() {
-        println!("hint: the files are slightly malformed; use them with `--tolerant`");
+fn print_installation(
+    label: &str,
+    source: LibreOfficeDictionary,
+    installed: &InstalledDictionary,
+) -> Result<(), CliError> {
+    for path in [installed.aff_path(), installed.dic_path()] {
+        print_line(format_args!("{label}: {}", path.display()))?;
     }
+    let license = source.license_spdx_expression();
+    print_line(format_args!("license: {license}"))?;
+    print_line(format_args!("notice: {}", source.license_notice_url()))
+}
+
+fn print_tolerance_hint(source: LibreOfficeDictionary) -> Result<(), CliError> {
+    if source.requires_tolerant_import() {
+        print_line("hint: the files are slightly malformed; use them with `--tolerant`")?;
+    }
+    Ok(())
 }
 
 pub(crate) fn fetch_catalog_dictionary(

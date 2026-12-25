@@ -32,7 +32,7 @@ people, grep-style consumers, and editor problem matchers:
 - standalone suggestions use `suggestion: WORD`, the best one first; and
 - validation prints `valid: PATH`, or the problem as `PATH:LINE: MESSAGE`.
 
-If the search for suggestions reached its time limit, standard error says so.
+If a search for suggestions reached its time limit, standard error says so.
 
 `--format json` writes one compact JSON object per line to standard output.
 Every line is independently parseable; fields not listed for a record type are
@@ -41,10 +41,10 @@ not implied. Paths use the same display representation as text output.
 | `type` | Emitted by | Stable fields |
 | --- | --- | --- |
 | `word` | `check WORD` | `command`, `word`, `status` (`accepted` or `misspelled`) |
-| `finding` | `check --file`, `analyze` | `command`, `kind`, `path`, `line`, `column`; spelling findings add `word`, and analyze spelling findings add a `suggestions` array |
+| `finding` | `check --file`, `analyze` | `command`, `kind`, `path`, `line`, `column`; spelling findings add `word`, and analyze spelling findings add a `suggestions` array. With `--suggest`, they also have `completeness` (`complete` or `time-limit-reached`) |
 | `suggestion` | `suggest` | `word` |
 | `suggestion-summary` | `suggest` | `word`, `completeness` (`complete` or `time-limit-reached`), `complete` |
-| `diagnostic` | `validate` | `command`, `path`, `line`, `message`, `tolerable` (whether `--tolerant` accepts the file) |
+| `diagnostic` | `validate` | `command`, `path`, `line`, `message`, `tolerable` (whether `--tolerant` accepts the file). `line` is `null` if the problem has no line |
 | `validation` | `validate` | `path`, `status` (`valid` or `invalid`) |
 
 Directive problem codes are `missing-ignored-words`, `unexpected-arguments`,

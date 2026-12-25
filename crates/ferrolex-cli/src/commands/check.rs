@@ -10,38 +10,40 @@ use serde_json::json;
 
 use crate::args::{CheckCommand, CheckInput, CheckTarget, OutputFormat};
 use crate::error::CliError;
-use crate::output::{LineIndex, Report, RunOutcome, print_json};
+use crate::output::{LineIndex, Report, RunOutcome, print_line};
 use crate::sources::load_dictionaries;
 
 pub(crate) fn check(command: &CheckCommand) -> Result<RunOutcome, CliError> {
     let checker = load_dictionaries(&command.sources, "check")?;
 
     match &command.target {
-        CheckTarget::Word(word) => Ok(check_word(&checker, word, command.output_format)),
+        CheckTarget::Word(word) => check_word(&checker, word, command.output_format),
         CheckTarget::Inputs(inputs) => check_inputs(&checker, inputs, command.output_format),
     }
 }
 
-pub(crate) fn check_word(checker: &Checker, word: &str, output_format: OutputFormat) -> RunOutcome {
+pub(crate) fn check_word(
+    checker: &Checker,
+    word: &str,
+    output_format: OutputFormat,
+) -> Result<RunOutcome, CliError> {
     let accepted = contains_normalized(checker, word);
-    if output_format == OutputFormat::Json {
-        print_json(json!({
+    let status = if accepted { "accepted" } else { "misspelled" };
+    match output_format {
+        OutputFormat::Text => print_line(format_args!("{status}: {word}"))?,
+        OutputFormat::Json => print_line(json!({
             "type": "word",
             "command": "check",
             "word": word,
-            "status": if accepted { "accepted" } else { "misspelled" },
-        }));
-    } else if accepted {
-        println!("accepted: {word}");
-    } else {
-        println!("misspelled: {word}");
+            "status": status,
+        }))?,
     }
 
-    if accepted {
+    Ok(if accepted {
         RunOutcome::Success
     } else {
         RunOutcome::Misspelled
-    }
+    })
 }
 
 pub(crate) fn check_inputs(

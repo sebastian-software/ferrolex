@@ -12,11 +12,12 @@ use ferrolex_code::{
     Analyzer, CommentSyntax, DirectiveDiagnostic, DirectiveProblem, Document, Finding,
     ProjectConfig,
 };
-use ferrolex_core::Dictionary;
+use ferrolex_core::{Completeness, Dictionary, Suggestions};
 use ferrolex_suggest::{SuggestOptions, Suggester};
 use serde_json::json;
 
 use crate::args::{AnalyzeCommand, OutputFormat};
+use crate::commands::suggest::completeness_code;
 use crate::error::CliError;
 use crate::output::{LineIndex, Report, RunOutcome};
 use crate::sources::load_dictionaries;
@@ -92,6 +93,7 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
         .suggest
         .then(|| AnalysisSuggestionEngine::new(&dictionary));
     let mut has_diagnostic = false;
+    let mut stopped_searches = 0_usize;
     let mut report = Report::new(command.output_format);
     for path in paths {
         let Some(source) = read_analysis_source(&path)? else {
@@ -109,8 +111,14 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
             let position = line_index.line_and_column(&source, finding.range().start);
             let suggestions = suggestion_engine
                 .as_mut()
-                .map_or_else(Vec::new, |engine| engine.suggestions(finding));
-            report_analysis_finding(&mut report, &path, position, finding, &suggestions)?;
+                .map(|engine| engine.suggestions(finding));
+            if suggestions
+                .as_ref()
+                .is_some_and(|suggestions| suggestions.completeness != Completeness::Complete)
+            {
+                stopped_searches += 1;
+            }
+            report_analysis_finding(&mut report, &path, position, finding, suggestions.as_ref())?;
             has_diagnostic = true;
         }
         for diagnostic in analysis.directive_diagnostics() {
@@ -119,6 +127,11 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
             has_diagnostic = true;
         }
         report.flush()?;
+    }
+    if stopped_searches > 0 && command.output_format == OutputFormat::Text {
+        eprintln!(
+            "the search for suggestions stopped at the time limit for {stopped_searches} findings; `ferrolex suggest` with a higher `--time-limit` may find more"
+        );
     }
     Ok(if has_diagnostic {
         RunOutcome::Misspelled
@@ -266,37 +279,44 @@ fn report_analysis_finding(
     path: &Path,
     (line, column): (usize, usize),
     finding: &Finding<'_>,
-    suggestions: &[String],
+    suggestions: Option<&Suggestions>,
 ) -> Result<(), CliError> {
     let word = finding.word();
+    let replacements = suggestions.map_or(&[][..], |suggestions| &suggestions.words);
     match report.format {
         OutputFormat::Text => {
             let path = path.display();
             report.write(format_args!("{path}:{line}:{column}: misspelled: {word}"))?;
-            for replacement in suggestions {
+            for replacement in replacements {
                 report.write(format_args!(
                     "{path}:{line}:{column}: suggestion: {replacement}"
                 ))?;
             }
             Ok(())
         }
-        OutputFormat::Json => report.write(json!({
-            "type": "finding",
-            "kind": "spelling",
-            "command": "analyze",
-            "path": path.display().to_string(),
-            "line": line,
-            "column": column,
-            "word": word,
-            "suggestions": suggestions,
-        })),
+        OutputFormat::Json => {
+            let mut record = json!({
+                "type": "finding",
+                "kind": "spelling",
+                "command": "analyze",
+                "path": path.display().to_string(),
+                "line": line,
+                "column": column,
+                "word": word,
+                "suggestions": replacements,
+            });
+            if let Some(suggestions) = suggestions {
+                record["completeness"] = completeness_code(suggestions.completeness).into();
+            }
+            report.write(record)
+        }
     }
 }
 
 /// Finds suggestions for words that may occur many times.
 pub(crate) struct AnalysisSuggestionEngine<'dictionary, D: ?Sized> {
     suggester: Suggester<'dictionary, D>,
-    pub(crate) cache: HashMap<String, Vec<String>>,
+    cache: HashMap<String, Suggestions>,
 }
 
 impl<'dictionary, D: Dictionary + ?Sized> AnalysisSuggestionEngine<'dictionary, D> {
@@ -311,18 +331,21 @@ impl<'dictionary, D: Dictionary + ?Sized> AnalysisSuggestionEngine<'dictionary, 
         }
     }
 
-    pub(crate) fn suggestions(&mut self, finding: &Finding<'_>) -> Vec<String> {
-        self.base_suggestions(finding.word())
-            .into_iter()
-            .map(|word| finding.whole_identifier_suggestion(&word).unwrap_or(word))
-            .collect()
+    pub(crate) fn suggestions(&mut self, finding: &Finding<'_>) -> Suggestions {
+        let mut suggestions = self.base_suggestions(finding.word());
+        for word in &mut suggestions.words {
+            if let Some(identifier) = finding.whole_identifier_suggestion(word) {
+                *word = identifier;
+            }
+        }
+        suggestions
     }
 
-    pub(crate) fn base_suggestions(&mut self, word: &str) -> Vec<String> {
+    pub(crate) fn base_suggestions(&mut self, word: &str) -> Suggestions {
         if let Some(suggestions) = self.cache.get(word) {
             return suggestions.clone();
         }
-        let suggestions = self.suggester.suggest(word).words;
+        let suggestions = self.suggester.suggest(word);
         if self.cache.len() < MAX_ANALYSIS_SUGGESTION_CACHE_ENTRIES {
             self.cache.insert(word.to_owned(), suggestions.clone());
         }

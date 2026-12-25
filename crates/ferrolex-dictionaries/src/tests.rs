@@ -143,8 +143,8 @@ fn unsupported_hard_links_fall_back_to_verified_rename_and_sweep_stale_temps() {
     let directory = cache.path().join("en_US");
     fs::create_dir_all(&directory).expect("cache directory is writable");
     let destination = directory.join("sample.aff");
-    let stale_temporary = directory.join(".sample.aff.tmp-stale");
-    let fresh_temporary = directory.join(".sample.aff.tmp-active");
+    let stale_temporary = directory.join(".sample.aff.tmp-41-0");
+    let fresh_temporary = directory.join(".sample.aff.tmp-42-0");
     fs::write(&stale_temporary, b"stale").expect("stale fixture is writable");
     fs::write(&fresh_temporary, b"active").expect("active fixture is writable");
     let stale_time = SystemTime::now()

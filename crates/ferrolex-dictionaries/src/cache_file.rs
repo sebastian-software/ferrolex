@@ -148,11 +148,21 @@ fn sweep_stale_temporary_siblings(destination: &Path) {
         let is_temporary = entry
             .file_name()
             .to_str()
-            .is_some_and(|file_name| file_name.starts_with(&prefix));
+            .and_then(|file_name| file_name.strip_prefix(&prefix))
+            .is_some_and(is_temporary_suffix)
+            && entry.file_type().is_ok_and(|kind| kind.is_file());
         if is_temporary && file_is_stale(&entry.path(), STALE_TEMPORARY_FILE_AGE) {
             let _ = fs::remove_file(entry.path());
         }
     }
+}
+
+/// Whether [`temporary_sibling`] gives out names with this end, so `backup` is safe.
+fn is_temporary_suffix(suffix: &str) -> bool {
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    suffix
+        .split_once('-')
+        .is_some_and(|(process, counter)| is_number(process) && is_number(counter))
 }
 
 fn file_is_stale(path: &Path, maximum_age: Duration) -> bool {

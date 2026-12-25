@@ -11,7 +11,7 @@ use ferrolex_core::{Normalization, WordList};
 
 use crate::args::CompileCommand;
 use crate::error::CliError;
-use crate::output::RunOutcome;
+use crate::output::{RunOutcome, print_line};
 use crate::sources::read_compiled_artifact;
 
 pub(crate) fn compile(command: &CompileCommand) -> Result<RunOutcome, CliError> {
@@ -64,10 +64,10 @@ pub(crate) fn compile(command: &CompileCommand) -> Result<RunOutcome, CliError> 
     }
     file.write_all(&compiled).map_err(write_error)?;
 
-    println!(
+    print_line(format_args!(
         "compiled: {} ({description})",
         command.output_path.display(),
-    );
+    ))?;
     Ok(RunOutcome::Success)
 }
 
@@ -77,10 +77,13 @@ pub(crate) fn inspect_artifact(path: &Path) -> Result<RunOutcome, CliError> {
         path: path.to_path_buf(),
         source,
     })?;
-    println!("artifact: {}", path.display());
-    println!("format: FLEXDIC");
-    println!("format-version: {}", metadata.format_version());
-    println!("feature-bits: {:#x}", metadata.feature_bits());
-    println!("entries: {}", metadata.word_count());
+    print_line(format_args!("artifact: {}", path.display()))?;
+    print_line("format: FLEXDIC")?;
+    print_line(format_args!(
+        "format-version: {}",
+        metadata.format_version()
+    ))?;
+    print_line(format_args!("feature-bits: {:#x}", metadata.feature_bits()))?;
+    print_line(format_args!("entries: {}", metadata.word_count()))?;
     Ok(RunOutcome::Success)
 }

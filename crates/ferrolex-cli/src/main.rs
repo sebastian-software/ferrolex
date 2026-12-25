@@ -28,7 +28,7 @@ use commands::explain::explain;
 use commands::suggest::suggest;
 use commands::validate::validate;
 use error::CliError;
-use output::RunOutcome;
+use output::{RunOutcome, print_line};
 
 const RUNTIME_ERROR_EXIT_CODE: u8 = 3;
 
@@ -54,11 +54,11 @@ fn main() -> ExitCode {
 fn run(arguments: impl IntoIterator<Item = String>) -> Result<RunOutcome, CliError> {
     match parse_arguments(arguments)? {
         Command::Help(help) => {
-            println!("{help}{}", help::EXIT_CODES);
+            print_line(format_args!("{help}{}", help::EXIT_CODES))?;
             Ok(RunOutcome::Success)
         }
         Command::Version => {
-            println!("ferrolex {}", env!("CARGO_PKG_VERSION"));
+            print_line(concat!("ferrolex ", env!("CARGO_PKG_VERSION")))?;
             Ok(RunOutcome::Success)
         }
         Command::Check(command) => check(&command),
