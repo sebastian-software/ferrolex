@@ -29,9 +29,11 @@ for set in "lucene=$workspace_root/crates/ferrolex-hunspell/fixtures/lucene" "$@
   name=${set%%=*}
   directory=${set#*=}
   mkdir -p "$output/$name/dictionaries"
+  # With `+`, a failed copy is an error of `find`.
+  # shellcheck disable=SC2016 # expanded by the inner shell
   find "$directory" -maxdepth 1 -type f \
     \( -name '*.aff' -o -name '*.dic' -o -name '*.good' -o -name '*.wrong' \) \
-    -exec cp {} "$output/$name/dictionaries/" \;
+    -exec sh -c 'target=$1; shift; cp "$@" "$target"' copy "$output/$name/dictionaries" {} +
   run_java WriteExpectations "$output/$name/dictionaries" "$output/$name/expected" "${sample[@]}"
 done
 

@@ -153,14 +153,17 @@ fn behaves_like_lucene_on_dictionaries() {
     };
     let only = std::env::var("FERROLEX_LUCENE_PARITY_ONLY").ok();
     let mut pairs = Vec::new();
-    for set in subdirectories(&directory) {
-        let expected = set.join("expected");
-        if expected.is_dir() {
-            for results in subdirectories(&expected) {
-                let name = file_name(&results);
-                if only.as_ref().is_none_or(|only| *only == name) {
-                    pairs.push((set.join("dictionaries").join(name), results));
-                }
+    for set in entries(&directory) {
+        let dictionaries = set.join("dictionaries");
+        if !dictionaries.is_dir() {
+            continue;
+        }
+        // Starting with the dictionaries shows if Lucene has left one out.
+        let names = dictionary_names(&dictionaries);
+        assert!(!names.is_empty(), "{} has no dictionaries", set.display());
+        for name in names {
+            if only.as_ref().is_none_or(|only| *only == name) {
+                pairs.push((dictionaries.join(&name), set.join("expected").join(name)));
             }
         }
     }
@@ -174,14 +177,24 @@ fn behaves_like_lucene_on_dictionaries() {
     finish(&reports);
 }
 
-fn subdirectories(directory: &Path) -> Vec<PathBuf> {
+fn entries(directory: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(directory).expect("the directory is readable");
-    let mut directories: Vec<PathBuf> = entries
+    let mut paths: Vec<PathBuf> = entries
         .map(|entry| entry.expect("the entry is readable").path())
-        .filter(|path| path.is_dir())
         .collect();
-    directories.sort_unstable();
-    directories
+    paths.sort_unstable();
+    paths
+}
+
+/// The names of the dictionaries that have both files.
+fn dictionary_names(directory: &Path) -> Vec<String> {
+    let has_extension =
+        |path: &PathBuf, extension| path.extension().is_some_and(|actual| actual == extension);
+    entries(directory)
+        .iter()
+        .filter(|path| has_extension(path, "aff") && path.with_extension("dic").is_file())
+        .map(|path| file_name(&path.with_extension("")))
+        .collect()
 }
 
 fn file_name(path: &Path) -> String {

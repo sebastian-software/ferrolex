@@ -17,9 +17,14 @@ ferrolex() {
 
 locales=("$@")
 if [[ $# -eq 0 ]]; then
+  catalog=$(ferrolex dictionary list)
+  if [[ -z "$catalog" ]]; then
+    echo "the catalog is empty" >&2
+    exit 1
+  fi
   while read -r locale _; do
     locales+=("$locale")
-  done < <(ferrolex dictionary list)
+  done <<< "$catalog"
 fi
 
 # The server sometimes answers with an error although the file exists.
