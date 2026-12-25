@@ -1,0 +1,210 @@
+// Licensed to the Apache Software Foundation (ASF) under one or more
+// contributor license agreements. See the NOTICE file distributed with
+// this work for additional information regarding copyright ownership.
+// The ASF licenses this file to You under the Apache License, Version 2.0
+// (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Modified by Sebastian Software GmbH: translated from Java to Rust from
+// lucene/analysis/common/src/java/org/apache/lucene/analysis/hunspell/Suggester.java
+// at commit e9bf7d4ff571ccd9271c8c7d24943418f5c2ad52 (Lucene 10.6.1).
+
+//! Generation of corrections for misspelled words.
+
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use crate::dictionary::Dictionary;
+use crate::flags::FLAG_UNSET;
+use crate::fragment_checker::{EverythingPossible, FragmentChecker};
+use crate::generating_suggester::GeneratingSuggester;
+use crate::hunspell::{Checked, Hunspell};
+use crate::modifying_suggester::ModifyingSuggester;
+use crate::suggestible_entry_cache::SuggestibleEntryCache;
+use crate::suggestion::{Suggestion, Suggestions};
+use crate::timeout::TimeLimit;
+use crate::word_case::WordCase;
+
+/// Longer words get no suggestions.
+const MAX_WORD_LENGTH: usize = 100;
+
+/// A generator for misspelled word corrections based on Hunspell flags. The
+/// suggestions are searched for in two main ways:
+///
+/// 1. Modification: trying to insert, remove, delete, or swap parts of the word to
+///    get something acceptable. The performance of this part depends heavily on the
+///    contents of the `TRY`, `MAP`, `REP`, and `KEY` directives in the affix file.
+/// 2. Enumeration: if the modification has not produced "good enough" suggestions,
+///    the whole dictionary is scanned and simple affixes are added onto the entries
+///    to check if that produces anything similar to the given misspelled word. This
+///    depends on the dictionary size and the affix count, and it can take a
+///    noticeable amount of time.
+pub(crate) struct Suggester<'d> {
+    dictionary: &'d Dictionary,
+    entry_cache: Option<&'d OnceLock<SuggestibleEntryCache>>,
+    fragment_checker: &'d dyn FragmentChecker,
+    proceed_past_rep: bool,
+}
+
+/// The suggestions for one word.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct SuggesterOutput {
+    pub(crate) words: Vec<String>,
+    /// Whether the search ended because of the time limit.
+    pub(crate) is_stopped: bool,
+}
+
+impl<'d> Suggester<'d> {
+    pub(crate) fn new(dictionary: &'d Dictionary) -> Self {
+        Self {
+            dictionary,
+            entry_cache: None,
+            fragment_checker: &EverythingPossible,
+            proceed_past_rep: false,
+        }
+    }
+
+    /// Improves the performance of the enumeration, but uses more memory: the
+    /// dictionary entries are stored as fast-to-iterate plain words. The cache is
+    /// filled when it is needed for the first time.
+    pub(crate) fn with_entry_cache(self, cache: &'d OnceLock<SuggestibleEntryCache>) -> Self {
+        Self {
+            entry_cache: Some(cache),
+            ..self
+        }
+    }
+
+    /// Avoids checking candidates that contain impossible fragments. This makes the
+    /// modification faster if the `TRY`, `MAP`, or `KEY` directives are long.
+    #[cfg(test)]
+    pub(crate) fn with_fragment_checker(self, checker: &'d dyn FragmentChecker) -> Self {
+        Self {
+            fragment_checker: checker,
+            ..self
+        }
+    }
+
+    /// Continues with other modifications if a `REP` entry leads to a correct word.
+    #[cfg(test)]
+    pub(crate) fn proceeding_past_rep(self) -> Self {
+        Self {
+            proceed_past_rep: true,
+            ..self
+        }
+    }
+
+    pub(crate) fn suggest(&self, word: &[char], time_limit: Option<Duration>) -> SuggesterOutput {
+        self.suggest_within(word, &TimeLimit::new(time_limit))
+    }
+
+    pub(crate) fn suggest_within(&self, word: &[char], time_limit: &TimeLimit) -> SuggesterOutput {
+        let mut suggestions = Suggestions::default();
+        let result = self.collect(word, &mut suggestions, time_limit);
+        SuggesterOutput {
+            words: suggestions.output(),
+            is_stopped: result.is_err(),
+        }
+    }
+
+    fn collect(
+        &self,
+        word: &[char],
+        suggestions: &mut Suggestions,
+        time_limit: &TimeLimit,
+    ) -> Checked<()> {
+        let dictionary = self.dictionary;
+        time_limit.check()?;
+        if word.len() >= MAX_WORD_LENGTH {
+            return Ok(());
+        }
+        let cleaned;
+        let word = if dictionary.needs_input_cleaning(word) {
+            cleaned = dictionary.clean_input(word);
+            &cleaned
+        } else {
+            word
+        };
+        if word.is_empty() {
+            return Ok(());
+        }
+
+        let speller = Hunspell::for_suggestions(dictionary, time_limit);
+        let word_case = WordCase::of(word);
+        if dictionary.force_upper_case != FLAG_UNSET && word_case == WordCase::Lower {
+            let title = dictionary.to_title_case(word);
+            if speller.spell(&title)? {
+                suggestions.add(Suggestion::unchanged(title));
+                return Ok(());
+            }
+        }
+
+        let has_good_suggestions = ModifyingSuggester::new(
+            &speller,
+            suggestions,
+            word,
+            word_case,
+            self.fragment_checker,
+            self.proceed_past_rep,
+        )
+        .suggest()?;
+
+        if !has_good_suggestions && dictionary.max_ngram_suggestions > 0 {
+            let cache = self
+                .entry_cache
+                .map(|cache| cache.get_or_init(|| SuggestibleEntryCache::new(dictionary)));
+            let generated = GeneratingSuggester::new(&speller, cache).suggest(
+                &dictionary.to_lower_case(word),
+                word_case,
+                suggestions,
+            )?;
+            for raw in generated {
+                suggestions.add(Suggestion::new(raw, word, word_case, &speller)?);
+            }
+        }
+
+        if word.contains(&'-')
+            && !suggestions
+                .iter()
+                .any(|suggestion| suggestion.raw.contains(&'-'))
+        {
+            for raw in self.modify_chunks_between_dashes(word, &speller, time_limit)? {
+                suggestions.add(Suggestion::new(raw, word, word_case, &speller)?);
+            }
+        }
+        Ok(())
+    }
+
+    fn modify_chunks_between_dashes(
+        &self,
+        word: &[char],
+        speller: &Hunspell<'_>,
+        time_limit: &TimeLimit,
+    ) -> Checked<Vec<Vec<char>>> {
+        let mut result = Vec::new();
+        let mut start = 0;
+        for chunk in word.split(|&c| c == '-') {
+            let end = start + chunk.len();
+            if !chunk.is_empty() && !speller.spell(chunk)? {
+                let mut suggestions = Suggestions::default();
+                self.collect(chunk, &mut suggestions, time_limit)?;
+                for suggestion in suggestions.output() {
+                    let suggestion: Vec<char> = suggestion.chars().collect();
+                    let replaced = [&word[..start], &suggestion, &word[end..]].concat();
+                    if speller.spell(&replaced)? {
+                        result.push(replaced);
+                    }
+                }
+            }
+            start = end + 1;
+        }
+        Ok(result)
+    }
+}

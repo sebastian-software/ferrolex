@@ -1,0 +1,33 @@
+[package]
+name = "ferrolex-hunspell"
+version = "0.4.0"
+description = "Spell checking with Hunspell dictionaries, ported from Apache Lucene"
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/ferrolex-hunspell"
+keywords = ["spell-checking", "hunspell", "dictionary", "import", "ferramenta"]
+categories.workspace = true
+readme = "README.md"
+# The dictionaries of the tests are only needed in the repository.
+exclude = ["/fixtures"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+ferrolex-core.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "hunspell"
+harness = false
+
+[lints]
+workspace = true

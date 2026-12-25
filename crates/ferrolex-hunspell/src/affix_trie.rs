@@ -1,0 +1,165 @@
+//! Lookup of affixes by their text.
+
+use std::collections::BTreeMap;
+
+/// Maps affix texts to affix ids. Lucene uses a finite-state transducer for this.
+#[derive(Debug, Default)]
+pub(crate) struct AffixTrie {
+    /// Every node's edges are a sorted range of `labels` and `targets`.
+    nodes: Vec<Node>,
+    labels: Vec<char>,
+    targets: Vec<u32>,
+    affixes: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Node {
+    first_edge: u32,
+    edge_count: u32,
+    first_affix: u32,
+    affix_count: u32,
+}
+
+/// A position in the trie.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AffixNode(u32);
+
+impl AffixNode {
+    pub(crate) const ROOT: Self = Self(0);
+}
+
+impl AffixTrie {
+    pub(crate) fn new(entries: &BTreeMap<Vec<char>, Vec<u32>>) -> Self {
+        let mut trie = Self::default();
+        let sorted: Vec<(&[char], &[u32])> = entries
+            .iter()
+            .map(|(text, affixes)| (text.as_slice(), affixes.as_slice()))
+            .collect();
+        trie.nodes.push(Node::default());
+        // Breadth first, so that the edges of a node are adjacent.
+        let mut pending = std::collections::VecDeque::from([(0, 0, &sorted[..])]);
+        while let Some((node, depth, mut entries)) = pending.pop_front() {
+            let first_affix = to_u32(trie.affixes.len());
+            if let Some(((_, affixes), rest)) = entries
+                .split_first()
+                .filter(|((text, _), _)| text.len() == depth)
+            {
+                trie.affixes.extend_from_slice(affixes);
+                entries = rest;
+            }
+            let first_edge = to_u32(trie.labels.len());
+            for children in entries.chunk_by(|a, b| a.0[depth] == b.0[depth]) {
+                let target = trie.nodes.len();
+                trie.nodes.push(Node::default());
+                trie.labels.push(children[0].0[depth]);
+                trie.targets.push(to_u32(target));
+                pending.push_back((target, depth + 1, children));
+            }
+            trie.nodes[node] = Node {
+                first_edge,
+                edge_count: to_u32(trie.labels.len()) - first_edge,
+                first_affix,
+                affix_count: to_u32(trie.affixes.len()) - first_affix,
+            };
+        }
+        trie
+    }
+
+    /// The node after reading one more character.
+    pub(crate) fn next(&self, node: AffixNode, c: char) -> Option<AffixNode> {
+        let node = self.nodes.get(node.0 as usize)?;
+        let edges = node.first_edge as usize..(node.first_edge + node.edge_count) as usize;
+        let edge = self.labels[edges.clone()].binary_search(&c).ok()?;
+        Some(AffixNode(self.targets[edges.start + edge]))
+    }
+
+    /// The affixes whose text ends at this node.
+    pub(crate) fn affixes(&self, node: AffixNode) -> &[u32] {
+        self.nodes.get(node.0 as usize).map_or(&[], |node| {
+            let start = node.first_affix as usize;
+            &self.affixes[start..start + node.affix_count as usize]
+        })
+    }
+
+    /// Visits all texts in ascending order together with their affixes.
+    pub(crate) fn for_each(&self, mut visit: impl FnMut(&[char], &[u32])) {
+        let mut text = Vec::new();
+        // Pairs of a node and the length of the text that leads to its parent.
+        let mut pending = vec![(AffixNode::ROOT, 0, None)];
+        while let Some((node, parent_length, label)) = pending.pop() {
+            text.truncate(parent_length);
+            text.extend(label);
+            let affixes = self.affixes(node);
+            if !affixes.is_empty() {
+                visit(&text, affixes);
+            }
+            let Some(node) = self.nodes.get(node.0 as usize) else {
+                return;
+            };
+            for edge in (node.first_edge..node.first_edge + node.edge_count).rev() {
+                let edge = edge as usize;
+                let target = AffixNode(self.targets[edge]);
+                pending.push((target, text.len(), Some(self.labels[edge])));
+            }
+        }
+    }
+}
+
+fn to_u32(value: usize) -> u32 {
+    u32::try_from(value).expect("affix data is smaller than the affix file")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> BTreeMap<Vec<char>, Vec<u32>> {
+        [
+            ("", vec![7]),
+            ("s", vec![1, 4]),
+            ("se", vec![2]),
+            ("xy", vec![3]),
+        ]
+        .into_iter()
+        .map(|(text, affixes)| (text.chars().collect(), affixes))
+        .collect()
+    }
+
+    fn lookup<'t>(trie: &'t AffixTrie, text: &str) -> Option<&'t [u32]> {
+        let mut node = AffixNode::ROOT;
+        for c in text.chars() {
+            node = trie.next(node, c)?;
+        }
+        Some(trie.affixes(node))
+    }
+
+    #[test]
+    fn finds_affixes_by_text() {
+        let trie = AffixTrie::new(&sample());
+        assert_eq!(lookup(&trie, ""), Some(&[7][..]));
+        assert_eq!(lookup(&trie, "s"), Some(&[1, 4][..]));
+        assert_eq!(lookup(&trie, "se"), Some(&[2][..]));
+        assert_eq!(lookup(&trie, "x"), Some(&[][..]));
+        assert_eq!(lookup(&trie, "q"), None);
+    }
+
+    #[test]
+    fn enumerates_in_order() {
+        let trie = AffixTrie::new(&sample());
+        let mut visited = BTreeMap::new();
+        let mut order = Vec::new();
+        trie.for_each(|text, affixes| {
+            order.push(text.iter().collect::<String>());
+            visited.insert(text.to_vec(), affixes.to_vec());
+        });
+        assert_eq!(visited, sample());
+        assert_eq!(order, ["", "s", "se", "xy"]);
+    }
+
+    #[test]
+    fn an_empty_trie_has_no_affixes() {
+        let trie = AffixTrie::new(&BTreeMap::new());
+        assert_eq!(lookup(&trie, ""), Some(&[][..]));
+        assert_eq!(lookup(&trie, "a"), None);
+    }
+}

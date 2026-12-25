@@ -1,0 +1,130 @@
+// Licensed to the Apache Software Foundation (ASF) under one or more
+// contributor license agreements. See the NOTICE file distributed with
+// this work for additional information regarding copyright ownership.
+// The ASF licenses this file to You under the Apache License, Version 2.0
+// (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Modified by Sebastian Software GmbH: translated from Java to Rust from
+// lucene/analysis/common/src/java/org/apache/lucene/analysis/hunspell/Suggestion.java
+// at commit e9bf7d4ff571ccd9271c8c7d24943418f5c2ad52 (Lucene 10.6.1).
+
+//! A single spelling suggestion.
+
+use crate::chars::{is_upper, to_upper, to_upper_string};
+use crate::hunspell::{Checked, Hunspell};
+use crate::word_case::WordCase;
+
+/// A spelling suggestion with its raw and final output forms.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Suggestion {
+    pub(crate) raw: Vec<char>,
+    /// The suggestions to present, after output conversion and case adjustment.
+    pub(crate) results: Vec<Vec<char>>,
+}
+
+impl Suggestion {
+    pub(crate) fn new(
+        raw: Vec<char>,
+        misspelled: &[char],
+        original_case: WordCase,
+        speller: &Hunspell<'_>,
+    ) -> Checked<Self> {
+        let adjusted = adjust_case(&raw, misspelled, original_case);
+        let result = if adjusted.contains(&' ') || speller.spell(&adjusted)? {
+            &adjusted
+        } else {
+            &raw
+        };
+        let mut results = vec![clean_output(speller, result)];
+        if original_case == WordCase::Upper
+            && speller.dictionary.check_sharp_s
+            && raw.contains(&'ß')
+        {
+            results.push(clean_output(speller, &raw));
+        }
+        Ok(Self { raw, results })
+    }
+
+    /// A suggestion that is presented as it is.
+    pub(crate) fn unchanged(raw: Vec<char>) -> Self {
+        Self {
+            results: vec![raw.clone()],
+            raw,
+        }
+    }
+}
+
+fn adjust_case(candidate: &[char], misspelled: &[char], original_case: WordCase) -> Vec<char> {
+    if original_case == WordCase::Upper {
+        return to_upper_string(candidate);
+    }
+    let mut adjusted = candidate.to_vec();
+    if misspelled.first().is_some_and(|&c| is_upper(c))
+        && let Some(first) = adjusted.first_mut()
+    {
+        *first = to_upper(*first);
+    }
+    adjusted
+}
+
+fn clean_output(speller: &Hunspell<'_>, text: &[char]) -> Vec<char> {
+    match &speller.dictionary.oconv {
+        Some(oconv) => oconv.apply_mappings(text),
+        None => text.to_vec(),
+    }
+}
+
+/// Suggestions in the order they were found, without duplicates.
+#[derive(Debug, Default)]
+pub(crate) struct Suggestions {
+    list: Vec<Suggestion>,
+}
+
+impl Suggestions {
+    /// Adds a suggestion unless it is already present.
+    pub(crate) fn add(&mut self, suggestion: Suggestion) -> bool {
+        let is_new = !self.list.contains(&suggestion);
+        if is_new {
+            self.list.push(suggestion);
+        }
+        is_new
+    }
+
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, Suggestion> {
+        self.list.iter()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    /// Replaces all suggestions and returns the previous ones.
+    pub(crate) fn replace(&mut self, suggestions: Vec<Suggestion>) -> Vec<Suggestion> {
+        let previous = std::mem::take(&mut self.list);
+        for suggestion in suggestions {
+            self.add(suggestion);
+        }
+        previous
+    }
+
+    /// The final suggestions without duplicates.
+    pub(crate) fn output(&self) -> Vec<String> {
+        let mut output: Vec<String> = Vec::new();
+        for result in self.list.iter().flat_map(|suggestion| &suggestion.results) {
+            let result = result.iter().collect();
+            if !output.contains(&result) {
+                output.push(result);
+            }
+        }
+        output
+    }
+}

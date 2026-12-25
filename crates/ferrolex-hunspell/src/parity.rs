@@ -1,0 +1,408 @@
+//! Comparison with Lucene.
+//!
+//! `reference/lucene/run.sh` lets Lucene write down what it does. These tests compare
+//! ferrolex with it. They do nothing unless `FERROLEX_LUCENE_PARITY` names the
+//! directory with the results.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use crate::affix_condition::{AffixCondition, AffixKind};
+use crate::decoding::Charset;
+use crate::loading::{ImportOptions, load};
+use crate::ngram_fragment_checker::NGramFragmentChecker;
+use crate::parallel::in_parallel;
+use crate::word_form_generator::{DictionaryEntry, WordFormGenerator};
+use crate::{HunspellDictionary, import_with_options, to_chars};
+
+/// Separates the elements of a list within a column.
+const SEPARATOR: &str = "\u{1f}";
+
+fn results_directory() -> Option<PathBuf> {
+    std::env::var_os("FERROLEX_LUCENE_PARITY").map(PathBuf::from)
+}
+
+fn read_lines(path: &Path) -> Vec<Vec<String>> {
+    let text = fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("{} is readable: {error}", path.display()));
+    text.split_terminator('\n')
+        .map(|line| line.split('\t').map(str::to_owned).collect())
+        .collect()
+}
+
+fn list(column: &str) -> Vec<&str> {
+    column
+        .split(SEPARATOR)
+        .filter(|element| !element.is_empty())
+        .collect()
+}
+
+/// The differences found in one file.
+struct Report {
+    name: String,
+    compared: usize,
+    skipped: usize,
+    differences: Vec<String>,
+}
+
+impl Report {
+    fn new(name: String) -> Self {
+        Self {
+            name,
+            compared: 0,
+            skipped: 0,
+            differences: Vec::new(),
+        }
+    }
+
+    fn compare(&mut self, subject: &str, expected: &str, actual: &str) {
+        self.compared += 1;
+        if expected != actual {
+            let readable = |text: &str| text.replace(SEPARATOR, " | ");
+            self.differences.push(format!(
+                "{}: expected {:?}, got {:?}",
+                readable(subject),
+                readable(expected),
+                readable(actual)
+            ));
+        }
+    }
+}
+
+/// Prints all reports and fails if there are differences.
+fn finish(reports: &[Report]) {
+    let mut summary = String::new();
+    let mut total = 0;
+    for report in reports {
+        total += report.differences.len();
+        if report.differences.is_empty() && report.skipped == 0 {
+            continue;
+        }
+        writeln!(
+            summary,
+            "{}: {} compared, {} skipped, {} differences",
+            report.name,
+            report.compared,
+            report.skipped,
+            report.differences.len()
+        )
+        .expect("writing to a string works");
+        for difference in report.differences.iter().take(8) {
+            writeln!(summary, "    {difference}").expect("writing to a string works");
+        }
+    }
+    let compared: usize = reports.iter().map(|report| report.compared).sum();
+    println!("{summary}{compared} results compared, {total} differences");
+    assert_eq!(total, 0, "ferrolex differs from Lucene");
+}
+
+#[test]
+fn decodes_utf8_like_java() {
+    let Some(directory) = results_directory() else {
+        return;
+    };
+    let mut report = Report::new("utf8".to_owned());
+    for line in read_lines(&directory.join("primitives/utf8.tsv")) {
+        let bytes = unhex(&line[0]);
+        let decoded = Charset::Utf8.decode(&bytes).expect("UTF-8 has no errors");
+        let expected = String::from_utf8(unhex(&line[1])).expect("Java writes UTF-8");
+        report.compare(&line[0], &expected, &decoded);
+    }
+    finish(&[report]);
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|start| u8::from_str_radix(&text[start..start + 2], 16).expect("two digits"))
+        .collect()
+}
+
+#[test]
+fn matches_conditions_like_lucene() {
+    let Some(directory) = results_directory() else {
+        return;
+    };
+    let mut report = Report::new("conditions".to_owned());
+    for line in read_lines(&directory.join("primitives/conditions.tsv")) {
+        let kind = match line[0].as_str() {
+            "P" => AffixKind::Prefix,
+            _ => AffixKind::Suffix,
+        };
+        let subject = line[..3].join(" ");
+        let compiled = AffixCondition::compile(kind, &line[1], &line[2]);
+        let status = if compiled.is_ok() { "ok" } else { "error" };
+        report.compare(&subject, &line[3], status);
+        if let (Ok(condition), "ok") = (compiled, line[3].as_str()) {
+            for case in line[4..].chunks(2) {
+                let accepted = condition.accepts_stem(&to_chars(&case[0]));
+                let actual = u8::from(accepted).to_string();
+                report.compare(&format!("{subject} on {:?}", case[0]), &case[1], &actual);
+            }
+        }
+    }
+    finish(&[report]);
+}
+
+#[test]
+fn behaves_like_lucene_on_dictionaries() {
+    let Some(directory) = results_directory() else {
+        return;
+    };
+    let only = std::env::var("FERROLEX_LUCENE_PARITY_ONLY").ok();
+    let mut pairs = Vec::new();
+    for set in subdirectories(&directory) {
+        let expected = set.join("expected");
+        if expected.is_dir() {
+            for results in subdirectories(&expected) {
+                let name = file_name(&results);
+                if only.as_ref().is_none_or(|only| *only == name) {
+                    pairs.push((set.join("dictionaries").join(name), results));
+                }
+            }
+        }
+    }
+    assert!(!pairs.is_empty(), "there are no results to compare with");
+
+    // The suggestions of each dictionary are computed in parallel.
+    let reports: Vec<Report> = pairs
+        .iter()
+        .flat_map(|(files, results)| compare_dictionary(files, results))
+        .collect();
+    finish(&reports);
+}
+
+fn subdirectories(directory: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(directory).expect("the directory is readable");
+    let mut directories: Vec<PathBuf> = entries
+        .map(|entry| entry.expect("the entry is readable").path())
+        .filter(|path| path.is_dir())
+        .collect();
+    directories.sort_unstable();
+    directories
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .expect("the path has a name")
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn compare_dictionary(files: &Path, results: &Path) -> Vec<Report> {
+    let name = file_name(files);
+    let read = |extension: &str| {
+        let path = files.with_file_name(format!("{name}.{extension}"));
+        fs::read(&path).unwrap_or_else(|error| panic!("{} is readable: {error}", path.display()))
+    };
+    let (affix, words) = (read("aff"), read("dic"));
+
+    let mut status = Report::new(format!("{name} status"));
+    let mut used = None;
+    for line in read_lines(&results.join("status.tsv")) {
+        let options = if line[0] == "tolerant" || line[1] == "tolerant" {
+            ImportOptions::tolerant()
+        } else {
+            ImportOptions::default()
+        };
+        if line[0] == "used" {
+            used = Some(options);
+            continue;
+        }
+        let (actual, message) = match load(&affix, &[&words], options) {
+            Ok(_) => ("loaded", String::new()),
+            Err(error) => ("error", error.to_string()),
+        };
+        let subject = format!("{} ({message}; {:?})", line[0], line.get(2));
+        status.compare(&subject, &line[1], actual);
+    }
+    let Some(options) = used else {
+        return vec![status];
+    };
+    let Ok(dictionary) = import_with_options(&affix, &words, options) else {
+        return vec![status];
+    };
+    let mut reports = vec![status];
+    let comparisons: [(&str, Comparison); 8] = [
+        ("entries", compare_entries),
+        ("check", compare_checks),
+        ("explain", compare_explanations),
+        ("stems", compare_stems),
+        ("suggest", compare_suggestions),
+        ("forms", compare_forms),
+        ("compress", compare_compression),
+        ("fragments", compare_fragments),
+    ];
+    for (kind, compare) in comparisons {
+        let mut report = Report::new(format!("{name} {kind}"));
+        let file = if kind == "explain" { "check" } else { kind };
+        let lines = read_lines(&results.join(format!("{file}.tsv")));
+        let start = Instant::now();
+        compare(&dictionary, &lines, &mut report);
+        println!("{}: {:.1} s", report.name, start.elapsed().as_secs_f64());
+        reports.push(report);
+    }
+    reports
+}
+
+type Comparison = fn(&HunspellDictionary, &[Vec<String>], &mut Report);
+
+fn compare_entries(dictionary: &HunspellDictionary, lines: &[Vec<String>], report: &mut Report) {
+    let dictionary = &dictionary.dictionary;
+    let mut actual = Vec::new();
+    let Ok(()) = dictionary
+        .words
+        .process_words(1, usize::MAX, false, |entry| {
+            if entry.root.iter().any(|c| !(' '..='\u{ffff}').contains(c)) {
+                return Ok::<_, std::convert::Infallible>(());
+            }
+            let mut line: String = entry.root.iter().collect();
+            for form in entry.forms.iter() {
+                let flags = dictionary.flag_lookup.flags(form.entry_id);
+                let flags: Vec<String> = flags.iter().map(ToString::to_string).collect();
+                line.push('\t');
+                line.push_str(&flags.join(","));
+            }
+            if dictionary.words.has_custom_morph_data {
+                for form in entry.forms.iter() {
+                    line.push('\t');
+                    line.push_str(&dictionary.morph_data[form.morph_data_id as usize]);
+                }
+            }
+            actual.push(line);
+            Ok(())
+        });
+    report.compare(
+        "number of entries",
+        &lines.len().to_string(),
+        &actual.len().to_string(),
+    );
+    for (expected, actual) in lines.iter().zip(&actual) {
+        report.compare("entry", &expected.join("\t"), actual);
+    }
+}
+
+fn compare_checks(dictionary: &HunspellDictionary, lines: &[Vec<String>], report: &mut Report) {
+    for line in lines {
+        if line[1] == "timeout" {
+            report.skipped += 1;
+            continue;
+        }
+        let actual = u8::from(dictionary.contains(&line[0])).to_string();
+        report.compare(&line[0], &line[1], &actual);
+    }
+}
+
+/// Explanations have to agree with the check.
+fn compare_explanations(
+    dictionary: &HunspellDictionary,
+    lines: &[Vec<String>],
+    report: &mut Report,
+) {
+    for line in lines.iter().step_by(20) {
+        if line[1] == "timeout" {
+            continue;
+        }
+        let actual = match dictionary.explain(&line[0]) {
+            crate::Explanation::Accepted(pieces) => {
+                assert!(!pieces.is_empty(), "{} has no pieces", line[0]);
+                "1"
+            }
+            crate::Explanation::Rejected(_) => "0",
+        };
+        report.compare(&line[0], &line[1], actual);
+    }
+}
+
+fn compare_stems(dictionary: &HunspellDictionary, lines: &[Vec<String>], report: &mut Report) {
+    for line in lines {
+        report.compare(
+            &line[0],
+            &line[1],
+            &dictionary.stems(&line[0]).join(SEPARATOR),
+        );
+    }
+}
+
+fn compare_suggestions(
+    dictionary: &HunspellDictionary,
+    lines: &[Vec<String>],
+    report: &mut Report,
+) {
+    let results = in_parallel(lines, |line| {
+        if line[1] == "timeout" {
+            return None;
+        }
+        // The faster way to iterate over the entries must not make a difference.
+        let uncached = crate::suggester::Suggester::new(&dictionary.dictionary)
+            .suggest(&to_chars(&line[0]), None);
+        let cached = dictionary.suggest_within(&line[0], None);
+        Some([cached.words, uncached.words])
+    });
+    for (line, results) in lines.iter().zip(results) {
+        let Some(results) = results else {
+            report.skipped += 1;
+            continue;
+        };
+        for actual in results {
+            report.compare(&line[0], &line[2], &actual.join(SEPARATOR));
+        }
+    }
+}
+
+fn compare_forms(dictionary: &HunspellDictionary, lines: &[Vec<String>], report: &mut Report) {
+    let generator = WordFormGenerator::new(&dictionary.dictionary);
+    for line in lines {
+        let forms: Vec<String> = generator
+            .all_word_forms(&to_chars(&line[0]))
+            .iter()
+            .map(|form| form.word.iter().collect())
+            .collect();
+        report.compare(&line[0], &line[1], &forms.join(SEPARATOR));
+    }
+}
+
+fn compare_compression(
+    dictionary: &HunspellDictionary,
+    lines: &[Vec<String>],
+    report: &mut Report,
+) {
+    let generator = WordFormGenerator::new(&dictionary.dictionary);
+    let describe = |entries: &[DictionaryEntry]| {
+        let entries: Vec<String> = entries
+            .iter()
+            .map(|entry| format!("{}/{}", entry.stem, entry.flags))
+            .collect();
+        entries.join(SEPARATOR)
+    };
+    for line in lines {
+        let actual = match generator.compress(&list(&line[0]), &list(&line[1])) {
+            None => "none".to_owned(),
+            Some(suggestion) => [
+                "found",
+                &describe(&suggestion.to_edit),
+                &describe(&suggestion.to_add),
+                &suggestion.extra_generated.join(SEPARATOR),
+            ]
+            .join("\t"),
+        };
+        report.compare(&line[0], &line[2..].join("\t"), &actual);
+    }
+}
+
+fn compare_fragments(dictionary: &HunspellDictionary, lines: &[Vec<String>], report: &mut Report) {
+    for line in lines {
+        if line[1] == "timeout" {
+            report.skipped += 1;
+            continue;
+        }
+        let n = line[0].parse().expect("the length is a number");
+        let checker = NGramFragmentChecker::from_all_simple_words(n, &dictionary.dictionary);
+        let actual = checker.map_or("error".to_owned(), |checker| {
+            checker.hash_count().to_string()
+        });
+        report.compare(&line[0], &line[1], &actual);
+    }
+}

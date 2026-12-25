@@ -1,0 +1,571 @@
+// Licensed to the Apache Software Foundation (ASF) under one or more
+// contributor license agreements. See the NOTICE file distributed with
+// this work for additional information regarding copyright ownership.
+// The ASF licenses this file to You under the Apache License, Version 2.0
+// (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Modified by Sebastian Software GmbH: translated from Java to Rust from
+// lucene/analysis/common/src/java/org/apache/lucene/analysis/hunspell/Stemmer.java
+// at commit e9bf7d4ff571ccd9271c8c7d24943418f5c2ad52 (Lucene 10.6.1).
+
+//! Removal of affixes from words.
+
+use std::borrow::Cow;
+use std::ops::ControlFlow;
+
+use crate::affix_condition::AffixKind;
+use crate::affix_trie::AffixNode;
+use crate::chars::{is_lower, to_upper};
+use crate::dictionary::Dictionary;
+use crate::flags::Flag;
+use crate::word_case::WordCase;
+use crate::word_context::WordContext;
+
+/// The affixes that were removed from a word, at most three.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Affixes {
+    pub(crate) outer_prefix: Option<u32>,
+    pub(crate) inner_prefix: Option<u32>,
+    pub(crate) outer_suffix: Option<u32>,
+    pub(crate) inner_suffix: Option<u32>,
+}
+
+/// A dictionary entry that a word can be derived from.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FoundRoot<'w> {
+    /// The text of the dictionary entry.
+    pub(crate) stem: &'w [char],
+    pub(crate) entry_id: u32,
+    pub(crate) morph_data_id: u32,
+    pub(crate) affixes: Affixes,
+}
+
+/// A word that remains after removing affixes and may be a dictionary entry.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StemCandidate<'w> {
+    pub(crate) word: &'w [char],
+    /// The affix that was removed last.
+    pub(crate) last_affix: u32,
+    pub(crate) affixes: Affixes,
+}
+
+/// Receives the roots of a word and decides whether the search goes on.
+pub(crate) type RootProcessor<'p> = dyn FnMut(&FoundRoot<'_>) -> ControlFlow<()> + 'p;
+
+/// Receives the words that remain after removing affixes.
+pub(crate) type CandidateProcessor<'p> = dyn FnMut(&StemCandidate<'_>) -> ControlFlow<()> + 'p;
+
+/// Receives the case variants of a word. The case is missing for guesses about "ß".
+pub(crate) type VariantProcessor<'p, B> =
+    dyn FnMut(&[char], Option<WordCase>) -> ControlFlow<B> + 'p;
+
+/// Uses the affix rules declared in the [`Dictionary`] to find the stems of a word.
+/// It conforms to the algorithm in Hunspell, including recursive suffix stripping.
+#[derive(Clone, Copy)]
+pub(crate) struct Stemmer<'d> {
+    dictionary: &'d Dictionary,
+}
+
+impl<'d> Stemmer<'d> {
+    pub(crate) fn new(dictionary: &'d Dictionary) -> Self {
+        Self { dictionary }
+    }
+
+    /// Finds the stems of a word, including those of its case variants.
+    pub(crate) fn stem(self, word: &[char]) -> Vec<Vec<char>> {
+        let mut stems = Vec::new();
+        self.analyze(word, &mut |root| {
+            stems.push(self.output_stem(root));
+        });
+        stems
+    }
+
+    pub(crate) fn analyze(self, word: &[char], processor: &mut dyn FnMut(&FoundRoot<'_>)) {
+        let word = if self.dictionary.needs_input_cleaning(word) {
+            Cow::Owned(self.dictionary.clean_input(word))
+        } else {
+            Cow::Borrowed(word)
+        };
+        if word.is_empty() {
+            return;
+        }
+        let mut process = |word: &[char]| {
+            self.find_roots(word, WordContext::SimpleWord, &mut |root| {
+                processor(root);
+                ControlFlow::Continue(())
+            })
+        };
+        // Neither call can be interrupted by the processor, but a flag may forbid
+        // the word.
+        if process(&word).is_break() {
+            return;
+        }
+        let word_case = self.case_of(&word);
+        if matches!(word_case, WordCase::Upper | WordCase::Title) {
+            let _: ControlFlow<()> =
+                self.vary_case(&word, word_case, &mut |variant, _| process(variant));
+        }
+    }
+
+    /// Calls the processor for the case variants of a word that Hunspell tries,
+    /// together with the original case, unless the variant is a guess about "ß".
+    pub(crate) fn vary_case<B>(
+        self,
+        word: &[char],
+        word_case: WordCase,
+        processor: &mut VariantProcessor<'_, B>,
+    ) -> ControlFlow<B> {
+        let mut base = Cow::Borrowed(word);
+        if word_case == WordCase::Upper {
+            let title = self.fold_title(word);
+            if let Some(apostrophe) = capitalize_after_apostrophe(&title) {
+                processor(&apostrophe, Some(word_case))?;
+            }
+            processor(&title, Some(word_case))?;
+            if self.dictionary.check_sharp_s {
+                vary_sharp_s(&title, processor)?;
+            }
+            base = Cow::Owned(title);
+        }
+        if self.dictionary.is_dot_i_case_change_disallowed(word) {
+            return ControlFlow::Continue(());
+        }
+        let mut lower = base.into_owned();
+        lower[0] = self.dictionary.case_fold(lower[0]);
+        processor(&lower, Some(word_case))?;
+        if word_case == WordCase::Upper && self.dictionary.check_sharp_s {
+            vary_sharp_s(&lower, processor)?;
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// The case of a word if variants of it should be tried, otherwise
+    /// [`WordCase::Mixed`].
+    pub(crate) fn case_of(self, word: &[char]) -> WordCase {
+        if self.dictionary.ignore_case || word.first().is_none_or(|&c| is_lower(c)) {
+            WordCase::Mixed
+        } else {
+            WordCase::of(word)
+        }
+    }
+
+    fn fold_title(self, word: &[char]) -> Vec<char> {
+        let mut title = word.to_vec();
+        for c in &mut title[1..] {
+            *c = self.dictionary.case_fold(*c);
+        }
+        title
+    }
+
+    /// Finds the dictionary entries that the word can be derived from. The processor
+    /// can stop the search. So does a root that must not occur in a compound.
+    pub(crate) fn find_roots(
+        self,
+        word: &[char],
+        context: WordContext,
+        processor: &mut RootProcessor<'_>,
+    ) -> ControlFlow<()> {
+        let dictionary = self.dictionary;
+        for form in dictionary
+            .lookup_word(word)
+            .into_iter()
+            .flat_map(crate::word_storage::Forms::iter)
+        {
+            // We cannot add this form, it is a pseudo stem requiring an affix.
+            if dictionary.has_flag(form.entry_id, dictionary.need_affix) {
+                continue;
+            }
+            if matches!(
+                context,
+                WordContext::CompoundBegin | WordContext::CompoundMiddle
+            ) && dictionary.has_flag(form.entry_id, dictionary.compound_forbid)
+            {
+                return ControlFlow::Break(());
+            }
+            if self.is_root_compatible(context, None, form.entry_id) {
+                processor(&FoundRoot {
+                    stem: word,
+                    entry_id: form.entry_id,
+                    morph_data_id: form.morph_data_id,
+                    affixes: Affixes::default(),
+                })?;
+            }
+        }
+        self.remove_affixes(word, context, true, Affixes::default(), &mut |candidate| {
+            self.check_candidate(candidate, context, processor)
+        })
+    }
+
+    fn check_candidate(
+        self,
+        candidate: &StemCandidate<'_>,
+        context: WordContext,
+        processor: &mut RootProcessor<'_>,
+    ) -> ControlFlow<()> {
+        let dictionary = self.dictionary;
+        let Some(forms) = dictionary.lookup_word(candidate.word) else {
+            return ControlFlow::Continue(());
+        };
+        let Affixes {
+            outer_prefix,
+            inner_prefix,
+            ..
+        } = candidate.affixes;
+        let flag = dictionary.affix(candidate.last_affix).flag;
+        let last_affix = Some(candidate.last_affix);
+        for form in forms.iter() {
+            if !dictionary.has_flag(form.entry_id, flag)
+                && !dictionary.is_flag_appended_by_affix(inner_prefix.or(outer_prefix), flag)
+            {
+                continue;
+            }
+            if let (Some(prefix), None) = (outer_prefix, inner_prefix) {
+                let prefix_flag = dictionary.affix(prefix).flag;
+                if !dictionary.has_flag(form.entry_id, prefix_flag)
+                    && !dictionary.is_flag_appended_by_affix(last_affix, prefix_flag)
+                {
+                    continue;
+                }
+            }
+            if self.is_root_compatible(context, last_affix, form.entry_id) {
+                processor(&FoundRoot {
+                    stem: candidate.word,
+                    entry_id: form.entry_id,
+                    morph_data_id: form.morph_data_id,
+                    affixes: candidate.affixes,
+                })?;
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// The stem to present for a root, which morphological data and output
+    /// conversion can change.
+    fn output_stem(self, root: &FoundRoot<'_>) -> Vec<char> {
+        let exception = self.stem_exception(root.morph_data_id);
+        let stem = exception.map_or_else(|| root.stem.to_vec(), |stem| stem.chars().collect());
+        match &self.dictionary.oconv {
+            Some(oconv) => oconv.apply_mappings(&stem),
+            None => stem,
+        }
+    }
+
+    fn stem_exception(self, morph_data_id: u32) -> Option<&'d str> {
+        if morph_data_id == 0 {
+            return None;
+        }
+        let data = &self.dictionary.morph_data[morph_data_id as usize];
+        let start = if data.starts_with("st:") {
+            0
+        } else {
+            data.find(" st:")?
+        };
+        // Like Lucene, this keeps the colon if "st:" is not the first field.
+        let stem = &data[start + "st:".len()..];
+        Some(stem.split(' ').next().unwrap_or(stem))
+    }
+
+    /// Removes affixes from the word. It is called recursively when applying affixes
+    /// one by one; `affixes` are those that were already removed.
+    pub(crate) fn remove_affixes(
+        self,
+        word: &[char],
+        context: WordContext,
+        do_prefix: bool,
+        affixes: Affixes,
+        processor: &mut CandidateProcessor<'_>,
+    ) -> ControlFlow<()> {
+        let dictionary = self.dictionary;
+        if do_prefix {
+            let trie = &dictionary.prefixes;
+            let mut node = AffixNode::ROOT;
+            let limit = word.len() + usize::from(dictionary.full_strip);
+            for length in 0..limit {
+                if length > 0 {
+                    let Some(next) = trie.next(node, word[length - 1]) else {
+                        break;
+                    };
+                    node = next;
+                }
+                for &prefix in trie.affixes(node) {
+                    if Some(prefix) == affixes.outer_prefix
+                        || !self.is_affix_compatible(prefix, AffixKind::Prefix, affixes, context)
+                    {
+                        continue;
+                    }
+                    if let Some(stem) = self.strip_affix(&word[length..], prefix, AffixKind::Prefix)
+                    {
+                        self.apply_affix(
+                            &stem,
+                            context,
+                            prefix,
+                            AffixKind::Prefix,
+                            affixes,
+                            processor,
+                        )?;
+                    }
+                }
+            }
+        }
+
+        let trie = &dictionary.suffixes;
+        let mut node = AffixNode::ROOT;
+        let limit = usize::from(!dictionary.full_strip);
+        for length in (limit..=word.len()).rev() {
+            if length < word.len() {
+                let Some(next) = trie.next(node, word[length]) else {
+                    break;
+                };
+                node = next;
+            }
+            for &suffix in trie.affixes(node) {
+                if Some(suffix) == affixes.outer_suffix
+                    || !self.is_affix_compatible(suffix, AffixKind::Suffix, affixes, context)
+                {
+                    continue;
+                }
+                if let Some(stem) = self.strip_affix(&word[..length], suffix, AffixKind::Suffix) {
+                    self.apply_affix(
+                        &stem,
+                        context,
+                        suffix,
+                        AffixKind::Suffix,
+                        affixes,
+                        processor,
+                    )?;
+                }
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// Adds the strip text to a word without the affix, or returns `None` if the
+    /// condition of the affix is not met.
+    fn strip_affix(self, stem: &[char], affix: u32, kind: AffixKind) -> Option<Cow<'_, [char]>> {
+        let affix = self.dictionary.affix(affix);
+        let strip = self.dictionary.strip(affix);
+        if strip.is_empty() && stem.is_empty() {
+            return None;
+        }
+        if self
+            .dictionary
+            .condition(affix)
+            .is_some_and(|condition| !condition.accepts_stem(stem))
+        {
+            return None;
+        }
+        if strip.is_empty() {
+            return Some(Cow::Borrowed(stem));
+        }
+        Some(Cow::Owned(match kind {
+            AffixKind::Prefix => [strip, stem].concat(),
+            AffixKind::Suffix => [stem, strip].concat(),
+        }))
+    }
+
+    fn is_affix_compatible(
+        self,
+        affix: u32,
+        kind: AffixKind,
+        affixes: Affixes,
+        context: WordContext,
+    ) -> bool {
+        let dictionary = self.dictionary;
+        let affix = dictionary.affix(affix);
+        let has_flag = |flag: Flag| dictionary.has_flag(u32::from(affix.append), flag);
+        let is_prefix = kind == AffixKind::Prefix;
+        let previous_was_prefix = affixes.outer_suffix.is_none() && affixes.outer_prefix.is_some();
+        if context.is_compound() {
+            if !is_prefix && has_flag(dictionary.compound_forbid) {
+                return false;
+            }
+            if !context.is_affix_allowed_without_special_permit(is_prefix)
+                && !has_flag(dictionary.compound_permit)
+            {
+                return false;
+            }
+            if context == WordContext::CompoundEnd
+                && !is_prefix
+                && !previous_was_prefix
+                && has_flag(dictionary.only_in_compound)
+            {
+                return false;
+            }
+        } else if has_flag(dictionary.only_in_compound) {
+            return false;
+        }
+
+        match (affixes.outer_prefix, affixes.outer_suffix) {
+            (None, None) => true,
+            _ if !affix.is_cross_product => false,
+            // Cross-check the incoming continuation class (the flag of the previous
+            // affix) against this affix's flags.
+            (_, Some(suffix)) => has_flag(dictionary.affix(suffix).flag),
+            (Some(_), None) => true,
+        }
+    }
+
+    /// Continues with a word from which `affix` was removed.
+    fn apply_affix(
+        self,
+        word: &[char],
+        context: WordContext,
+        affix: u32,
+        kind: AffixKind,
+        previous: Affixes,
+        processor: &mut CandidateProcessor<'_>,
+    ) -> ControlFlow<()> {
+        let dictionary = self.dictionary;
+        let mut affixes = previous;
+        match kind {
+            AffixKind::Prefix if affixes.outer_prefix.is_none() => {
+                affixes.outer_prefix = Some(affix);
+            }
+            AffixKind::Prefix => affixes.inner_prefix = Some(affix),
+            AffixKind::Suffix if affixes.outer_suffix.is_none() => {
+                affixes.outer_suffix = Some(affix);
+            }
+            AffixKind::Suffix => affixes.inner_suffix = Some(affix),
+        }
+        if !self.needs_another_affix(affix, kind, previous) {
+            processor(&StemCandidate {
+                word,
+                last_affix: affix,
+                affixes,
+            })?;
+        }
+        if affixes.inner_suffix.is_some() {
+            return ControlFlow::Continue(());
+        }
+
+        let count = usize::from(affixes.outer_suffix.is_some())
+            + usize::from(affixes.outer_prefix.is_some())
+            + usize::from(affixes.inner_prefix.is_some());
+        let affix = dictionary.affix(affix);
+        if !affix.is_cross_product || count > 2 {
+            return ControlFlow::Continue(());
+        }
+        let is_prefix = kind == AffixKind::Prefix;
+        let is_second_stage_suffix = !is_prefix
+            && !dictionary.complex_prefixes
+            && dictionary.is_second_stage(AffixKind::Suffix, affix.flag);
+        let do_prefix = if count == 1 {
+            if is_prefix {
+                // We took away the first prefix. With COMPLEXPREFIXES, combine it
+                // with a second prefix and another suffix, otherwise only with a
+                // suffix.
+                dictionary.complex_prefixes
+                    && dictionary.is_second_stage(AffixKind::Prefix, affix.flag)
+            } else if is_second_stage_suffix {
+                // We took away a suffix, so combine it with another suffix. With
+                // COMPLEXPREFIXES, only one suffix is allowed.
+                false
+            } else {
+                return ControlFlow::Continue(());
+            }
+        } else if is_prefix && dictionary.complex_prefixes {
+            // We took away the second prefix: go look for another suffix.
+            true
+        } else if is_second_stage_suffix {
+            // We took away a prefix, then a suffix: go look for another suffix.
+            false
+        } else {
+            return ControlFlow::Continue(());
+        };
+        self.remove_affixes(word, context, do_prefix, affixes, processor)
+    }
+
+    fn is_root_compatible(
+        self,
+        context: WordContext,
+        last_affix: Option<u32>,
+        entry_id: u32,
+    ) -> bool {
+        let dictionary = self.dictionary;
+        let has_flag = |flag: Flag| {
+            dictionary.has_flag(entry_id, flag)
+                || dictionary.is_flag_appended_by_affix(last_affix, flag)
+        };
+        match context {
+            WordContext::SimpleWord => !dictionary.has_flag(entry_id, dictionary.only_in_compound),
+            WordContext::CompoundRuleEnd => true,
+            _ => has_flag(context.required_flag(dictionary)) || has_flag(dictionary.compound_flag),
+        }
+    }
+
+    fn needs_another_affix(self, affix: u32, kind: AffixKind, previous: Affixes) -> bool {
+        let dictionary = self.dictionary;
+        let has_flag = |affix, flag| dictionary.is_flag_appended_by_affix(affix, flag);
+        let prefix = previous.inner_prefix.or(previous.outer_prefix);
+        // If circumfix was previously set by a prefix, we must check this suffix to
+        // ensure it has it, and vice versa.
+        if kind == AffixKind::Suffix
+            && has_flag(prefix, dictionary.circumfix) != has_flag(Some(affix), dictionary.circumfix)
+        {
+            return true;
+        }
+        if has_flag(Some(affix), dictionary.need_affix) {
+            let previous_affix = previous.outer_suffix.or(prefix);
+            return kind == AffixKind::Prefix
+                || previous_affix.is_none()
+                || has_flag(previous_affix, dictionary.need_affix);
+        }
+        false
+    }
+}
+
+/// Special prefix handling for Catalan, French, and Italian, where prefixes are
+/// separated by an apostrophe (SANT'ELIA -> Sant'+Elia).
+fn capitalize_after_apostrophe(word: &[char]) -> Option<Vec<char>> {
+    (1..word.len().saturating_sub(1))
+        .filter(|&index| word[index] == '\'')
+        .find_map(|index| {
+            let next = word[index + 1];
+            let upper = to_upper(next);
+            (upper != next).then(|| {
+                let mut copy = word.to_vec();
+                copy[index + 1] = to_upper(upper);
+                copy
+            })
+        })
+}
+
+/// Tries to replace "ss" by "ß" in all combinations.
+fn vary_sharp_s<B>(word: &[char], processor: &mut VariantProcessor<'_, B>) -> ControlFlow<B> {
+    for variant in replace_ss(word, 0).unwrap_or_default() {
+        if variant != word {
+            processor(&variant, None)?;
+        }
+    }
+    ControlFlow::Continue(())
+}
+
+fn replace_ss(word: &[char], depth: usize) -> Option<Vec<Vec<char>>> {
+    if depth > 5 {
+        // Cut off too large enumerations.
+        return Some(vec![word.to_vec()]);
+    }
+    let ss = word.windows(2).position(|pair| pair == ['s', 's'])?;
+    let (prefix, tail) = (&word[..ss], &word[ss + 2..]);
+    let tails = replace_ss(tail, depth + 1).unwrap_or_else(|| vec![tail.to_vec()]);
+    Some(
+        tails
+            .iter()
+            .flat_map(|tail| {
+                [
+                    [prefix, &['s', 's'], tail].concat(),
+                    [prefix, &['ß'], tail].concat(),
+                ]
+            })
+            .collect(),
+    )
+}

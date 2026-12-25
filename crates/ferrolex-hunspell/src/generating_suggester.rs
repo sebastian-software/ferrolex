@@ -1,0 +1,473 @@
+// Licensed to the Apache Software Foundation (ASF) under one or more
+// contributor license agreements. See the NOTICE file distributed with
+// this work for additional information regarding copyright ownership.
+// The ASF licenses this file to You under the Apache License, Version 2.0
+// (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Modified by Sebastian Software GmbH: translated from Java to Rust from
+// lucene/analysis/common/src/java/org/apache/lucene/analysis/hunspell/GeneratingSuggester.java
+// at commit e9bf7d4ff571ccd9271c8c7d24943418f5c2ad52 (Lucene 10.6.1).
+
+//! Suggestions from similar dictionary entries.
+
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
+
+use crate::affix_condition::AffixKind;
+use crate::affix_trie::AffixNode;
+use crate::chars::is_upper;
+use crate::dictionary::Dictionary;
+use crate::flags::Flag;
+use crate::hunspell::{Checked, Hunspell, find};
+use crate::priority_queue::PriorityQueue;
+use crate::suggestible_entry_cache::SuggestibleEntryCache;
+use crate::suggestion::Suggestions;
+use crate::trigram_scorer::TrigramScorer;
+use crate::word_case::WordCase;
+use crate::word_storage::{Forms, common_prefix};
+
+const MAX_ROOTS: usize = 100;
+const MAX_WORDS: usize = 100;
+const MAX_GUESSES: usize = 200;
+const MAX_ROOT_LENGTH_DIFF: usize = 4;
+
+/// Traverses the entire dictionary and applies affix rules to check if those yield
+/// correct suggestions similar enough to the given misspelled word.
+pub(crate) struct GeneratingSuggester<'s> {
+    dictionary: &'s Dictionary,
+    speller: &'s Hunspell<'s>,
+    entry_cache: Option<&'s SuggestibleEntryCache>,
+}
+
+/// A word with a score. Better scores come first, then smaller words.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Weighted {
+    score: i32,
+    word: Vec<char>,
+}
+
+impl Weighted {
+    /// Whether this ranks before another word with the given score.
+    fn is_better(&self, score: i32, word: &[char]) -> bool {
+        self.score > score || self.score == score && *self.word < *word
+    }
+}
+
+impl Ord for Weighted {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .score
+            .cmp(&self.score)
+            .then_with(|| self.word.cmp(&other.word))
+    }
+}
+
+impl PartialOrd for Weighted {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone, Debug)]
+struct WeightedRoot {
+    weighted: Weighted,
+    entry_id: u32,
+}
+
+impl<'s> GeneratingSuggester<'s> {
+    pub(crate) fn new(
+        speller: &'s Hunspell<'s>,
+        entry_cache: Option<&'s SuggestibleEntryCache>,
+    ) -> Self {
+        Self {
+            dictionary: speller.dictionary,
+            speller,
+            entry_cache,
+        }
+    }
+
+    /// Finds suggestions for a lower-case word.
+    pub(crate) fn suggest(
+        &self,
+        word: &[char],
+        original_case: WordCase,
+        previous: &Suggestions,
+    ) -> Checked<Vec<Vec<char>>> {
+        let roots = self.find_similar_dictionary_entries(word, original_case)?;
+        let expanded = self.expand_roots(word, &roots);
+        let by_similarity = self.rank_by_similarity(word, expanded);
+        self.most_relevant_suggestions(by_similarity, previous)
+    }
+
+    fn find_similar_dictionary_entries(
+        &self,
+        word: &[char],
+        original_case: WordCase,
+    ) -> Checked<Vec<WeightedRoot>> {
+        let dictionary = self.dictionary;
+        // The worst element comes first.
+        let mut roots =
+            PriorityQueue::new(|a: &WeightedRoot, b: &WeightedRoot| a.weighted > b.weighted);
+        let ignore_title_case =
+            original_case == WordCase::Lower && !dictionary.has_language(&["de"]);
+        let scorer = TrigramScorer::new(word);
+        let form_step = dictionary.form_step();
+        let mut process = |root: &[char], is_title_case: bool, score: i32, forms: Forms<'_>| {
+            if ignore_title_case && is_title_case || score == 0 {
+                // No common characters at all, do not suggest this root.
+                return Ok(());
+            }
+            let score = score + to_i32(common_prefix(word, root))
+                - longer_worse_penalty(word.len(), root.len());
+            if roots.len() == MAX_ROOTS
+                && roots
+                    .peek()
+                    .is_some_and(|worst| worst.weighted.is_better(score, root))
+            {
+                return Ok(());
+            }
+            self.speller.check_time()?;
+            // With morphological data, Lucene looks at every second homonym only.
+            for form in forms.iter().step_by(form_step) {
+                roots.push(WeightedRoot {
+                    weighted: Weighted {
+                        score,
+                        word: root.to_vec(),
+                    },
+                    entry_id: form.entry_id,
+                });
+                if roots.len() > MAX_ROOTS {
+                    roots.pop();
+                }
+            }
+            Ok(())
+        };
+
+        let min_length = word.len().saturating_sub(MAX_ROOT_LENGTH_DIFF).max(1);
+        let max_length = word.len() + MAX_ROOT_LENGTH_DIFF;
+        if let Some(cache) = self.entry_cache {
+            cache.process_words(dictionary, min_length, max_length, |entry| {
+                let score = scorer.score(entry.lower_case_root.iter().copied());
+                process(entry.root, entry.has_title_case, score, entry.forms)
+            })?;
+        } else {
+            dictionary
+                .words
+                .process_words(min_length, max_length, true, |entry| {
+                    let is_title_case = ignore_title_case
+                        && is_upper(entry.root[0])
+                        && WordCase::of(entry.root) == WordCase::Title;
+                    let lower = entry.root.iter().map(|&c| dictionary.case_fold(c));
+                    process(entry.root, is_title_case, scorer.score(lower), entry.forms)
+                })?;
+        }
+        let mut roots = roots.into_vec();
+        roots.sort_by(|a, b| a.weighted.cmp(&b.weighted));
+        Ok(roots)
+    }
+
+    fn expand_roots(&self, misspelled: &[char], roots: &[WeightedRoot]) -> Vec<Weighted> {
+        let threshold = calculate_threshold(misspelled);
+        let mut expanded = BTreeSet::new();
+        for root in roots {
+            for guess in self.expand_root(&root.weighted.word, root.entry_id, misspelled) {
+                let lower = self.dictionary.to_lower_case(&guess);
+                let score = any_mismatch_ngram(misspelled.len(), misspelled, &lower, false)
+                    + to_i32(common_prefix(misspelled, &guess));
+                if score > threshold {
+                    expanded.insert(Weighted { score, word: guess });
+                }
+            }
+        }
+        expanded.into_iter().take(MAX_GUESSES).collect()
+    }
+
+    /// Applies the affixes to a root that also occur in the misspelled word.
+    fn expand_root(&self, root: &[char], entry_id: u32, misspelled: &[char]) -> Vec<Vec<char>> {
+        let dictionary = self.dictionary;
+        let mut cross_products = Vec::new();
+        let mut result = OrderedWords::default();
+        if !dictionary.has_flag(entry_id, dictionary.need_affix) {
+            result.add(root.to_vec());
+        }
+
+        self.process_affixes(AffixKind::Suffix, misspelled, |suffix_length, suffix| {
+            let Some(stem_length) = root.len().checked_sub(self.strip_length(suffix)) else {
+                return;
+            };
+            let stem = &root[..stem_length];
+            if !self.has_compatible_flags(entry_id, suffix) || !self.accepts_stem(suffix, stem) {
+                return;
+            }
+            let suffix_text = &misspelled[misspelled.len() - suffix_length..];
+            let with_suffix = [stem, suffix_text].concat();
+            if dictionary.affix(suffix).is_cross_product {
+                cross_products.push(with_suffix.clone());
+            }
+            result.add(with_suffix);
+        });
+
+        // Cross-product prefixes.
+        self.process_affixes(AffixKind::Prefix, misspelled, |prefix_length, prefix| {
+            let affix = dictionary.affix(prefix);
+            if !dictionary.has_flag(entry_id, affix.flag) || !affix.is_cross_product {
+                return;
+            }
+            for suffixed in &cross_products {
+                if let Some(stem) = suffixed.get(self.strip_length(prefix)..)
+                    && self.accepts_stem(prefix, stem)
+                {
+                    result.add([&misspelled[..prefix_length], stem].concat());
+                }
+            }
+        });
+
+        // Pure prefixes.
+        self.process_affixes(AffixKind::Prefix, misspelled, |prefix_length, prefix| {
+            if let Some(stem) = root.get(self.strip_length(prefix)..)
+                && self.has_compatible_flags(entry_id, prefix)
+                && self.accepts_stem(prefix, stem)
+            {
+                result.add([&misspelled[..prefix_length], stem].concat());
+            }
+        });
+
+        result.words.truncate(MAX_WORDS);
+        result.words
+    }
+
+    /// Calls the processor for all affixes at the start or end of the word.
+    fn process_affixes(
+        &self,
+        kind: AffixKind,
+        word: &[char],
+        mut processor: impl FnMut(usize, u32),
+    ) {
+        let trie = self.dictionary.affix_trie(kind);
+        let mut node = AffixNode::ROOT;
+        for length in 0..=word.len() {
+            if length > 0 {
+                let c = match kind {
+                    AffixKind::Prefix => word[length - 1],
+                    AffixKind::Suffix => word[word.len() - length],
+                };
+                let Some(next) = trie.next(node, c) else {
+                    return;
+                };
+                node = next;
+            }
+            for &affix in trie.affixes(node) {
+                processor(length, affix);
+            }
+        }
+    }
+
+    fn has_compatible_flags(&self, entry_id: u32, affix: u32) -> bool {
+        let dictionary = self.dictionary;
+        let affix = dictionary.affix(affix);
+        let has_flag = |flag: Flag| dictionary.has_flag(u32::from(affix.append), flag);
+        dictionary.has_flag(entry_id, affix.flag)
+            && !has_flag(dictionary.need_affix)
+            && !has_flag(dictionary.circumfix)
+            && !has_flag(dictionary.only_in_compound)
+    }
+
+    fn accepts_stem(&self, affix: u32, stem: &[char]) -> bool {
+        self.dictionary
+            .condition(self.dictionary.affix(affix))
+            .is_none_or(|condition| condition.accepts_stem(stem))
+    }
+
+    fn strip_length(&self, affix: u32) -> usize {
+        self.dictionary.strip(self.dictionary.affix(affix)).len()
+    }
+
+    fn rank_by_similarity(&self, word: &[char], expanded: Vec<Weighted>) -> BTreeSet<Weighted> {
+        let factor = (10.0 - f64::from(self.dictionary.max_diff)) / 5.0;
+        let mut by_similarity = BTreeSet::new();
+        for Weighted { score, word: guess } in expanded {
+            let lower = self.dictionary.to_lower_case(&guess);
+            if lower == word {
+                by_similarity.insert(Weighted {
+                    score: score + 2000,
+                    word: guess,
+                });
+                break;
+            }
+            let re = any_mismatch_ngram(2, word, &lower, true)
+                + any_mismatch_ngram(2, &lower, word, true);
+            let is_different = f64::from(re) < f64::from(to_i32(word.len() + lower.len())) * factor;
+            let score = 2 * longest_common_subsequence(word, &lower)
+                - to_i32(word.len().abs_diff(lower.len()))
+                + common_character_position_score(word, &lower)
+                + to_i32(common_prefix(word, &lower))
+                + any_mismatch_ngram(4, word, &lower, false)
+                + re
+                + if is_different { -1000 } else { 0 };
+            by_similarity.insert(Weighted { score, word: guess });
+        }
+        by_similarity
+    }
+
+    fn most_relevant_suggestions(
+        &self,
+        by_similarity: BTreeSet<Weighted>,
+        previous: &Suggestions,
+    ) -> Checked<Vec<Vec<char>>> {
+        let mut result: Vec<Vec<char>> = Vec::new();
+        let mut has_excellent = false;
+        for Weighted { score, word } in by_similarity {
+            if score > 1000 {
+                has_excellent = true;
+            } else if has_excellent {
+                // Leave only excellent suggestions, if any.
+                break;
+            }
+            let is_bad = score < -100;
+            // Keep the best n-gram suggestions, unless in ONLYMAXDIFF mode.
+            if is_bad && (!result.is_empty() || self.dictionary.only_max_diff) {
+                break;
+            }
+            let contains = |other: &[char]| find(&word, other, 0).is_some();
+            if !previous.iter().any(|suggestion| contains(&suggestion.raw))
+                && !result.iter().any(|other| contains(other))
+                && self.speller.check_word(&word)?
+            {
+                result.push(word);
+                if to_i32(result.len()) >= self.dictionary.max_ngram_suggestions {
+                    break;
+                }
+            }
+            if is_bad {
+                break;
+            }
+        }
+        Ok(result)
+    }
+}
+
+/// Words in insertion order without duplicates.
+#[derive(Default)]
+struct OrderedWords {
+    words: Vec<Vec<char>>,
+}
+
+impl OrderedWords {
+    fn add(&mut self, word: Vec<char>) {
+        if !self.words.contains(&word) {
+            self.words.push(word);
+        }
+    }
+}
+
+fn to_i32(value: usize) -> i32 {
+    i32::try_from(value).unwrap_or(i32::MAX)
+}
+
+/// Finds a minimum threshold for a passable suggestion: mangles the original word in
+/// three different ways and scores the results.
+fn calculate_threshold(word: &[char]) -> i32 {
+    let sum: i32 = (1..4)
+        .map(|start| {
+            let mut mangled = word.to_vec();
+            for c in mangled.iter_mut().skip(start).step_by(4) {
+                *c = '*';
+            }
+            any_mismatch_ngram(word.len(), word, &mangled, false)
+        })
+        .sum();
+    sum / 3 - 1
+}
+
+/// Generates an n-gram score comparing two words.
+pub(crate) fn ngram_score(n: usize, first: &[char], second: &[char], weighted: bool) -> i32 {
+    let length = first.len();
+    let mut score = 0;
+    // Where to look for the substring that starts at each position, or `None` if a
+    // shorter one was not found.
+    let mut last_starts = vec![Some(0); length];
+    for size in 1..=n.min(length) {
+        let mut found = 0;
+        for start in 0..=length - size {
+            if let Some(from) = last_starts[start] {
+                last_starts[start] = index_of(second, from, &first[start..start + size]);
+                if last_starts[start].is_some() {
+                    found += 1;
+                    continue;
+                }
+            }
+            if weighted {
+                found -= 1;
+                if start == 0 || start == length - size {
+                    // Side weight.
+                    found -= 1;
+                }
+            }
+        }
+        score += found;
+        if found < 2 && !weighted {
+            break;
+        }
+    }
+    score
+}
+
+fn index_of(word: &[char], from: usize, text: &[char]) -> Option<usize> {
+    word.get(from..)?
+        .windows(text.len())
+        .position(|window| window == text)
+        .map(|position| from + position)
+}
+
+/// The `NGRAM_LONGER_WORSE` flag in Hunspell.
+fn longer_worse_penalty(first: usize, second: usize) -> i32 {
+    to_i32(second.saturating_sub(first).saturating_sub(2))
+}
+
+/// The `NGRAM_ANY_MISMATCH` flag in Hunspell.
+fn any_mismatch_ngram(n: usize, first: &[char], second: &[char], weighted: bool) -> i32 {
+    let penalty = second.len().abs_diff(first.len()).saturating_sub(2);
+    ngram_score(n, first, second, weighted) - to_i32(penalty)
+}
+
+fn longest_common_subsequence(first: &[char], second: &[char]) -> i32 {
+    let mut lengths = vec![0; second.len() + 1];
+    for a in first {
+        let mut previous = 0;
+        for (index, b) in second.iter().enumerate() {
+            let current = lengths[index + 1];
+            lengths[index + 1] = if a == b {
+                previous + 1
+            } else {
+                current.max(lengths[index])
+            };
+            previous = current;
+        }
+    }
+    lengths[second.len()]
+}
+
+fn common_character_position_score(first: &[char], second: &[char]) -> i32 {
+    let differences: Vec<usize> = first
+        .iter()
+        .zip(second)
+        .enumerate()
+        .filter(|(_, (a, b))| a != b)
+        .map(|(index, _)| index)
+        .collect();
+    let has_common = differences.len() < first.len().min(second.len());
+    let is_swap = match differences[..] {
+        [i, j] => first.len() == second.len() && first[i] == second[j] && first[j] == second[i],
+        _ => false,
+    };
+    i32::from(has_common) + if is_swap { 10 } else { 0 }
+}

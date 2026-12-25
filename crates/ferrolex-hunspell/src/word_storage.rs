@@ -1,0 +1,468 @@
+// Licensed to the Apache Software Foundation (ASF) under one or more
+// contributor license agreements. See the NOTICE file distributed with
+// this work for additional information regarding copyright ownership.
+// The ASF licenses this file to You under the Apache License, Version 2.0
+// (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Modified by Sebastian Software GmbH: translated from Java to Rust from
+// lucene/analysis/common/src/java/org/apache/lucene/analysis/hunspell/WordStorage.java
+// at commit e9bf7d4ff571ccd9271c8c7d24943418f5c2ad52 (Lucene 10.6.1).
+
+//! Memory-efficient storage of the dictionary entries.
+
+use crate::flag_enumerator::FlagEnumerator;
+use crate::flags::{Flag, HIDDEN_FLAG};
+
+const OFFSET_BITS: u32 = 25;
+const OFFSET_MASK: u32 = (1 << OFFSET_BITS) - 1;
+const COLLISION_MASK: u32 = 0x40;
+const SUGGESTIBLE_MASK: u32 = 0x20;
+const MAX_STORED_LENGTH: u32 = SUGGESTIBLE_MASK - 1;
+const MAX_COLLISIONS: u8 = 20;
+
+/// A data structure for memory-efficient word storage and fast lookup and
+/// enumeration. Each dictionary entry is stored as:
+///
+/// 1. the last character
+/// 2. a pointer to a similar entry for the prefix (all characters except the last
+///    one)
+/// 3. value data: a list of numbers representing word flags and morphological
+///    data, and a pointer to hash collisions, if any
+///
+/// There is only one entry for each prefix, so it is like a trie, but a reversed
+/// one: each node points to a single previous node instead of several following
+/// ones. For example, "abc" and "abd" point to the same prefix entry "ab" which
+/// points to "a" which points to 0.
+///
+/// The order of the hash table decides in which order suggestions see the words, so
+/// the table has the same layout as in Lucene.
+#[derive(Debug)]
+pub(crate) struct WordStorage {
+    max_entry_length: usize,
+    pub(crate) has_custom_morph_data: bool,
+    /// A map from a word's hash (modulo the length) to a number with:
+    ///
+    /// - in the lower [`OFFSET_BITS`] the offset in `word_data` of the last entry
+    ///   with this hash
+    /// - in the remaining bits whether there are other entries with the same hash,
+    ///   whether the entry makes sense in suggestions, and the length of the entry
+    ///   or [`MAX_STORED_LENGTH`] if it is longer
+    hash_table: Box<[u32]>,
+    /// The word entries, with all numbers in a variable-length format:
+    ///
+    /// - the word's last character
+    /// - the distance to the entry for the same word without the last character, or
+    ///   to 0 for single-character entries
+    /// - for entries with a hash collision only: one byte with the upper bits of the
+    ///   hash table for the previous entry with the same hash, and the distance to it
+    /// - for entries with word forms only: the form data, preceded by its length
+    word_data: Box<[u8]>,
+}
+
+/// The homonyms of a dictionary word.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Forms<'d> {
+    data: &'d [u8],
+    position: usize,
+    count: u32,
+    has_custom_morph_data: bool,
+}
+
+/// A homonym: the id of its flag set and the id of its morphological data, which is
+/// 0 if there is none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Form {
+    pub(crate) entry_id: u32,
+    pub(crate) morph_data_id: u32,
+}
+
+impl<'d> Forms<'d> {
+    pub(crate) fn iter(self) -> impl Iterator<Item = Form> + 'd {
+        let mut reader = Reader {
+            data: self.data,
+            position: self.position,
+        };
+        (0..self.count).map(move |_| Form {
+            entry_id: reader.read(),
+            morph_data_id: if self.has_custom_morph_data {
+                reader.read()
+            } else {
+                0
+            },
+        })
+    }
+}
+
+/// A dictionary entry during enumeration.
+pub(crate) struct Entry<'e> {
+    pub(crate) root: &'e [char],
+    pub(crate) forms: Forms<'e>,
+}
+
+impl WordStorage {
+    pub(crate) fn lookup(&self, word: &[char]) -> Option<Forms<'_>> {
+        let (&last_char, prefix) = word.split_last()?;
+        let entry_code = self.hash_table[bucket(word, self.hash_table.len())];
+        if entry_code == 0 {
+            return None;
+        }
+        let mut position = entry_code & OFFSET_MASK;
+        let mut mask = entry_code >> OFFSET_BITS;
+        loop {
+            let mut reader = self.reader(position);
+            let c = reader.read();
+            let previous = position - reader.read();
+            let is_last = mask & COLLISION_MASK == 0;
+            let might_match = c == u32::from(last_char) && has_length(mask, word.len());
+            if !is_last {
+                mask = u32::from(reader.byte());
+                position -= reader.read();
+            }
+            if might_match && self.is_same_text(prefix, previous) {
+                return Some(self.forms(reader));
+            }
+            if is_last {
+                return None;
+            }
+        }
+    }
+
+    /// Calls the processor for every dictionary entry with a length within the
+    /// range, both ends inclusive.
+    ///
+    /// With `suggestible_only`, entries are left out that have no alternative
+    /// without the flags NOSUGGEST, FORBIDDENWORD, or ONLYINCOMPOUND.
+    pub(crate) fn process_words<E>(
+        &self,
+        min_length: usize,
+        max_length: usize,
+        suggestible_only: bool,
+        mut processor: impl FnMut(Entry<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let max_length = max_length.min(self.max_entry_length);
+        let mut chars = vec!['\0'; max_length];
+        for &entry_code in &self.hash_table {
+            let mut position = entry_code & OFFSET_MASK;
+            let mut mask = entry_code >> OFFSET_BITS;
+            while position != 0 && max_length > 0 {
+                let mut start = max_length - 1;
+                let mut reader = self.reader(position);
+                chars[start] = to_char(reader.read());
+                let mut previous = position - reader.read();
+                let is_last = mask & COLLISION_MASK == 0;
+                let might_match = (!suggestible_only || mask & SUGGESTIBLE_MASK != 0)
+                    && has_length_in_range(mask, min_length, max_length);
+                if !is_last {
+                    mask = u32::from(reader.byte());
+                    position -= reader.read();
+                }
+                if might_match {
+                    while previous != 0 && start > 0 {
+                        let mut reader = self.reader(previous);
+                        start -= 1;
+                        chars[start] = to_char(reader.read());
+                        previous -= reader.read();
+                    }
+                    if previous == 0 {
+                        processor(Entry {
+                            root: &chars[start..],
+                            forms: self.forms(reader),
+                        })?;
+                    }
+                }
+                if is_last {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn reader(&self, position: u32) -> Reader<'_> {
+        Reader {
+            data: &self.word_data,
+            position: position as usize,
+        }
+    }
+
+    fn forms<'d>(&'d self, mut reader: Reader<'d>) -> Forms<'d> {
+        let length = reader.read();
+        let count = if self.has_custom_morph_data {
+            length / 2
+        } else {
+            length
+        };
+        self.forms_at(reader.position, count)
+    }
+
+    /// The position and number of forms, to get them again with [`Self::forms_at`].
+    pub(crate) fn locate_forms(&self, forms: Forms<'_>) -> (usize, u32) {
+        debug_assert!(std::ptr::eq(forms.data, &raw const *self.word_data));
+        (forms.position, forms.count)
+    }
+
+    pub(crate) fn forms_at(&self, position: usize, count: u32) -> Forms<'_> {
+        Forms {
+            data: &self.word_data,
+            position,
+            count,
+            has_custom_morph_data: self.has_custom_morph_data,
+        }
+    }
+
+    fn is_same_text(&self, text: &[char], mut position: u32) -> bool {
+        for &expected in text.iter().rev() {
+            if position == 0 {
+                return false;
+            }
+            let mut reader = self.reader(position);
+            if reader.read() != u32::from(expected) {
+                return false;
+            }
+            position -= reader.read();
+        }
+        position == 0
+    }
+}
+
+struct Reader<'d> {
+    data: &'d [u8],
+    position: usize,
+}
+
+impl Reader<'_> {
+    fn byte(&mut self) -> u8 {
+        let byte = self.data[self.position];
+        self.position += 1;
+        byte
+    }
+
+    fn read(&mut self) -> u32 {
+        let mut value = 0;
+        let mut shift = 0;
+        loop {
+            let byte = self.byte();
+            value |= u32::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return value;
+            }
+            shift += 7;
+        }
+    }
+}
+
+fn to_char(value: u32) -> char {
+    char::from_u32(value).unwrap_or(char::REPLACEMENT_CHARACTER)
+}
+
+fn has_length(mask: u32, length: usize) -> bool {
+    let stored = (mask & MAX_STORED_LENGTH) as usize;
+    if stored == MAX_STORED_LENGTH as usize {
+        length >= stored
+    } else {
+        length == stored
+    }
+}
+
+fn has_length_in_range(mask: u32, min_length: usize, max_length: usize) -> bool {
+    let stored = (mask & MAX_STORED_LENGTH) as usize;
+    if stored == MAX_STORED_LENGTH as usize {
+        max_length >= stored
+    } else {
+        (min_length..=max_length).contains(&stored)
+    }
+}
+
+/// The index of a word in the hash table, based on Java's string hash.
+fn bucket(word: &[char], table_length: usize) -> usize {
+    let hash = word.iter().fold(0_i32, |hash, &c| {
+        hash.wrapping_mul(31).wrapping_add_unsigned(u32::from(c))
+    });
+    // Java's remainder has the sign of the hash, which Lucene then drops.
+    hash.unsigned_abs() as usize % table_length
+}
+
+pub(crate) struct Builder<'f> {
+    has_custom_morph_data: bool,
+    no_suggest_flags: Vec<Flag>,
+    hash_table: Vec<u32>,
+    chain_lengths: Vec<u8>,
+    word_data: Vec<u8>,
+    flags: &'f mut FlagEnumerator,
+    current_entry: Vec<char>,
+    group: Vec<(Vec<Flag>, u32)>,
+    common_prefix_length: usize,
+    common_prefix_position: u32,
+    max_entry_length: usize,
+}
+
+impl<'f> Builder<'f> {
+    /// `word_count` is the number of the words in the resulting dictionary, used to
+    /// size the hash table. It may be larger than the actual number, but not
+    /// smaller.
+    pub(crate) fn new(
+        word_count: usize,
+        has_custom_morph_data: bool,
+        flags: &'f mut FlagEnumerator,
+        no_suggest_flags: Vec<Flag>,
+    ) -> Self {
+        Self {
+            has_custom_morph_data,
+            no_suggest_flags,
+            hash_table: vec![0; word_count.max(1)],
+            chain_lengths: vec![0; word_count.max(1)],
+            // The zero position is the root and contains nothing.
+            word_data: vec![0],
+            flags,
+            current_entry: Vec::new(),
+            group: Vec::new(),
+            common_prefix_length: 0,
+            common_prefix_position: 0,
+            max_entry_length: 0,
+        }
+    }
+
+    /// Adds a dictionary entry. The entries have to be sorted.
+    ///
+    /// Sorted lines have sorted entries, unless an entry contains control characters
+    /// that sort before the separator that ends it.
+    pub(crate) fn add(
+        &mut self,
+        entry: &[char],
+        flags: Vec<Flag>,
+        morph_data_id: u32,
+    ) -> Result<(), String> {
+        if *entry < *self.current_entry {
+            let describe = |entry: &[char]| entry.iter().collect::<String>();
+            return Err(format!(
+                "out of order: {:?} < {:?}",
+                describe(entry),
+                describe(&self.current_entry)
+            ));
+        }
+        self.max_entry_length = self.max_entry_length.max(entry.len());
+        if entry != self.current_entry {
+            if !self.current_entry.is_empty() {
+                let mut position = self.flush_group()?;
+                self.common_prefix_length = common_prefix(&self.current_entry, entry);
+                for _ in self.common_prefix_length..self.current_entry.len() {
+                    let mut reader = Reader {
+                        data: &self.word_data,
+                        position: position as usize,
+                    };
+                    reader.read();
+                    position -= reader.read();
+                }
+                self.common_prefix_position = position;
+            }
+            self.current_entry.clear();
+            self.current_entry.extend_from_slice(entry);
+        }
+        self.group.push((flags, morph_data_id));
+        Ok(())
+    }
+
+    fn flush_group(&mut self) -> Result<u32, String> {
+        let group = std::mem::take(&mut self.group);
+        let is_hidden = |flags: &[Flag]| flags.contains(&HIDDEN_FLAG);
+        let has_non_hidden = group.iter().any(|(flags, _)| !is_hidden(flags));
+        let is_suggestible = group.iter().any(|(flags, _)| {
+            !flags
+                .iter()
+                .any(|flag| self.no_suggest_flags.contains(flag))
+        });
+
+        let mut forms = Vec::new();
+        let is_single = group.len() == 1;
+        for (flags, morph_data_id) in group {
+            if has_non_hidden && !is_single && is_hidden(&flags) {
+                continue;
+            }
+            forms.push(self.flags.add(flags)?);
+            if self.has_custom_morph_data {
+                forms.push(morph_data_id);
+            }
+        }
+
+        // The entries without forms for the characters after the shared prefix,
+        // except the last one.
+        let entry = std::mem::take(&mut self.current_entry);
+        let mut last_position = self.common_prefix_position;
+        let inner = self.common_prefix_length..entry.len() - 1;
+        for &c in entry.get(inner).unwrap_or_default() {
+            let position = self.position()?;
+            self.write(u32::from(c));
+            self.write(position - last_position);
+            last_position = position;
+        }
+
+        let position = self.position()?;
+        let bucket = bucket(&entry, self.hash_table.len());
+        let previous_code = self.hash_table[bucket];
+        let mask = if previous_code == 0 {
+            0
+        } else {
+            COLLISION_MASK
+        } | if is_suggestible { SUGGESTIBLE_MASK } else { 0 }
+            | u32::try_from(entry.len()).map_or(MAX_STORED_LENGTH, |l| l.min(MAX_STORED_LENGTH));
+        self.hash_table[bucket] = mask << OFFSET_BITS | position;
+        self.chain_lengths[bucket] += 1;
+        if self.chain_lengths[bucket] > MAX_COLLISIONS {
+            return Err("Too many hash collisions in the word list".to_owned());
+        }
+
+        self.write(u32::from(entry[entry.len() - 1]));
+        self.write(position - last_position);
+        if previous_code != 0 {
+            self.word_data
+                .push(u8::try_from(previous_code >> OFFSET_BITS).unwrap_or(u8::MAX));
+            self.write(position - (previous_code & OFFSET_MASK));
+        }
+        self.write(u32::try_from(forms.len()).map_err(|_| "Too many homonyms".to_owned())?);
+        for form in forms {
+            self.write(form);
+        }
+        self.current_entry = entry;
+        Ok(position)
+    }
+
+    fn position(&self) -> Result<u32, String> {
+        u32::try_from(self.word_data.len())
+            .ok()
+            .filter(|&position| position <= OFFSET_MASK)
+            .ok_or_else(|| "Too much word data".to_owned())
+    }
+
+    fn write(&mut self, mut value: u32) {
+        while value > 0x7f {
+            self.word_data.push(value.to_le_bytes()[0] | 0x80);
+            value >>= 7;
+        }
+        self.word_data.push(value.to_le_bytes()[0]);
+    }
+
+    pub(crate) fn finish(mut self) -> Result<WordStorage, String> {
+        if !self.current_entry.is_empty() {
+            self.flush_group()?;
+        }
+        Ok(WordStorage {
+            max_entry_length: self.max_entry_length,
+            has_custom_morph_data: self.has_custom_morph_data,
+            hash_table: self.hash_table.into_boxed_slice(),
+            word_data: self.word_data.into_boxed_slice(),
+        })
+    }
+}
+
+pub(crate) fn common_prefix(a: &[char], b: &[char]) -> usize {
+    a.iter().zip(b).take_while(|(a, b)| a == b).count()
+}

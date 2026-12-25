@@ -1,0 +1,805 @@
+// Licensed to the Apache Software Foundation (ASF) under one or more
+// contributor license agreements. See the NOTICE file distributed with
+// this work for additional information regarding copyright ownership.
+// The ASF licenses this file to You under the Apache License, Version 2.0
+// (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Modified by Sebastian Software GmbH: translated from Java to Rust from
+// lucene/analysis/common/src/java/org/apache/lucene/analysis/hunspell/Hunspell.java and
+// lucene/analysis/common/src/java/org/apache/lucene/analysis/hunspell/Root.java
+// at commit e9bf7d4ff571ccd9271c8c7d24943418f5c2ad52 (Lucene 10.6.1).
+
+//! Spell checking of words.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ops::ControlFlow;
+
+use crate::chars::is_upper;
+use crate::check_compound_pattern::CheckCompoundPattern;
+use crate::compound_rule::PartFlags;
+use crate::dictionary::Dictionary;
+use crate::flags::{FLAG_UNSET, HIDDEN_FLAG};
+use crate::stemmer::{Affixes, FoundRoot, Stemmer};
+use crate::timeout::{Stopped, TimeLimit};
+use crate::word_case::WordCase;
+use crate::word_context::WordContext;
+use crate::word_storage::Forms;
+
+/// The result of a computation that a time limit can stop.
+pub(crate) type Checked<T> = Result<T, Stopped>;
+
+/// Longer compounds are not searched with `COMPOUNDRULE`.
+const MAX_COMPOUND_RULE_PARTS: usize = 100;
+
+/// Compounds with more parts and words with more nested breaks are not accepted.
+/// Java reports a stack overflow for absurdly long words, but Rust would abort.
+const MAX_DEPTH: usize = 256;
+
+/// The dictionary entry a word or a part of it was found with.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Root {
+    pub(crate) word: Vec<char>,
+    pub(crate) entry_id: u32,
+    pub(crate) affixes: Affixes,
+}
+
+impl From<&FoundRoot<'_>> for Root {
+    fn from(root: &FoundRoot<'_>) -> Self {
+        Self {
+            word: root.stem.to_vec(),
+            entry_id: root.entry_id,
+            affixes: root.affixes,
+        }
+    }
+}
+
+/// A spell checker based on a Hunspell dictionary.
+///
+/// It can be used in place of Hunspell for many languages. Not everything is
+/// supported, for example:
+///
+/// - Hungarian, as it does not only rely on dictionaries, but has some logic
+///   directly in Hunspell's source code
+/// - languages with characters outside of the Basic Multilingual Plane
+/// - the `PHONE` directive for suggestions
+pub(crate) struct Hunspell<'d> {
+    pub(crate) dictionary: &'d Dictionary,
+    pub(crate) stemmer: Stemmer<'d>,
+    time_limit: Option<&'d TimeLimit>,
+    /// Set when suggestions are searched.
+    suggesting: Option<CompoundCache>,
+    /// The number of word breaks that are being tried.
+    break_depth: Cell<usize>,
+    /// How the parts of an accepted word were found, if that is of interest.
+    findings: Option<RefCell<Vec<Finding>>>,
+}
+
+/// An accepted word, or an accepted part of a word that was split at a word break.
+#[derive(Clone, Debug)]
+pub(crate) enum Finding {
+    Number(Vec<char>),
+    /// The case variant that was found, and the parts it consists of. There are
+    /// several parts if it is a compound.
+    Word(Vec<char>, Vec<FoundPart>),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct FoundPart {
+    pub(crate) text: Vec<char>,
+    pub(crate) root: Root,
+}
+
+/// Caches the expensive searches for the first part of a compound. The suggestion
+/// algorithm issues many of them, often with the same text.
+type CompoundCache = RefCell<HashMap<Vec<char>, Option<Root>>>;
+
+/// The parts found so far in a word with COMPOUNDFLAG/BEGIN/MIDDLE/END compounding.
+struct CompoundPart<'p> {
+    previous: Option<&'p CompoundPart<'p>>,
+    index: usize,
+    /// The whole text, which starts before `start` for later parts.
+    text: &'p [char],
+    start: usize,
+    length: usize,
+    root: Root,
+    enabling_pattern: Option<&'p CheckCompoundPattern>,
+}
+
+impl CompoundPart<'_> {
+    /// The finding for a compound that ends with the given part after this one.
+    fn finding(&self, last: Root, last_text: &[char]) -> Finding {
+        let mut parts = vec![FoundPart {
+            text: last_text.to_vec(),
+            root: last,
+        }];
+        let mut part = Some(self);
+        while let Some(current) = part {
+            parts.push(FoundPart {
+                text: current.text[current.start..][..current.length].to_vec(),
+                root: current.root.clone(),
+            });
+            part = current.previous;
+        }
+        parts.reverse();
+        let text = parts.iter().flat_map(|part| &part.text).copied().collect();
+        Finding::Word(text, parts)
+    }
+}
+
+impl<'d> Hunspell<'d> {
+    pub(crate) fn new(dictionary: &'d Dictionary) -> Self {
+        Self {
+            dictionary,
+            stemmer: Stemmer::new(dictionary),
+            time_limit: None,
+            suggesting: None,
+            break_depth: Cell::new(0),
+            findings: None,
+        }
+    }
+
+    /// A spell checker that remembers how it found the words.
+    pub(crate) fn with_findings(dictionary: &'d Dictionary) -> Self {
+        Self {
+            findings: Some(RefCell::default()),
+            ..Self::new(dictionary)
+        }
+    }
+
+    pub(crate) fn into_findings(self) -> Vec<Finding> {
+        self.findings.map(RefCell::into_inner).unwrap_or_default()
+    }
+
+    fn record(&self, finding: impl FnOnce() -> Finding) {
+        if let Some(findings) = &self.findings {
+            findings.borrow_mut().push(finding());
+        }
+    }
+
+    /// A spell checker that only accepts words that may be suggested.
+    pub(crate) fn for_suggestions(dictionary: &'d Dictionary, time_limit: &'d TimeLimit) -> Self {
+        Self {
+            dictionary,
+            stemmer: Stemmer::new(dictionary),
+            time_limit: Some(time_limit),
+            suggesting: Some(RefCell::default()),
+            break_depth: Cell::new(0),
+            findings: None,
+        }
+    }
+
+    pub(crate) fn check_time(&self) -> Checked<()> {
+        self.time_limit.map_or(Ok(()), TimeLimit::check)
+    }
+
+    /// Whether the word's spelling is considered correct.
+    pub(crate) fn spell(&self, word: &[char]) -> Checked<bool> {
+        self.check_time()?;
+        if word.is_empty() {
+            return Ok(true);
+        }
+        let cleaned;
+        let word = if self.dictionary.needs_input_cleaning(word) {
+            cleaned = self.dictionary.clean_input(word);
+            &cleaned
+        } else {
+            word
+        };
+        if word.ends_with(&['.']) {
+            return self.spell_with_trailing_dots(word);
+        }
+        self.spell_clean(word)
+    }
+
+    fn spell_clean(&self, word: &[char]) -> Checked<bool> {
+        if is_number(word) {
+            self.record(|| Finding::Number(word.to_vec()));
+            return Ok(true);
+        }
+        if let Some(root) = self.find_stem(word, None, WordContext::SimpleWord)? {
+            return Ok(self.accept_simple_word(word, root));
+        }
+        if self.check_compounds(word, None)? {
+            return Ok(true);
+        }
+        let word_case = self.stemmer.case_of(word);
+        if matches!(word_case, WordCase::Upper | WordCase::Title) {
+            let found = self
+                .stemmer
+                .vary_case(word, word_case, &mut |variant, original_case| match self
+                    .check_word_in_case(variant, original_case)
+                {
+                    Ok(false) => ControlFlow::Continue(()),
+                    result => ControlFlow::Break(result),
+                });
+            if let ControlFlow::Break(result) = found {
+                return result;
+            }
+        }
+        if !self.dictionary.breaks.is_empty() && !self.has_too_many_break_occurrences(word) {
+            let depth = self.break_depth.get();
+            if depth >= MAX_DEPTH {
+                return Ok(false);
+            }
+            self.break_depth.set(depth + 1);
+            let result = self.try_breaks(word);
+            self.break_depth.set(depth);
+            return result;
+        }
+        Ok(false)
+    }
+
+    fn spell_with_trailing_dots(&self, word: &[char]) -> Checked<bool> {
+        let length = word
+            .iter()
+            .rposition(|&c| c != '.')
+            .map_or(0, |last| last + 1);
+        Ok(self.spell_clean(&word[..length])? || self.spell_clean(&word[..=length])?)
+    }
+
+    /// Whether the word is correct exactly as it is, without other case variants.
+    pub(crate) fn check_word(&self, word: &[char]) -> Checked<bool> {
+        self.check_word_in_case(word, None)
+    }
+
+    fn check_word_in_case(&self, word: &[char], original_case: Option<WordCase>) -> Checked<bool> {
+        match self.find_stem(word, original_case, WordContext::SimpleWord)? {
+            Some(root) => Ok(self.accept_simple_word(word, root)),
+            None => self.check_compounds(word, original_case),
+        }
+    }
+
+    fn accept_simple_word(&self, word: &[char], root: Root) -> bool {
+        let is_accepted = !self.is_forbidden(&root);
+        if is_accepted {
+            self.record(|| {
+                let text = word.to_vec();
+                Finding::Word(text.clone(), vec![FoundPart { text, root }])
+            });
+        }
+        is_accepted
+    }
+
+    /// Whether the word is correct without being a compound, or `None` if it was not
+    /// found.
+    pub(crate) fn check_simple_word(
+        &self,
+        word: &[char],
+        original_case: Option<WordCase>,
+    ) -> Checked<Option<bool>> {
+        let root = self.find_stem(word, original_case, WordContext::SimpleWord)?;
+        Ok(root.map(|root| !self.is_forbidden(&root)))
+    }
+
+    fn is_forbidden(&self, root: &Root) -> bool {
+        self.dictionary
+            .has_flag(root.entry_id, self.dictionary.forbidden_word)
+    }
+
+    /// The forbidden dictionary entry that a word is derived from, if there is one.
+    pub(crate) fn find_forbidden(&self, word: &[char]) -> Option<Vec<char>> {
+        let find = |variant: &[char], original_case| {
+            self.find_stem(variant, original_case, WordContext::SimpleWord)
+                .ok()
+                .flatten()
+                .filter(|root| self.is_forbidden(root))
+                .map(|root| root.word)
+        };
+        find(word, None).or_else(|| {
+            let word_case = self.stemmer.case_of(word);
+            if !matches!(word_case, WordCase::Upper | WordCase::Title) {
+                return None;
+            }
+            let found = self
+                .stemmer
+                .vary_case(word, word_case, &mut |variant, original_case| match find(
+                    variant,
+                    original_case,
+                ) {
+                    Some(stem) => ControlFlow::Break(stem),
+                    None => ControlFlow::Continue(()),
+                });
+            match found {
+                ControlFlow::Break(stem) => Some(stem),
+                ControlFlow::Continue(()) => None,
+            }
+        })
+    }
+
+    fn check_compounds(&self, word: &[char], original_case: Option<WordCase>) -> Checked<bool> {
+        if self.dictionary.compound_rules.is_some()
+            && self.check_compound_rules(word, &mut Vec::new())?
+        {
+            return Ok(true);
+        }
+        if self.dictionary.compound_begin != FLAG_UNSET
+            || self.dictionary.compound_flag != FLAG_UNSET
+        {
+            return self.check_compound_parts(word, 0, original_case, None);
+        }
+        Ok(false)
+    }
+
+    fn find_stem(
+        &self,
+        word: &[char],
+        original_case: Option<WordCase>,
+        context: WordContext,
+    ) -> Checked<Option<Root>> {
+        if let Some(cache) = &self.suggesting
+            && context == WordContext::CompoundBegin
+            && original_case.is_none()
+        {
+            if let Some(root) = cache.borrow().get(word) {
+                return Ok(root.clone());
+            }
+            let root = self.find_stem_uncached(word, original_case, context)?;
+            cache.borrow_mut().insert(word.to_vec(), root.clone());
+            return Ok(root);
+        }
+        self.find_stem_uncached(word, original_case, context)
+    }
+
+    fn find_stem_uncached(
+        &self,
+        word: &[char],
+        original_case: Option<WordCase>,
+        context: WordContext,
+    ) -> Checked<Option<Root>> {
+        self.check_time()?;
+        let original_case = match context {
+            WordContext::CompoundMiddle | WordContext::CompoundEnd => None,
+            _ => original_case,
+        };
+        let mut result = None;
+        let _ = self.stemmer.find_roots(word, context, &mut |root| {
+            if !self.accepts_case(original_case, root.entry_id, root.stem) {
+                return if self.dictionary.has_flag(root.entry_id, HIDDEN_FLAG) {
+                    ControlFlow::Continue(())
+                } else {
+                    ControlFlow::Break(())
+                };
+            }
+            if self.accepts_stem(root.entry_id) {
+                result = Some(Root::from(root));
+            }
+            ControlFlow::Break(())
+        });
+        Ok(result)
+    }
+
+    fn accepts_case(&self, original_case: Option<WordCase>, entry_id: u32, root: &[char]) -> bool {
+        let dictionary = self.dictionary;
+        let Some(original_case) = original_case else {
+            return !dictionary.has_flag(entry_id, HIDDEN_FLAG);
+        };
+        !dictionary.has_flag(entry_id, dictionary.keep_case)
+            || dictionary.check_sharp_s && original_case == WordCase::Title && root.contains(&'ß')
+    }
+
+    fn accepts_stem(&self, entry_id: u32) -> bool {
+        self.suggesting.is_none()
+            || !self
+                .dictionary
+                .has_flag(entry_id, self.dictionary.no_suggest)
+                && !self
+                    .dictionary
+                    .has_flag(entry_id, self.dictionary.sub_standard)
+    }
+
+    /// Splits `text` from `start` on into compound parts that follow `previous`.
+    fn check_compound_parts(
+        &self,
+        text: &[char],
+        start: usize,
+        original_case: Option<WordCase>,
+        previous: Option<&CompoundPart<'_>>,
+    ) -> Checked<bool> {
+        let dictionary = self.dictionary;
+        if previous
+            .is_some_and(|part| part.index + 2 > dictionary.compound_max || part.index > MAX_DEPTH)
+        {
+            return Ok(false);
+        }
+        let context = match previous {
+            None => WordContext::CompoundBegin,
+            Some(_) => WordContext::CompoundMiddle,
+        };
+        let word = &text[start..];
+        let limit = (word.len() + 1).saturating_sub(dictionary.compound_min);
+        for length in dictionary.compound_min..limit {
+            if self.may_break_into_compounds(text, start, start + length) {
+                let mut root = self.find_stem(&word[..length], original_case, context)?;
+                if root.is_none()
+                    && dictionary.simplified_triple
+                    && word[length - 1] == word[length]
+                {
+                    root = self.find_stem(&word[..=length], original_case, context)?;
+                }
+                if let Some(root) = root
+                    && !self.is_forbidden(&root)
+                    && (match previous {
+                        None => true,
+                        Some(part) => self.may_compound(part, &root, length, original_case)?,
+                    })
+                {
+                    let part = CompoundPart {
+                        previous,
+                        index: previous.map_or(1, |part| part.index + 1),
+                        text,
+                        start,
+                        length,
+                        root,
+                        enabling_pattern: None,
+                    };
+                    if self.check_compounds_after(original_case, &part)? {
+                        return Ok(true);
+                    }
+                }
+            }
+            if self.check_compound_pattern_replacements(
+                text,
+                start,
+                length,
+                original_case,
+                previous,
+            )? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn check_compound_pattern_replacements(
+        &self,
+        text: &[char],
+        start: usize,
+        length: usize,
+        original_case: Option<WordCase>,
+        previous: Option<&CompoundPart<'_>>,
+    ) -> Checked<bool> {
+        let context = match previous {
+            None => WordContext::CompoundBegin,
+            Some(_) => WordContext::CompoundMiddle,
+        };
+        for pattern in &self.dictionary.check_compound_patterns {
+            let Some(expanded) = pattern.expand_replacement(text, &text[start..], length) else {
+                continue;
+            };
+            // Lucene counts from the beginning of the whole word here, even for later
+            // parts.
+            let length = length + pattern.end_length();
+            let Some(root) = self.find_stem(&expanded[..length], original_case, context)? else {
+                continue;
+            };
+            let part = CompoundPart {
+                previous,
+                index: previous.map_or(1, |part| part.index + 1),
+                text: &expanded,
+                start: 0,
+                length,
+                root,
+                enabling_pattern: Some(pattern),
+            };
+            if self.check_compounds_after(original_case, &part)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn check_compounds_after(
+        &self,
+        original_case: Option<WordCase>,
+        previous: &CompoundPart<'_>,
+    ) -> Checked<bool> {
+        let text = previous.text;
+        let start = previous.start + previous.length;
+        let rest = &text[start..];
+        let last = self.find_stem(rest, original_case, WordContext::CompoundEnd)?;
+        if let Some(last) = last
+            && !self.is_forbidden(&last)
+            && !(self.dictionary.check_compound_dup && is_same_root(&previous.root, &last))
+            && !self.has_force_upper_case_problem(&last, original_case, text)
+            && self.may_compound(previous, &last, rest.len(), original_case)?
+        {
+            self.record(|| previous.finding(last, rest));
+            return Ok(true);
+        }
+        self.check_compound_parts(text, start, original_case, Some(previous))
+    }
+
+    fn has_force_upper_case_problem(
+        &self,
+        root: &Root,
+        original_case: Option<WordCase>,
+        text: &[char],
+    ) -> bool {
+        match original_case {
+            Some(WordCase::Title | WordCase::Upper) => return false,
+            None if text.first().is_some_and(|&c| is_upper(c)) => return false,
+            _ => {}
+        }
+        self.dictionary
+            .has_flag(root.entry_id, self.dictionary.force_upper_case)
+    }
+
+    /// Whether `next` can follow the given part.
+    fn may_compound(
+        &self,
+        part: &CompoundPart<'_>,
+        next: &Root,
+        next_length: usize,
+        original_case: Option<WordCase>,
+    ) -> Checked<bool> {
+        let dictionary = self.dictionary;
+        let tail = &part.text[part.start..];
+        let prohibits = |pattern: &CheckCompoundPattern| {
+            pattern.prohibits_compounding(dictionary, tail, part.length, &part.root, next)
+        };
+        let patterns_ok = match part.enabling_pattern {
+            Some(pattern) => prohibits(pattern),
+            None => !dictionary.check_compound_patterns.iter().any(prohibits),
+        };
+        if !patterns_ok {
+            return Ok(false);
+        }
+        let pair = &tail[..part.length + next_length];
+        if dictionary.check_compound_rep && self.is_misspelled_simple_word(pair, original_case)? {
+            return Ok(false);
+        }
+        let (first, second) = pair.split_at(part.length);
+        let space_separated = [first, &[' '], second].concat();
+        Ok(self.check_simple_word(&space_separated, None)? != Some(true))
+    }
+
+    fn is_misspelled_simple_word(
+        &self,
+        word: &[char],
+        original_case: Option<WordCase>,
+    ) -> Checked<bool> {
+        for entry in &self.dictionary.rep_table {
+            if !entry.is_middle() {
+                continue;
+            }
+            for suggestion in entry.substitute(word) {
+                let context = WordContext::SimpleWord;
+                if self
+                    .find_stem(&suggestion, original_case, context)?
+                    .is_some()
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn may_break_into_compounds(&self, text: &[char], start: usize, position: usize) -> bool {
+        let (before, after) = (text[position - 1], text[position]);
+        if self.dictionary.check_compound_case
+            && (is_upper(before) || is_upper(after))
+            && before != '-'
+            && after != '-'
+        {
+            return false;
+        }
+        if self.dictionary.check_compound_triple && before == after {
+            // Lucene compares a position in the whole text with the length of the
+            // rest here.
+            let length = text.len() - start;
+            if position > start + 1 && text[position - 2] == before
+                || position + 1 < length && text[position + 1] == after
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn check_compound_rules<'w>(
+        &'w self,
+        word: &[char],
+        parts: &mut Vec<PartFlags<'w>>,
+    ) -> Checked<bool> {
+        if parts.len() >= MAX_COMPOUND_RULE_PARTS {
+            return Ok(false);
+        }
+        self.check_time()?;
+        let compound_min = self.dictionary.compound_min;
+        let limit = (word.len() + 1).saturating_sub(compound_min);
+        for length in compound_min..limit {
+            let (first, rest) = word.split_at(length);
+            let Some(forms) = self.dictionary.lookup_word(first) else {
+                continue;
+            };
+            parts.push(PartFlags::Forms(forms));
+            if self.may_have_compound_rule(parts)
+                && (self.check_last_compound_part(rest, parts)
+                    || self.check_compound_rules(rest, parts)?)
+            {
+                self.prepend_to_finding(first, forms);
+                return Ok(true);
+            }
+            parts.pop();
+        }
+        Ok(false)
+    }
+
+    /// Adds a part to the finding for the parts that follow it.
+    fn prepend_to_finding(&self, part: &[char], forms: Forms<'_>) {
+        let Some(findings) = &self.findings else {
+            return;
+        };
+        if let Some(Finding::Word(text, parts)) = findings.borrow_mut().last_mut() {
+            text.splice(0..0, part.iter().copied());
+            let root = Root {
+                word: part.to_vec(),
+                entry_id: forms.iter().next().map_or(0, |form| form.entry_id),
+                affixes: Affixes::default(),
+            };
+            parts.insert(
+                0,
+                FoundPart {
+                    text: part.to_vec(),
+                    root,
+                },
+            );
+        }
+    }
+
+    fn may_have_compound_rule(&self, parts: &[PartFlags<'_>]) -> bool {
+        self.dictionary
+            .compound_rules
+            .iter()
+            .flatten()
+            .any(|rule| rule.may_match(self.dictionary, parts))
+    }
+
+    fn check_last_compound_part<'w>(
+        &'w self,
+        word: &[char],
+        parts: &mut Vec<PartFlags<'w>>,
+    ) -> bool {
+        let last = parts.len();
+        parts.push(PartFlags::Entry(0));
+        let found = self
+            .stemmer
+            .find_roots(word, WordContext::CompoundRuleEnd, &mut |root| {
+                parts[last] = PartFlags::Entry(root.entry_id);
+                let matches = self
+                    .dictionary
+                    .compound_rules
+                    .iter()
+                    .flatten()
+                    .any(|rule| rule.fully_matches(self.dictionary, parts));
+                if matches {
+                    self.record(|| {
+                        let part = FoundPart {
+                            text: word.to_vec(),
+                            root: Root::from(root),
+                        };
+                        Finding::Word(word.to_vec(), vec![part])
+                    });
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            });
+        parts.pop();
+        found.is_break()
+    }
+
+    fn try_breaks(&self, word: &[char]) -> Checked<bool> {
+        let breaks = &self.dictionary.breaks;
+        for text in &breaks.starting {
+            if word.len() > text.len()
+                && word.starts_with(text)
+                && self.spell(&word[text.len()..])?
+            {
+                return Ok(true);
+            }
+        }
+        for text in &breaks.ending {
+            if word.len() > text.len()
+                && word.ends_with(text)
+                && self.spell(&word[..word.len() - text.len()])?
+            {
+                return Ok(true);
+            }
+        }
+        for text in &breaks.middle {
+            let Some(position) = find(word, text, 0) else {
+                continue;
+            };
+            if self.can_be_broken_at(word, text, position)? {
+                return Ok(true);
+            }
+            // Try to break at the second occurrence to recognize dictionary words with
+            // a word break.
+            if position > 0
+                && let Some(second) = find(word, text, position + 1)
+                && self.can_be_broken_at(word, text, second)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn has_too_many_break_occurrences(&self, word: &[char]) -> bool {
+        let mut occurrences = 0;
+        for text in &self.dictionary.breaks.middle {
+            let mut position = 0;
+            while let Some(found) = find(word, text, position) {
+                occurrences += 1;
+                if occurrences >= 10 {
+                    return true;
+                }
+                position = found + text.len();
+            }
+        }
+        false
+    }
+
+    fn can_be_broken_at(&self, word: &[char], text: &[char], position: usize) -> Checked<bool> {
+        let previous_findings = self
+            .findings
+            .as_ref()
+            .map_or(0, |findings| findings.borrow().len());
+        let can_be_broken = self.are_both_correct(word, text, position)?;
+        if !can_be_broken && let Some(findings) = &self.findings {
+            findings.borrow_mut().truncate(previous_findings);
+        }
+        Ok(can_be_broken)
+    }
+
+    fn are_both_correct(&self, word: &[char], text: &[char], position: usize) -> Checked<bool> {
+        Ok(position > 0
+            && position + text.len() < word.len()
+            && self.spell(&word[..position])?
+            && self.spell(&word[position + text.len()..])?)
+    }
+}
+
+fn is_same_root(a: &Root, b: &Root) -> bool {
+    a.entry_id == b.entry_id && a.word == b.word
+}
+
+/// The first occurrence of `text` in `word` from `start` on.
+pub(crate) fn find(word: &[char], text: &[char], start: usize) -> Option<usize> {
+    if text.is_empty() {
+        return Some(start.min(word.len()));
+    }
+    word.get(start..)?
+        .windows(text.len())
+        .position(|window| window == text)
+        .map(|position| start + position)
+}
+
+/// Whether the word consists of digits with single separators between them.
+fn is_number(word: &[char]) -> bool {
+    let mut position = 0;
+    while let Some(c) = word.get(position) {
+        match c {
+            '0'..='9' => position += 1,
+            '.' | ',' | '-'
+                if position > 0 && word.get(position + 1).is_some_and(char::is_ascii_digit) =>
+            {
+                position += 2;
+            }
+            _ => return false,
+        }
+    }
+    true
+}
