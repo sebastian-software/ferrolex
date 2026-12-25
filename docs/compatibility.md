@@ -84,5 +84,7 @@ include these languages.
 - Empty entries in `BREAK` and `MAP` tables are skipped. In Lucene, they lead to an endless
   loop or an exception.
 - Word breaks are limited to 256 levels, where Lucene can exceed the stack.
+- With `COMPLEXPREFIXES`, the search for more prefixes ends after 256 of them. If prefixes
+  do not make a word shorter, Lucene searches until it exceeds the stack.
 
 Errors have the same cause as in Lucene but another text.

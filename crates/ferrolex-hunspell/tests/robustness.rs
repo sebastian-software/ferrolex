@@ -194,6 +194,24 @@ fn malformed_entries() {
 }
 
 #[test]
+fn endless_prefixes() {
+    // Lucene reports a stack overflow for both.
+    for (rules, word) in [
+        // After "a", "b" and "c" replace each other.
+        (
+            "PFX A Y 3\nPFX A b a/A .\nPFX A c b/A .\nPFX A b c/A .",
+            "abba",
+        ),
+        // The word gets longer and longer.
+        ("PFX A Y 2\nPFX A aa a/A .\nPFX A aa a/A .", "abab"),
+    ] {
+        let affix = format!("COMPLEXPREFIXES\n{rules}\n");
+        let dictionary = import(affix.as_bytes(), b"1\nx/A\n").expect("the files are valid");
+        use_with(&dictionary, word);
+    }
+}
+
+#[test]
 fn long_words_and_entries() {
     let long = "straße".repeat(2_000);
     use_with(dictionary(), &long);

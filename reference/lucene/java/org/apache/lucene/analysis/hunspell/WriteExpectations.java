@@ -252,7 +252,7 @@ public final class WriteExpectations {
               generator.getAllWordForms(root, new CallLimit(3000)).stream()
                   .map(AffixedWord::getWord)
                   .toList();
-        } catch (CallLimit.Exceeded e) {
+        } catch (CallLimit.Exceeded | StackOverflowError | IndexOutOfBoundsException e) {
           continue;
         }
         if (all.stream().anyMatch(w -> !isPrintable(w))) continue;
@@ -277,7 +277,7 @@ public final class WriteExpectations {
             compressed.write(String.join(SEPARATOR, forbidden) + "\t");
             compressed.write(result == null ? "none\n" : "found\t" + describe(result) + "\n");
             compressions++;
-          } catch (CallLimit.Exceeded e) {
+          } catch (CallLimit.Exceeded | StackOverflowError | IndexOutOfBoundsException e) {
             // The next root may be simpler.
           }
         }
@@ -365,7 +365,8 @@ public final class WriteExpectations {
         String result = within(() -> hunspell.spell(word) ? "1" : "0");
         checks.write(word + "\t" + (result == null ? "timeout" : result) + "\n");
         if (index++ % 3 == 0) {
-          stems.write(word + "\t" + String.join(SEPARATOR, hunspell.getRoots(word)) + "\n");
+          String roots = within(() -> String.join(SEPARATOR, hunspell.getRoots(word)));
+          if (roots != null) stems.write(word + "\t" + roots + "\n");
         }
       }
     }
@@ -398,11 +399,11 @@ public final class WriteExpectations {
     limit.restart();
     try {
       return "found\t" + String.join(SEPARATOR, suggester.suggestNoTimeout(typo, limit));
-    } catch (Deadline.Exceeded | StackOverflowError e) {
-      return "timeout";
     } catch (StringIndexOutOfBoundsException e) {
       // Lucene fails if the misspelled word becomes empty.
       return "found\t";
+    } catch (Deadline.Exceeded | StackOverflowError | IndexOutOfBoundsException e) {
+      return "timeout";
     }
   }
 
@@ -426,12 +427,12 @@ public final class WriteExpectations {
     Files.write(output.resolve("fragments.tsv"), lines);
   }
 
-  /** Runs a calculation, or returns null if it takes too long or never ends. */
+  /** Runs a calculation, or returns null if it takes too long, never ends, or fails. */
   private String within(Callable<String> calculation) throws Exception {
     deadline.restart();
     try {
       return calculation.call();
-    } catch (Deadline.Exceeded | StackOverflowError e) {
+    } catch (Deadline.Exceeded | StackOverflowError | IndexOutOfBoundsException e) {
       return null;
     }
   }

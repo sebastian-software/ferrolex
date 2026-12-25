@@ -33,6 +33,9 @@ use crate::word_case::WordCase;
 use crate::word_context::WordContext;
 use crate::word_storage::{Forms, Joined, WordHash};
 
+/// No word has that many prefixes, so the search is going round in circles.
+const MAX_EXTRA_PREFIXES: usize = 256;
+
 /// The affixes that were removed from a word, at most three.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Affixes {
@@ -98,6 +101,8 @@ struct Search {
     context: WordContext,
     /// Whether words that are not in the dictionary can be left out.
     known_only: bool,
+    /// How many prefixes were removed after the second one.
+    extra_prefixes: usize,
 }
 
 /// Receives the roots of a word and decides whether the search goes on.
@@ -246,6 +251,7 @@ impl<'d> Stemmer<'d> {
         let search = Search {
             context,
             known_only: true,
+            extra_prefixes: 0,
         };
         self.remove_affixes(
             Joined::new(word, &[]),
@@ -267,6 +273,7 @@ impl<'d> Stemmer<'d> {
         let search = Search {
             context: WordContext::SimpleWord,
             known_only: false,
+            extra_prefixes: 0,
         };
         let word = Joined::new(word, &[]);
         self.remove_affixes(word, search, true, Affixes::default(), processor)
@@ -546,7 +553,7 @@ impl<'d> Stemmer<'d> {
     fn apply_affix(
         self,
         stripped: &StrippedWord<'_, 'd>,
-        search: Search,
+        mut search: Search,
         previous: Affixes,
         processor: &mut CandidateProcessor<'_, 'd>,
     ) -> ControlFlow<()> {
@@ -595,7 +602,13 @@ impl<'d> Stemmer<'d> {
                 return ControlFlow::Continue(());
             }
         } else if is_prefix && dictionary.directives.complex_prefixes {
-            // We took away the second prefix: go look for another suffix.
+            // We took away the second prefix: go look for another suffix. Like Lucene,
+            // this also tries more prefixes. If they do not make the word shorter,
+            // Lucene never stops and reports a stack overflow.
+            if search.extra_prefixes == MAX_EXTRA_PREFIXES {
+                return ControlFlow::Break(());
+            }
+            search.extra_prefixes += 1;
             true
         } else if is_second_stage_suffix {
             // We took away a prefix, then a suffix: go look for another suffix.
