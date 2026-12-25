@@ -25,8 +25,9 @@ digests of the source bytes, an SPDX license expression, and the license notice.
 We offer every dictionary of the catalog as a ZIP archive on our own server,
 `assets.ferrolex.dev`, for everyone who wants to download it by hand. An archive contains
 the unchanged `.aff` and `.dic` files, the notices of the authors, the texts of all licenses
-that the expression names, and the origin. For generated dictionaries, it names the project
-that has the source files.
+that the expression names, and the origin. With version 3 of the LGPL, it also contains the
+GPL, which the LGPL refers to. If another project maintains the dictionary or its basis, the
+archive names that project.
 
 Archives are immutable. Their address contains a part of their digest, the catalog pins
 size and digest, and nothing on the server is replaced or deleted, because released
