@@ -793,7 +793,7 @@ impl CliError {
 }
 
 impl fmt::Display for CliError {
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "each error variant keeps its path-aware diagnostic adjacent to its definition"
     )]

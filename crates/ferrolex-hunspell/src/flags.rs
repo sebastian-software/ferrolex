@@ -21,11 +21,9 @@
 
 use crate::decoding::decode_utf8;
 
-/// A flag: one UTF-16 code unit, two ASCII characters, or a number.
+/// A flag: one UTF-16 code unit, two ASCII characters, or a number. The flag 0 can
+/// occur in the files, but like in Lucene, it has no effect.
 pub(crate) type Flag = u16;
-
-/// The value of a directive that was never given.
-pub(crate) const FLAG_UNSET: Flag = 0;
 
 /// Flags from here on are reserved for the engine itself.
 pub(crate) const DEFAULT_FLAGS: Flag = 65510;

@@ -30,7 +30,8 @@ use crate::chars::is_upper;
 use crate::check_compound_pattern::CheckCompoundPattern;
 use crate::compound_rule::PartFlags;
 use crate::dictionary::Dictionary;
-use crate::flags::{FLAG_UNSET, HIDDEN_FLAG};
+use crate::flag_enumerator::FlagSetId;
+use crate::flags::HIDDEN_FLAG;
 use crate::stemmer::{Affixes, FoundRoot, Stemmer};
 use crate::timeout::{Stopped, TimeLimit};
 use crate::word_case::WordCase;
@@ -51,7 +52,7 @@ const MAX_DEPTH: usize = 256;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Root {
     pub(crate) word: Vec<char>,
-    pub(crate) entry_id: u32,
+    pub(crate) flag_set: FlagSetId,
     pub(crate) affixes: Affixes,
 }
 
@@ -59,7 +60,7 @@ impl From<&FoundRoot<'_>> for Root {
     fn from(root: &FoundRoot<'_>) -> Self {
         Self {
             word: root.stem.to_vec(),
-            entry_id: root.entry_id,
+            flag_set: root.flag_set,
             affixes: root.affixes,
         }
     }
@@ -228,7 +229,9 @@ impl<'d> Hunspell<'d> {
                 return result;
             }
         }
-        if !self.dictionary.breaks.is_empty() && !self.has_too_many_break_occurrences(word) {
+        if !self.dictionary.directives.breaks.is_empty()
+            && !self.has_too_many_break_occurrences(word)
+        {
             let depth = self.break_depth.get();
             if depth >= MAX_DEPTH {
                 return Ok(false);
@@ -285,7 +288,7 @@ impl<'d> Hunspell<'d> {
 
     fn is_forbidden(&self, root: &Root) -> bool {
         self.dictionary
-            .has_flag(root.entry_id, self.dictionary.forbidden_word)
+            .has_flag(root.flag_set, self.dictionary.directives.forbidden_word)
     }
 
     /// The forbidden dictionary entry that a word is derived from, if there is one.
@@ -319,14 +322,12 @@ impl<'d> Hunspell<'d> {
     }
 
     fn check_compounds(&self, word: &[char], original_case: Option<WordCase>) -> Checked<bool> {
-        if self.dictionary.compound_rules.is_some()
+        if self.dictionary.directives.compound_rules.is_some()
             && self.check_compound_rules(word, &mut Vec::new())?
         {
             return Ok(true);
         }
-        if self.dictionary.compound_begin != FLAG_UNSET
-            || self.dictionary.compound_flag != FLAG_UNSET
-        {
+        if self.dictionary.directives.have_compound_flags() {
             return self.check_compound_parts(word, 0, original_case, None);
         }
         Ok(false)
@@ -365,14 +366,14 @@ impl<'d> Hunspell<'d> {
         };
         let mut result = None;
         let _ = self.stemmer.find_roots(word, context, &mut |root| {
-            if !self.accepts_case(original_case, root.entry_id, root.stem) {
-                return if self.dictionary.has_flag(root.entry_id, HIDDEN_FLAG) {
+            if !self.accepts_case(original_case, root.flag_set, root.stem) {
+                return if self.dictionary.has_flag(root.flag_set, HIDDEN_FLAG) {
                     ControlFlow::Continue(())
                 } else {
                     ControlFlow::Break(())
                 };
             }
-            if self.accepts_stem(root.entry_id) {
+            if self.accepts_stem(root.flag_set) {
                 result = Some(Root::from(root));
             }
             ControlFlow::Break(())
@@ -380,23 +381,30 @@ impl<'d> Hunspell<'d> {
         Ok(result)
     }
 
-    fn accepts_case(&self, original_case: Option<WordCase>, entry_id: u32, root: &[char]) -> bool {
+    fn accepts_case(
+        &self,
+        original_case: Option<WordCase>,
+        flag_set: FlagSetId,
+        root: &[char],
+    ) -> bool {
         let dictionary = self.dictionary;
         let Some(original_case) = original_case else {
-            return !dictionary.has_flag(entry_id, HIDDEN_FLAG);
+            return !dictionary.has_flag(flag_set, HIDDEN_FLAG);
         };
-        !dictionary.has_flag(entry_id, dictionary.keep_case)
-            || dictionary.check_sharp_s && original_case == WordCase::Title && root.contains(&'ß')
+        !dictionary.has_flag(flag_set, dictionary.directives.keep_case)
+            || dictionary.directives.check_sharp_s
+                && original_case == WordCase::Title
+                && root.contains(&'ß')
     }
 
-    fn accepts_stem(&self, entry_id: u32) -> bool {
+    fn accepts_stem(&self, flag_set: FlagSetId) -> bool {
         self.suggesting.is_none()
             || !self
                 .dictionary
-                .has_flag(entry_id, self.dictionary.no_suggest)
+                .has_flag(flag_set, self.dictionary.directives.no_suggest)
                 && !self
                     .dictionary
-                    .has_flag(entry_id, self.dictionary.sub_standard)
+                    .has_flag(flag_set, self.dictionary.directives.sub_standard)
     }
 
     /// Splits `text` from `start` on into compound parts that follow `previous`.
@@ -408,9 +416,9 @@ impl<'d> Hunspell<'d> {
         previous: Option<&CompoundPart<'_>>,
     ) -> Checked<bool> {
         let dictionary = self.dictionary;
-        if previous
-            .is_some_and(|part| part.index + 2 > dictionary.compound_max || part.index > MAX_DEPTH)
-        {
+        if previous.is_some_and(|part| {
+            part.index + 2 > dictionary.directives.compound_max || part.index > MAX_DEPTH
+        }) {
             return Ok(false);
         }
         let context = match previous {
@@ -418,12 +426,12 @@ impl<'d> Hunspell<'d> {
             Some(_) => WordContext::CompoundMiddle,
         };
         let word = &text[start..];
-        let limit = (word.len() + 1).saturating_sub(dictionary.compound_min);
-        for length in dictionary.compound_min..limit {
+        let limit = (word.len() + 1).saturating_sub(dictionary.directives.compound_min);
+        for length in dictionary.directives.compound_min..limit {
             if self.may_break_into_compounds(text, start, start + length) {
                 let mut root = self.find_stem(&word[..length], original_case, context)?;
                 if root.is_none()
-                    && dictionary.simplified_triple
+                    && dictionary.directives.simplified_triple
                     && word[length - 1] == word[length]
                 {
                     root = self.find_stem(&word[..=length], original_case, context)?;
@@ -478,7 +486,7 @@ impl<'d> Hunspell<'d> {
         if !starts.contains(&text[start + length]) {
             return Ok(false);
         }
-        for pattern in &self.dictionary.check_compound_patterns {
+        for pattern in &self.dictionary.directives.check_compound_patterns {
             let Some(expanded) = pattern.expand_replacement(text, &text[start..], length) else {
                 continue;
             };
@@ -515,7 +523,8 @@ impl<'d> Hunspell<'d> {
         let last = self.find_stem(rest, original_case, WordContext::CompoundEnd)?;
         if let Some(last) = last
             && !self.is_forbidden(&last)
-            && !(self.dictionary.check_compound_dup && is_same_root(&previous.root, &last))
+            && !(self.dictionary.directives.check_compound_dup
+                && is_same_root(&previous.root, &last))
             && !self.has_force_upper_case_problem(&last, original_case, text)
             && self.may_compound(previous, &last, rest.len(), original_case)?
         {
@@ -537,7 +546,7 @@ impl<'d> Hunspell<'d> {
             _ => {}
         }
         self.dictionary
-            .has_flag(root.entry_id, self.dictionary.force_upper_case)
+            .has_flag(root.flag_set, self.dictionary.directives.force_upper_case)
     }
 
     /// Whether `next` can follow the given part.
@@ -555,13 +564,19 @@ impl<'d> Hunspell<'d> {
         };
         let patterns_ok = match part.enabling_pattern {
             Some(pattern) => prohibits(pattern),
-            None => !dictionary.check_compound_patterns.iter().any(prohibits),
+            None => !dictionary
+                .directives
+                .check_compound_patterns
+                .iter()
+                .any(prohibits),
         };
         if !patterns_ok {
             return Ok(false);
         }
         let pair = &tail[..part.length + next_length];
-        if dictionary.check_compound_rep && self.is_misspelled_simple_word(pair, original_case)? {
+        if dictionary.directives.check_compound_rep
+            && self.is_misspelled_simple_word(pair, original_case)?
+        {
             return Ok(false);
         }
         let (first, second) = pair.split_at(part.length);
@@ -575,7 +590,7 @@ impl<'d> Hunspell<'d> {
         original_case: Option<WordCase>,
     ) -> Checked<bool> {
         let chars = CharSet::of(word.iter().copied());
-        for entry in &self.dictionary.rep_table {
+        for entry in &self.dictionary.directives.rep_table {
             if !entry.is_middle() || !entry.might_match(chars) {
                 continue;
             }
@@ -594,14 +609,14 @@ impl<'d> Hunspell<'d> {
 
     fn may_break_into_compounds(&self, text: &[char], start: usize, position: usize) -> bool {
         let (before, after) = (text[position - 1], text[position]);
-        if self.dictionary.check_compound_case
+        if self.dictionary.directives.check_compound_case
             && (is_upper(before) || is_upper(after))
             && before != '-'
             && after != '-'
         {
             return false;
         }
-        if self.dictionary.check_compound_triple && before == after {
+        if self.dictionary.directives.check_compound_triple && before == after {
             // Lucene compares a position in the whole text with the length of the
             // rest here.
             let length = text.len() - start;
@@ -623,7 +638,7 @@ impl<'d> Hunspell<'d> {
             return Ok(false);
         }
         self.check_time()?;
-        let compound_min = self.dictionary.compound_min;
+        let compound_min = self.dictionary.directives.compound_min;
         let limit = (word.len() + 1).saturating_sub(compound_min);
         for length in compound_min..limit {
             let (first, rest) = word.split_at(length);
@@ -652,7 +667,10 @@ impl<'d> Hunspell<'d> {
             text.splice(0..0, part.iter().copied());
             let root = Root {
                 word: part.to_vec(),
-                entry_id: forms.iter().next().map_or(0, |form| form.entry_id),
+                flag_set: forms
+                    .iter()
+                    .next()
+                    .map_or(FlagSetId::EMPTY, |form| form.flag_set),
                 affixes: Affixes::default(),
             };
             parts.insert(
@@ -667,6 +685,7 @@ impl<'d> Hunspell<'d> {
 
     fn may_have_compound_rule(&self, parts: &[PartFlags<'_>]) -> bool {
         self.dictionary
+            .directives
             .compound_rules
             .iter()
             .flatten()
@@ -679,13 +698,14 @@ impl<'d> Hunspell<'d> {
         parts: &mut Vec<PartFlags<'w>>,
     ) -> bool {
         let last = parts.len();
-        parts.push(PartFlags::Entry(0));
+        parts.push(PartFlags::Entry(FlagSetId::EMPTY));
         let found = self
             .stemmer
             .find_roots(word, WordContext::CompoundRuleEnd, &mut |root| {
-                parts[last] = PartFlags::Entry(root.entry_id);
+                parts[last] = PartFlags::Entry(root.flag_set);
                 let matches = self
                     .dictionary
+                    .directives
                     .compound_rules
                     .iter()
                     .flatten()
@@ -708,7 +728,7 @@ impl<'d> Hunspell<'d> {
     }
 
     fn try_breaks(&self, word: &[char]) -> Checked<bool> {
-        let breaks = &self.dictionary.breaks;
+        let breaks = &self.dictionary.directives.breaks;
         for text in &breaks.starting {
             if word.len() > text.len()
                 && word.starts_with(text)
@@ -746,7 +766,7 @@ impl<'d> Hunspell<'d> {
 
     fn has_too_many_break_occurrences(&self, word: &[char]) -> bool {
         let mut occurrences = 0;
-        for text in &self.dictionary.breaks.middle {
+        for text in &self.dictionary.directives.breaks.middle {
             let mut position = 0;
             while let Some(found) = find(word, text, position) {
                 occurrences += 1;
@@ -780,7 +800,7 @@ impl<'d> Hunspell<'d> {
 }
 
 fn is_same_root(a: &Root, b: &Root) -> bool {
-    a.entry_id == b.entry_id && a.word == b.word
+    a.flag_set == b.flag_set && a.word == b.word
 }
 
 /// The first occurrence of `text` in `word` from `start` on.

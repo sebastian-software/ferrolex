@@ -39,6 +39,7 @@ mod compound_rule;
 mod conv_table;
 mod decoding;
 mod dictionary;
+mod directives;
 mod error;
 mod explanation;
 mod flag_enumerator;
@@ -177,7 +178,7 @@ impl HunspellDictionary {
     /// with `WORDCHARS`.
     #[must_use]
     pub fn word_characters(&self) -> &str {
-        &self.dictionary.word_chars
+        &self.dictionary.directives.word_chars
     }
 }
 
@@ -189,7 +190,7 @@ impl fmt::Debug for HunspellDictionary {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("HunspellDictionary")
-            .field("language", &self.dictionary.language)
+            .field("language", &self.dictionary.directives.language)
             .finish_non_exhaustive()
     }
 }

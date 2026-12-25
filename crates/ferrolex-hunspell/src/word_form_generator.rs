@@ -28,9 +28,8 @@ use std::ops::ControlFlow;
 use std::rc::Rc;
 
 use crate::affix_condition::AffixKind;
-use crate::dictionary::Dictionary;
-use crate::flag_enumerator::has_flag_in_sorted;
-use crate::flags::{DEFAULT_FLAGS, FLAG_UNSET, Flag};
+use crate::dictionary::{AffixId, Dictionary};
+use crate::flags::{DEFAULT_FLAGS, Flag};
 use crate::priority_queue::PriorityQueue;
 use crate::stemmer::Stemmer;
 
@@ -41,9 +40,9 @@ pub(crate) struct AffixedWord {
     /// The dictionary entry.
     pub(crate) stem: Rc<[char]>,
     /// The ids of the prefixes, the outermost first.
-    pub(crate) prefixes: Vec<u32>,
+    pub(crate) prefixes: Vec<AffixId>,
     /// The ids of the suffixes, the outermost first.
-    pub(crate) suffixes: Vec<u32>,
+    pub(crate) suffixes: Vec<AffixId>,
 }
 
 /// A dictionary entry with its flags in the format of the dictionary.
@@ -75,7 +74,7 @@ pub(crate) struct WordFormGenerator<'d> {
 }
 
 struct AffixEntry {
-    id: u32,
+    id: AffixId,
     kind: AffixKind,
     text: Vec<char>,
 }
@@ -121,7 +120,7 @@ impl<'d> WordFormGenerator<'d> {
             .into_iter()
             .flat_map(crate::word_storage::Forms::iter)
             .flat_map(|form| {
-                let flags = presentable_flags(self.dictionary.flag_lookup.flags(form.entry_id));
+                let flags = presentable_flags(self.dictionary.flag_lookup.flags(form.flag_set));
                 self.word_forms(root, &flags)
             })
             .collect()
@@ -142,7 +141,8 @@ impl<'d> WordFormGenerator<'d> {
             suffixes: Vec::new(),
         };
         let mut result = Vec::new();
-        if !has_flag_in_sorted(self.dictionary.need_affix, &flags) {
+        let need_affix = self.dictionary.directives.need_affix;
+        if need_affix.is_none_or(|flag| !flags.contains(&flag)) {
             result.push(bare.clone());
         }
         self.expand(&bare, &flags, &mut result);
@@ -177,10 +177,10 @@ impl<'d> WordFormGenerator<'d> {
 
     fn is_forbidden_word(&self, word: &[char]) -> bool {
         let dictionary = self.dictionary;
-        dictionary.forbidden_word != FLAG_UNSET
-            && dictionary
-                .lookup_word(word)
-                .is_some_and(|forms| dictionary.any_has_flag(forms, dictionary.forbidden_word))
+        dictionary.directives.forbidden_word.is_some()
+            && dictionary.lookup_word(word).is_some_and(|forms| {
+                dictionary.any_has_flag(forms, dictionary.directives.forbidden_word)
+            })
     }
 
     fn expand(&self, stem: &AffixedWord, flags: &[Flag], result: &mut Vec<AffixedWord>) {
@@ -196,7 +196,7 @@ impl<'d> WordFormGenerator<'d> {
                     continue;
                 };
                 let affix = self.dictionary.affix(entry.id);
-                let append = self.dictionary.flag_lookup.flags(affix.append.into());
+                let append = self.dictionary.flag_lookup.flags(affix.append);
                 if !self.should_consider_at_all(append) {
                     continue;
                 }
@@ -239,22 +239,24 @@ impl<'d> WordFormGenerator<'d> {
     }
 
     fn should_consider_at_all(&self, flags: &[Flag]) -> bool {
-        let dictionary = self.dictionary;
+        let directives = &self.dictionary.directives;
         ![
-            dictionary.compound_begin,
-            dictionary.compound_middle,
-            dictionary.compound_end,
-            dictionary.forbidden_word,
-            dictionary.only_in_compound,
+            directives.compound_begin,
+            directives.compound_middle,
+            directives.compound_end,
+            directives.forbidden_word,
+            directives.only_in_compound,
         ]
         .iter()
+        .flatten()
         .any(|flag| flags.contains(flag))
     }
 
     fn update_flags(&self, flags: &[Flag], to_remove: Flag, to_append: &[Flag]) -> Vec<Flag> {
+        let need_affix = self.dictionary.directives.need_affix;
         let kept = flags
             .iter()
-            .filter(|&&flag| flag != to_remove && flag != self.dictionary.need_affix);
+            .filter(|&&flag| flag != to_remove && Some(flag) != need_affix);
         let updated: BTreeSet<Flag> = kept.chain(to_append).copied().collect();
         // Lucene fills up the array with zeros here, which is not a flag of any affix.
         updated.into_iter().collect()
@@ -272,7 +274,7 @@ impl<'d> WordFormGenerator<'d> {
         };
         let is_allowed = match (kind, same_affixes.len()) {
             (_, 2) => false,
-            (AffixKind::Prefix, 1) => self.dictionary.complex_prefixes,
+            (AffixKind::Prefix, 1) => self.dictionary.directives.complex_prefixes,
             (AffixKind::Prefix, _) => true,
             (AffixKind::Suffix, _) => stem.prefixes.is_empty(),
         };
@@ -295,7 +297,7 @@ impl<'d> WordFormGenerator<'d> {
             .process_words(1, usize::MAX, false, |entry| {
                 // With morphological data, Lucene looks at every second homonym only.
                 for form in entry.forms.iter().step_by(form_step) {
-                    let flags = self.dictionary.flag_lookup.flags(form.entry_id);
+                    let flags = self.dictionary.flag_lookup.flags(form.flag_set);
                     self.word_forms(entry.root, flags)
                         .iter()
                         .for_each(&mut consumer);
@@ -507,8 +509,10 @@ impl<'g, 'd> WordCompressor<'g, 'd> {
             if self.words.contains(&word) || self.existing_stems.contains(&word[..]) {
                 continue;
             }
-            let forbidden_word = self.generator.dictionary.forbidden_word;
-            if self.forbidden.contains(&word) && forbidden_word != FLAG_UNSET {
+            let forbidden_word = self.generator.dictionary.directives.forbidden_word;
+            if self.forbidden.contains(&word)
+                && let Some(forbidden_word) = forbidden_word
+            {
                 self.add_entry(&mut result, &word, &[forbidden_word]);
             } else {
                 result.extra_generated.push(word.into_iter().collect());
@@ -525,7 +529,12 @@ impl<'g, 'd> WordCompressor<'g, 'd> {
         };
         list.push(DictionaryEntry {
             stem: stem.iter().collect(),
-            flags: self.generator.dictionary.flag_parsing.print_flags(flags),
+            flags: self
+                .generator
+                .dictionary
+                .directives
+                .flag_parsing
+                .print_flags(flags),
         });
     }
 

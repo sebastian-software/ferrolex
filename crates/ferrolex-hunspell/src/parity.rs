@@ -260,7 +260,7 @@ fn compare_entries(dictionary: &HunspellDictionary, lines: &[Vec<String>], repor
             }
             let mut line: String = entry.root.iter().collect();
             for form in entry.forms.iter() {
-                let flags = dictionary.flag_lookup.flags(form.entry_id);
+                let flags = dictionary.flag_lookup.flags(form.flag_set);
                 let flags: Vec<String> = flags.iter().map(ToString::to_string).collect();
                 line.push('\t');
                 line.push_str(&flags.join(","));

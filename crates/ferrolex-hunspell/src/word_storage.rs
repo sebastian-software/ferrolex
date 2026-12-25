@@ -21,6 +21,8 @@
 
 use std::borrow::Cow;
 
+use crate::flag_enumerator::FlagSetId;
+
 const OFFSET_BITS: u32 = 25;
 const OFFSET_MASK: u32 = (1 << OFFSET_BITS) - 1;
 const COLLISION_MASK: u32 = 0x40;
@@ -169,7 +171,7 @@ pub(crate) struct Forms<'d> {
 /// 0 if there is none.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Form {
-    pub(crate) entry_id: u32,
+    pub(crate) flag_set: FlagSetId,
     pub(crate) morph_data_id: u32,
 }
 
@@ -180,7 +182,7 @@ impl<'d> Forms<'d> {
             position: self.position,
         };
         (0..self.count).map(move |_| Form {
-            entry_id: reader.read(),
+            flag_set: FlagSetId(reader.read()),
             morph_data_id: if self.has_custom_morph_data {
                 reader.read()
             } else {
@@ -428,8 +430,7 @@ fn has_length_in_range(mask: u32, min_length: usize, max_length: usize) -> bool 
 /// The flags of one homonym, as far as the storage needs to know them.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct EntryFlags {
-    /// The id of the flag set.
-    pub(crate) id: u32,
+    pub(crate) flag_set: FlagSetId,
     /// Whether the entry was only added for a different capitalization.
     pub(crate) is_hidden: bool,
     /// Whether the flags rule out that the word is suggested.
@@ -558,7 +559,7 @@ impl Builder {
         let count = u32::try_from(group.len() * numbers_per_form);
         self.write(count.map_err(|_| "Too many homonyms".to_owned())?);
         for (flags, morph_data_id) in group.drain(..) {
-            self.write(flags.id);
+            self.write(flags.flag_set.0);
             if self.has_custom_morph_data {
                 self.write(morph_data_id);
             }

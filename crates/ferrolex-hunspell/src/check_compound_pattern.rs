@@ -61,7 +61,7 @@ impl Side {
     fn has_all_flags(&self, dictionary: &Dictionary, root: &Root) -> bool {
         self.flags
             .iter()
-            .all(|&flag| dictionary.has_flag(root.entry_id, flag))
+            .all(|&flag| dictionary.has_flag(root.flag_set, flag))
     }
 }
 

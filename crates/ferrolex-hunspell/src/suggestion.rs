@@ -46,7 +46,7 @@ impl Suggestion {
         };
         let mut results = vec![clean_output(speller, result)];
         if original_case == WordCase::Upper
-            && speller.dictionary.check_sharp_s
+            && speller.dictionary.directives.check_sharp_s
             && raw.contains(&'ß')
         {
             results.push(clean_output(speller, &raw));
@@ -77,7 +77,7 @@ fn adjust_case(candidate: &[char], misspelled: &[char], original_case: WordCase)
 }
 
 fn clean_output(speller: &Hunspell<'_>, text: &[char]) -> Vec<char> {
-    match &speller.dictionary.oconv {
+    match &speller.dictionary.directives.oconv {
         Some(oconv) => oconv.apply_mappings(text),
         None => text.to_vec(),
     }

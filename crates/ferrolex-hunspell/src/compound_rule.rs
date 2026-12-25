@@ -20,11 +20,9 @@
 //! Patterns of the `COMPOUNDRULE` directive.
 
 use crate::dictionary::Dictionary;
+use crate::flag_enumerator::FlagSetId;
 use crate::flags::{Flag, FlagParsing};
 use crate::word_storage::Forms;
-
-const STAR: Flag = b'*' as Flag;
-const QUESTION_MARK: Flag = b'?' as Flag;
 
 /// The flags of one part of a compound.
 #[derive(Clone, Copy)]
@@ -32,91 +30,110 @@ pub(crate) enum PartFlags<'d> {
     /// Any homonym of a dictionary word.
     Forms(Forms<'d>),
     /// One particular dictionary entry.
-    Entry(u32),
+    Entry(FlagSetId),
 }
 
 impl PartFlags<'_> {
     fn has_flag(self, dictionary: &Dictionary, flag: Flag) -> bool {
         match self {
             Self::Forms(forms) => dictionary.any_has_flag(forms, flag),
-            Self::Entry(entry_id) => dictionary.has_flag(entry_id, flag),
+            Self::Entry(flag_set) => dictionary.has_flag(flag_set, flag),
+        }
+    }
+}
+
+/// How many parts in a row can have a flag.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Repetition {
+    One,
+    /// Written as `?`.
+    AtMostOne,
+    /// Written as `*`.
+    Any,
+}
+
+impl Repetition {
+    /// Lucene does not tell the symbols from flags with the same character code.
+    fn of_symbol(symbol: Flag) -> Option<Self> {
+        match symbol {
+            0x2a => Some(Self::Any),
+            0x3f => Some(Self::AtMostOne),
+            _ => None,
         }
     }
 }
 
 #[derive(Debug)]
 pub(crate) struct CompoundRule {
-    /// Flags, each optionally followed by `*` or `?`.
-    data: Box<[Flag]>,
+    elements: Box<[(Flag, Repetition)]>,
 }
 
 impl CompoundRule {
     pub(crate) fn new(rule: &str, flag_parsing: FlagParsing) -> Result<Self, String> {
-        let mut data = Vec::new();
+        let mut flags = Vec::new();
         let mut rest = rule;
         while let Some((before, group)) = rest.split_once('(') {
-            data.extend(flag_parsing.parse_flags(before)?);
+            flags.extend(flag_parsing.parse_flags(before)?);
             let (flag, after) = group
                 .split_once(')')
                 .ok_or_else(|| format!("Unmatched parentheses: {rule}"))?;
-            data.extend(flag_parsing.parse_flags(flag)?);
+            flags.extend(flag_parsing.parse_flags(flag)?);
             rest = after;
-            for (symbol, encoded) in [('?', QUESTION_MARK), ('*', STAR)] {
-                if let Some(after) = rest.strip_prefix(symbol) {
-                    data.push(encoded);
-                    rest = after;
-                    break;
-                }
+            if let Some(after) = rest.strip_prefix(['?', '*']) {
+                flags.push(Flag::from(rest.as_bytes()[0]));
+                rest = after;
             }
         }
-        data.extend(flag_parsing.parse_flags(rest)?);
+        flags.extend(flag_parsing.parse_flags(rest)?);
+
+        let mut elements = Vec::new();
+        let mut flags = flags.into_iter().peekable();
+        while let Some(flag) = flags.next() {
+            let repetition = flags.peek().copied().and_then(Repetition::of_symbol);
+            if repetition.is_some() {
+                flags.next();
+            }
+            elements.push((flag, repetition.unwrap_or(Repetition::One)));
+        }
         Ok(Self {
-            data: data.into_boxed_slice(),
+            elements: elements.into_boxed_slice(),
         })
     }
 
     /// Whether the parts can be the beginning of a word that follows the rule.
     pub(crate) fn may_match(&self, dictionary: &Dictionary, parts: &[PartFlags<'_>]) -> bool {
-        matches(dictionary, &self.data, parts, false)
+        matches(dictionary, &self.elements, parts, false)
     }
 
     /// Whether the parts follow the rule.
     pub(crate) fn fully_matches(&self, dictionary: &Dictionary, parts: &[PartFlags<'_>]) -> bool {
-        matches(dictionary, &self.data, parts, true)
+        matches(dictionary, &self.elements, parts, true)
     }
 }
 
 fn matches(
     dictionary: &Dictionary,
-    pattern: &[Flag],
+    elements: &[(Flag, Repetition)],
     parts: &[PartFlags<'_>],
     fully: bool,
 ) -> bool {
-    let Some((&flag, rest)) = pattern.split_first() else {
+    let Some((&(flag, repetition), elements)) = elements.split_first() else {
         return parts.is_empty();
     };
     if parts.is_empty() && !fully {
         return true;
     }
-    let first_matches = |parts: &[PartFlags<'_>]| {
-        parts
-            .first()
-            .is_some_and(|part| part.has_flag(dictionary, flag))
+    let max_count = match repetition {
+        Repetition::One | Repetition::AtMostOne => 1,
+        Repetition::Any => parts.len(),
     };
-    match rest.split_first() {
-        Some((&STAR, rest)) => {
-            let mut count = 0;
-            while first_matches(&parts[count..]) {
-                count += 1;
-            }
-            (0..=count)
-                .rev()
-                .any(|count| matches(dictionary, rest, &parts[count..], fully))
-        }
-        Some((&QUESTION_MARK, rest)) => {
-            first_matches(parts) && matches(dictionary, rest, &parts[1..], fully)
-                || matches(dictionary, rest, parts, fully)
-        }
-        _ => first_matches(parts) && matches(dictionary, rest, &parts[1..], fully),
-    }
+    let count = parts
+        .iter()
+        .take(max_count)
+        .take_while(|part| part.has_flag(dictionary, flag))
+        .count();
+    let min_count = usize::from(repetition == Repetition::One);
+    (min_count..=count)
+        .rev()
+        .any(|count| matches(dictionary, elements, &parts[count..], fully))
 }

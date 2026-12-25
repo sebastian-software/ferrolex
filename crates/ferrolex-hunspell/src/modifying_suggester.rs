@@ -162,7 +162,7 @@ impl<'s> ModifyingSuggester<'s> {
         }
         has_good |= rep_result != GradedSuggestions::None;
 
-        if !dictionary.map_table.is_empty() {
+        if !dictionary.directives.map_table.is_empty() {
             let beginnings = self.cache.and_then(|cache| cache.beginnings(dictionary));
             self.enumerate_map_replacements(word, beginnings, &mut Vec::new(), 0)?;
         }
@@ -186,7 +186,7 @@ impl<'s> ModifyingSuggester<'s> {
             has_good = true;
         }
 
-        if !has_good && dictionary.enable_split_suggestions {
+        if !has_good && dictionary.directives.enable_split_suggestions {
             self.try_splitting(word)?;
         }
         Ok(has_good)
@@ -196,7 +196,7 @@ impl<'s> ModifyingSuggester<'s> {
         let mut has_best = false;
         let before = self.result.len();
         let chars = CharSet::of(word.iter().copied());
-        let entries = self.speller.dictionary.rep_table.iter();
+        let entries = self.speller.dictionary.directives.rep_table.iter();
         for entry in entries.filter(|entry| entry.might_match(chars)) {
             for candidate in entry.substitute(word) {
                 let candidate = trim(&candidate).to_vec();
@@ -240,7 +240,7 @@ impl<'s> ModifyingSuggester<'s> {
             return Ok(());
         }
         let length = accumulated.len();
-        for entries in &self.speller.dictionary.map_table {
+        for entries in &self.speller.dictionary.directives.map_table {
             for entry in entries {
                 // An empty entry would be replaced again and again.
                 if entry.is_empty() || !word[offset..].starts_with(entry) {
@@ -326,7 +326,7 @@ impl<'s> ModifyingSuggester<'s> {
                 self.try_suggestion(&candidate)?;
             }
             // Check neighbor characters in the keyboard string.
-            for group in &self.speller.dictionary.neighbor_key_groups {
+            for group in &self.speller.dictionary.directives.neighbor_key_groups {
                 if !group.contains(&c) {
                     continue;
                 }
@@ -382,7 +382,7 @@ impl<'s> ModifyingSuggester<'s> {
             if index > 0 {
                 candidate[index - 1] = word[index - 1];
             }
-            for &to_insert in &self.speller.dictionary.try_chars {
+            for &to_insert in &self.speller.dictionary.directives.try_chars {
                 candidate[index] = to_insert;
                 self.try_modified_suggestion(index, &candidate)?;
             }
@@ -414,7 +414,7 @@ impl<'s> ModifyingSuggester<'s> {
     fn try_replacing_char(&mut self, word: &[char]) -> Checked<()> {
         let mut candidate = word.to_vec();
         for (index, &c) in word.iter().enumerate() {
-            for &to_insert in &self.speller.dictionary.try_chars {
+            for &to_insert in &self.speller.dictionary.directives.try_chars {
                 if to_insert != c {
                     candidate[index] = to_insert;
                     self.try_modified_suggestion(index, &candidate)?;
@@ -477,7 +477,7 @@ impl<'s> ModifyingSuggester<'s> {
     }
 
     fn should_split_by_dash(&self) -> bool {
-        let try_chars = &self.speller.dictionary.try_chars;
+        let try_chars = &self.speller.dictionary.directives.try_chars;
         try_chars.contains(&'-') || try_chars.contains(&'a')
     }
 

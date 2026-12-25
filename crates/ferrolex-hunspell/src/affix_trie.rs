@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::dictionary::Affix;
+use crate::dictionary::{Affix, AffixId};
 use crate::flags::{SpecialFlag, SpecialFlags};
 
 /// Maps affix texts to affix ids. Lucene uses a finite-state transducer for this.
@@ -12,7 +12,7 @@ pub(crate) struct AffixTrie {
     nodes: Vec<Node>,
     labels: Vec<char>,
     targets: Vec<u32>,
-    affixes: Vec<u32>,
+    affixes: Vec<AffixId>,
     strips: Vec<u16>,
 }
 
@@ -33,7 +33,7 @@ struct Node {
 /// All affixes with the same text, and what is known about them together.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AffixGroup<'t> {
-    pub(crate) affixes: &'t [u32],
+    pub(crate) affixes: &'t [AffixId],
     /// The distinct strip texts.
     pub(crate) strips: &'t [u16],
     /// The special flags that any of the affixes has.
@@ -51,9 +51,9 @@ impl AffixNode {
 }
 
 impl AffixTrie {
-    pub(crate) fn new(entries: &BTreeMap<Vec<char>, Vec<u32>>) -> Self {
+    pub(crate) fn new(entries: &BTreeMap<Vec<char>, Vec<AffixId>>) -> Self {
         let mut trie = Self::default();
-        let sorted: Vec<(&[char], &[u32])> = entries
+        let sorted: Vec<(&[char], &[AffixId])> = entries
             .iter()
             .map(|(text, affixes)| (text.as_slice(), affixes.as_slice()))
             .collect();
@@ -97,7 +97,7 @@ impl AffixTrie {
             node.has_second_stage = false;
             let start = node.first_affix as usize;
             for &affix in &self.affixes[start..start + node.affix_count as usize] {
-                let affix = &affixes[affix as usize];
+                let affix = &affixes[affix.0 as usize];
                 node.special_flags = node.special_flags.union(affix.special_flags);
                 node.has_second_stage |= affix.has_second_stage;
                 if !self.strips[first_strip..].contains(&affix.strip) {
@@ -150,7 +150,7 @@ impl AffixTrie {
     }
 
     /// The affixes whose text ends at this node.
-    pub(crate) fn affixes(&self, node: AffixNode) -> &[u32] {
+    pub(crate) fn affixes(&self, node: AffixNode) -> &[AffixId] {
         self.nodes.get(node.0 as usize).map_or(&[], |node| {
             let start = node.first_affix as usize;
             &self.affixes[start..start + node.affix_count as usize]
@@ -158,7 +158,7 @@ impl AffixTrie {
     }
 
     /// Visits all texts in ascending order together with their affixes.
-    pub(crate) fn for_each(&self, mut visit: impl FnMut(&[char], &[u32])) {
+    pub(crate) fn for_each(&self, mut visit: impl FnMut(&[char], &[AffixId])) {
         let mut text = Vec::new();
         // Pairs of a node and the length of the text that leads to its parent.
         let mut pending = vec![(AffixNode::ROOT, 0, None)];
@@ -189,7 +189,7 @@ fn to_u32(value: usize) -> u32 {
 mod tests {
     use super::*;
 
-    fn sample() -> BTreeMap<Vec<char>, Vec<u32>> {
+    fn sample() -> BTreeMap<Vec<char>, Vec<AffixId>> {
         [
             ("", vec![7]),
             ("s", vec![1, 4]),
@@ -197,11 +197,16 @@ mod tests {
             ("xy", vec![3]),
         ]
         .into_iter()
-        .map(|(text, affixes)| (text.chars().collect(), affixes))
+        .map(|(text, affixes)| {
+            (
+                text.chars().collect(),
+                affixes.into_iter().map(AffixId).collect(),
+            )
+        })
         .collect()
     }
 
-    fn lookup<'t>(trie: &'t AffixTrie, text: &str) -> Option<&'t [u32]> {
+    fn lookup<'t>(trie: &'t AffixTrie, text: &str) -> Option<&'t [AffixId]> {
         let mut node = AffixNode::ROOT;
         for c in text.chars() {
             node = trie.next(node, c)?;
@@ -212,9 +217,9 @@ mod tests {
     #[test]
     fn finds_affixes_by_text() {
         let trie = AffixTrie::new(&sample());
-        assert_eq!(lookup(&trie, ""), Some(&[7][..]));
-        assert_eq!(lookup(&trie, "s"), Some(&[1, 4][..]));
-        assert_eq!(lookup(&trie, "se"), Some(&[2][..]));
+        assert_eq!(lookup(&trie, ""), Some(&[AffixId(7)][..]));
+        assert_eq!(lookup(&trie, "s"), Some(&[AffixId(1), AffixId(4)][..]));
+        assert_eq!(lookup(&trie, "se"), Some(&[AffixId(2)][..]));
         assert_eq!(lookup(&trie, "x"), Some(&[][..]));
         assert_eq!(lookup(&trie, "q"), None);
     }

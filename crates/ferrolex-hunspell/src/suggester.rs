@@ -23,7 +23,6 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::dictionary::Dictionary;
-use crate::flags::FLAG_UNSET;
 use crate::fragment_checker::{EverythingPossible, FragmentChecker};
 use crate::generating_suggester::GeneratingSuggester;
 use crate::hunspell::{Checked, Hunspell};
@@ -160,7 +159,7 @@ impl<'d> Suggester<'d> {
 
         let speller = Hunspell::for_suggestions(dictionary, time_limit);
         let word_case = WordCase::of(word);
-        if dictionary.force_upper_case != FLAG_UNSET && word_case == WordCase::Lower {
+        if dictionary.directives.force_upper_case.is_some() && word_case == WordCase::Lower {
             let title = dictionary.to_title_case(word);
             if speller.spell(&title)? {
                 suggestions.add(Suggestion::unchanged(title));
@@ -179,7 +178,7 @@ impl<'d> Suggester<'d> {
         )
         .suggest()?;
 
-        if !has_good_suggestions && dictionary.max_ngram_suggestions > 0 {
+        if !has_good_suggestions && dictionary.directives.max_ngram_suggestions > 0 {
             let entries = self.cache.map(|cache| cache.entries(dictionary));
             let generated = GeneratingSuggester::new(&speller, entries).suggest(
                 &dictionary.to_lower_case(word),

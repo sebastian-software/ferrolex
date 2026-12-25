@@ -20,7 +20,7 @@
 //! The place of a root within a word.
 
 use crate::dictionary::Dictionary;
-use crate::flags::{FLAG_UNSET, Flag};
+use crate::flags::Flag;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WordContext {
@@ -51,12 +51,12 @@ impl WordContext {
         }
     }
 
-    pub(crate) fn required_flag(self, dictionary: &Dictionary) -> Flag {
+    pub(crate) fn required_flag(self, dictionary: &Dictionary) -> Option<Flag> {
         match self {
-            Self::CompoundBegin => dictionary.compound_begin,
-            Self::CompoundMiddle => dictionary.compound_middle,
-            Self::CompoundEnd => dictionary.compound_end,
-            Self::CompoundRuleEnd | Self::SimpleWord => FLAG_UNSET,
+            Self::CompoundBegin => dictionary.directives.compound_begin,
+            Self::CompoundMiddle => dictionary.directives.compound_middle,
+            Self::CompoundEnd => dictionary.directives.compound_end,
+            Self::CompoundRuleEnd | Self::SimpleWord => None,
         }
     }
 }

@@ -28,7 +28,6 @@ use super::{analyses, analysis_of, fixtures, read};
 use crate::chars::is_whitespace;
 use crate::decoding::Charset;
 use crate::dictionary::Dictionary;
-use crate::flags::FLAG_UNSET;
 use crate::hunspell::Hunspell;
 use crate::loading::{ImportOptions, load};
 use crate::ngram_fragment_checker::NGramFragmentChecker;
@@ -107,10 +106,11 @@ impl Expectations {
         };
         let dictionary = &self.dictionary;
         let cache = SuggesterCache::default();
-        let has_compounds = dictionary.compound_rules.is_some()
-            || dictionary.compound_begin != FLAG_UNSET
-            || dictionary.compound_flag != FLAG_UNSET;
-        let ngram_lengths = if has_compounds { 2..2 } else { 2..5 };
+        let ngram_lengths = if dictionary.directives.have_compounds() {
+            2..2
+        } else {
+            2..5
+        };
         let checkers: Vec<NGramFragmentChecker> = ngram_lengths
             .map(|n| NGramFragmentChecker::from_all_simple_words(n, dictionary).unwrap())
             .collect();
@@ -148,7 +148,10 @@ impl Expectations {
             }
         }
         let dictionary = &self.dictionary;
-        if dictionary.iconv.is_some() || dictionary.ignore.is_some() || dictionary.ignore_case {
+        if dictionary.directives.iconv.is_some()
+            || dictionary.directives.ignore.is_some()
+            || dictionary.ignore_case
+        {
             return problems;
         }
         let suggested = self.suggestions.iter().flatten();

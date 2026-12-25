@@ -320,7 +320,7 @@ pub(crate) fn sync_parent_directory(parent: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-#[allow(
+#[expect(
     clippy::unnecessary_wraps,
     reason = "all platforms share one fallible directory-sync call site"
 )]

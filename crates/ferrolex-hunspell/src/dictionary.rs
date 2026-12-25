@@ -24,14 +24,15 @@ use std::collections::BTreeSet;
 
 use crate::affix_condition::{AffixCondition, AffixKind};
 use crate::affix_trie::AffixTrie;
-use crate::chars::{to_lower, to_upper};
-use crate::check_compound_pattern::CheckCompoundPattern;
-use crate::compound_rule::CompoundRule;
-use crate::conv_table::ConvTable;
-use crate::flag_enumerator::FlagLookup;
-use crate::flags::{FLAG_UNSET, Flag, FlagParsing, SpecialFlag, SpecialFlags};
-use crate::rep_entry::RepEntry;
+use crate::directives::Directives;
+use crate::flag_enumerator::{FlagLookup, FlagSetId};
+use crate::flags::{Flag, SpecialFlags};
+use crate::word_case::Casing;
 use crate::word_storage::{Forms, Joined, WordStorage};
+
+/// The position of an affix rule in [`Dictionary::affixes`].
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct AffixId(pub(crate) u32);
 
 /// The data of one affix rule.
 #[derive(Clone, Copy, Debug)]
@@ -43,112 +44,39 @@ pub(crate) struct Affix {
     pub(crate) condition: u16,
     /// Whether the affix can be combined with one of the other kind.
     pub(crate) is_cross_product: bool,
-    /// Id of the flags in the continuation class.
-    pub(crate) append: u16,
+    /// The flags in the continuation class.
+    pub(crate) append: FlagSetId,
     /// Which special flags the continuation class contains.
     pub(crate) special_flags: SpecialFlags,
     /// Whether another affix of the same kind can follow when this one is removed.
     pub(crate) has_second_stage: bool,
 }
 
-/// Possible word breaks according to `BREAK` directives.
-#[derive(Debug)]
-pub(crate) struct Breaks {
-    pub(crate) starting: Vec<Vec<char>>,
-    pub(crate) ending: Vec<Vec<char>>,
-    pub(crate) middle: Vec<Vec<char>>,
-}
-
-impl Default for Breaks {
-    fn default() -> Self {
-        let minus = vec![vec!['-']];
-        Self {
-            starting: minus.clone(),
-            ending: minus.clone(),
-            middle: minus,
-        }
-    }
-}
-
-impl Breaks {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.starting.is_empty() && self.ending.is_empty() && self.middle.is_empty()
-    }
-}
-
 /// Everything known about one Hunspell dictionary.
 #[derive(Debug)]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "one field per directive of the affix file"
-)]
 pub(crate) struct Dictionary {
+    pub(crate) directives: Directives,
+    /// Whether the case of words does not matter.
+    pub(crate) ignore_case: bool,
     pub(crate) prefixes: AffixTrie,
     pub(crate) suffixes: AffixTrie,
-    pub(crate) breaks: Breaks,
+    pub(crate) affixes: Vec<Affix>,
     /// All condition checks used by prefixes and suffixes. They are typically
     /// re-used across many rules, so they are deduplicated. The first one is always
     /// true.
     pub(crate) conditions: Vec<AffixCondition>,
+    /// The unique strip texts in one array, and where each of them starts.
+    pub(crate) strip_data: Vec<char>,
+    pub(crate) strip_offsets: Vec<usize>,
+    /// The characters that a replacement in `CHECKCOMPOUNDPATTERN` can start with.
+    pub(crate) compound_replacement_starts: Vec<char>,
     /// The entries in the `.dic` file, mapping to their set of flags.
     pub(crate) words: WordStorage,
     /// The unique flag sets. In theory there may be many, but in practice there are
     /// few.
     pub(crate) flag_lookup: FlagLookup,
-    /// The unique strip texts in one array, and where each of them starts.
-    pub(crate) strip_data: Vec<char>,
-    pub(crate) strip_offsets: Vec<usize>,
-    pub(crate) word_chars: String,
-    pub(crate) affixes: Vec<Affix>,
-    pub(crate) flag_parsing: FlagParsing,
     /// Morphological data; the first entry is empty.
     pub(crate) morph_data: Vec<String>,
-    pub(crate) ignore_case: bool,
-    pub(crate) check_sharp_s: bool,
-    pub(crate) complex_prefixes: bool,
-    pub(crate) circumfix: Flag,
-    pub(crate) keep_case: Flag,
-    pub(crate) force_upper_case: Flag,
-    pub(crate) need_affix: Flag,
-    pub(crate) forbidden_word: Flag,
-    pub(crate) only_in_compound: Flag,
-    pub(crate) compound_begin: Flag,
-    pub(crate) compound_middle: Flag,
-    pub(crate) compound_end: Flag,
-    pub(crate) compound_flag: Flag,
-    pub(crate) compound_permit: Flag,
-    pub(crate) compound_forbid: Flag,
-    pub(crate) check_compound_case: bool,
-    pub(crate) check_compound_dup: bool,
-    pub(crate) check_compound_rep: bool,
-    pub(crate) check_compound_triple: bool,
-    pub(crate) simplified_triple: bool,
-    pub(crate) compound_min: usize,
-    pub(crate) compound_max: usize,
-    pub(crate) compound_rules: Option<Vec<CompoundRule>>,
-    pub(crate) check_compound_patterns: Vec<CheckCompoundPattern>,
-    /// The characters that a replacement in the patterns can start with.
-    pub(crate) compound_replacement_starts: Vec<char>,
-    /// Ignored characters in dictionary, affixes, and input.
-    pub(crate) ignore: Option<Vec<char>>,
-    pub(crate) try_chars: Vec<char>,
-    pub(crate) neighbor_key_groups: Vec<Vec<char>>,
-    pub(crate) enable_split_suggestions: bool,
-    pub(crate) rep_table: Vec<RepEntry>,
-    pub(crate) map_table: Vec<Vec<Vec<char>>>,
-    pub(crate) max_diff: i32,
-    pub(crate) max_ngram_suggestions: i32,
-    pub(crate) only_max_diff: bool,
-    pub(crate) no_suggest: Flag,
-    pub(crate) sub_standard: Flag,
-    pub(crate) iconv: Option<ConvTable>,
-    pub(crate) oconv: Option<ConvTable>,
-    /// Whether suffixes can be stripped "down to nothing".
-    pub(crate) full_strip: bool,
-    /// The language of the dictionary.
-    pub(crate) language: Option<String>,
-    /// Whether case algorithms should use the Turkish and Azeri mapping.
-    pub(crate) alternate_casing: bool,
 }
 
 impl Dictionary {
@@ -166,8 +94,8 @@ impl Dictionary {
         }
     }
 
-    pub(crate) fn affix(&self, affix: u32) -> &Affix {
-        &self.affixes[affix as usize]
+    pub(crate) fn affix(&self, affix: AffixId) -> &Affix {
+        &self.affixes[affix.0 as usize]
     }
 
     pub(crate) fn affix_trie(&self, kind: AffixKind) -> &AffixTrie {
@@ -192,27 +120,24 @@ impl Dictionary {
         (affix.condition != 0).then(|| &self.conditions[usize::from(affix.condition)])
     }
 
-    pub(crate) fn has_flag(&self, entry_id: u32, flag: Flag) -> bool {
-        flag != FLAG_UNSET && self.flag_lookup.has_flag(entry_id, flag)
+    /// Whether a flag set contains a flag. No set contains the flag of a directive that
+    /// the affix file does not have.
+    pub(crate) fn has_flag(&self, flag_set: FlagSetId, flag: impl Into<Option<Flag>>) -> bool {
+        flag.into()
+            .is_some_and(|flag| self.flag_lookup.has_flag(flag_set, flag))
     }
 
-    pub(crate) fn any_has_flag(&self, forms: Forms<'_>, flag: Flag) -> bool {
-        forms.iter().any(|form| self.has_flag(form.entry_id, flag))
+    pub(crate) fn any_has_flag(&self, forms: Forms<'_>, flag: impl Into<Option<Flag>>) -> bool {
+        let flag = flag.into();
+        forms.iter().any(|form| self.has_flag(form.flag_set, flag))
     }
 
-    pub(crate) fn is_flag_appended_by_affix(&self, affix: Option<u32>, flag: Flag) -> bool {
-        affix.is_some_and(|affix| self.has_flag(u32::from(self.affix(affix).append), flag))
-    }
-
-    /// The flag that the affix file has declared for a special purpose.
-    fn special_flag(&self, flag: SpecialFlag) -> Flag {
-        match flag {
-            SpecialFlag::Circumfix => self.circumfix,
-            SpecialFlag::CompoundForbid => self.compound_forbid,
-            SpecialFlag::CompoundPermit => self.compound_permit,
-            SpecialFlag::NeedAffix => self.need_affix,
-            SpecialFlag::OnlyInCompound => self.only_in_compound,
-        }
+    pub(crate) fn is_flag_appended_by_affix(
+        &self,
+        affix: Option<AffixId>,
+        flag: impl Into<Option<Flag>>,
+    ) -> bool {
+        affix.is_some_and(|affix| self.has_flag(self.affix(affix).append, flag))
     }
 
     /// Notes what the engine needs to know about every affix. The loader calls this
@@ -224,18 +149,18 @@ impl Dictionary {
         let mut affixes = std::mem::take(&mut self.affixes);
         for affix in &mut affixes {
             affix.special_flags = SpecialFlags::matching(|flag| {
-                self.has_flag(u32::from(affix.append), self.special_flag(flag))
+                self.has_flag(affix.append, self.directives.special_flag(flag))
             });
         }
         // Only one kind of affixes can be nested, depending on COMPLEXPREFIXES.
-        self.affix_trie(if self.complex_prefixes {
+        self.affix_trie(if self.directives.complex_prefixes {
             AffixKind::Prefix
         } else {
             AffixKind::Suffix
         })
         .for_each(|_, ids| {
-            for &id in ids {
-                let affix = &mut affixes[id as usize];
+            for id in ids {
+                let affix = &mut affixes[id.0 as usize];
                 affix.has_second_stage =
                     affix.is_cross_product && second_stage_flags.contains(&affix.flag);
             }
@@ -245,59 +170,37 @@ impl Dictionary {
         self.affixes = affixes;
     }
 
-    pub(crate) fn has_language(&self, codes: &[&str]) -> bool {
-        has_language(self.language.as_deref(), codes)
-    }
-
     pub(crate) fn is_dot_i_case_change_disallowed(&self, word: &[char]) -> bool {
-        word.first() == Some(&'İ') && !self.alternate_casing
+        word.first() == Some(&'İ') && self.directives.casing != Casing::Turkic
     }
 
     /// Folds a single character according to `LANG` if present.
     pub(crate) fn case_fold(&self, c: char) -> char {
-        case_fold(self.alternate_casing, c)
+        self.directives.casing.fold(c)
     }
 
     pub(crate) fn to_lower_case(&self, word: &[char]) -> Vec<char> {
-        word.iter().map(|&c| self.case_fold(c)).collect()
+        self.directives.casing.to_lower_case(word)
     }
 
     pub(crate) fn to_title_case(&self, word: &[char]) -> Vec<char> {
-        to_title_case(self.alternate_casing, word)
+        self.directives.casing.to_title_case(word)
     }
 
     pub(crate) fn needs_input_cleaning(&self, input: &[char]) -> bool {
-        InputCleaning::of(self).is_needed(input)
+        self.input_cleaning().is_needed(input)
     }
 
     pub(crate) fn clean_input(&self, input: &[char]) -> Vec<char> {
-        InputCleaning::of(self).clean(input)
+        self.input_cleaning().clean(input)
     }
-}
 
-pub(crate) fn has_language(language: Option<&str>, codes: &[&str]) -> bool {
-    language.is_some_and(|language| {
-        let code = language.split('_').next().unwrap_or(language);
-        codes.contains(&code)
-    })
-}
-
-pub(crate) fn case_fold(alternate_casing: bool, c: char) -> char {
-    match c {
-        'I' if alternate_casing => 'ı',
-        'İ' if alternate_casing => 'i',
-        c => to_lower(c),
+    fn input_cleaning(&self) -> InputCleaning<'_> {
+        InputCleaning {
+            ignore_case: self.ignore_case,
+            directives: &self.directives,
+        }
     }
-}
-
-pub(crate) fn to_title_case(alternate_casing: bool, word: &[char]) -> Vec<char> {
-    word.iter()
-        .enumerate()
-        .map(|(index, &c)| match index {
-            0 => to_upper(c),
-            _ => case_fold(alternate_casing, c),
-        })
-        .collect()
 }
 
 /// The changes that `IGNORE`, `ICONV`, and case-insensitive use require before a
@@ -305,32 +208,29 @@ pub(crate) fn to_title_case(alternate_casing: bool, word: &[char]) -> Vec<char> 
 #[derive(Clone, Copy)]
 pub(crate) struct InputCleaning<'d> {
     pub(crate) ignore_case: bool,
-    pub(crate) alternate_casing: bool,
-    pub(crate) ignore: Option<&'d [char]>,
-    pub(crate) iconv: Option<&'d ConvTable>,
+    pub(crate) directives: &'d Directives,
 }
 
-impl<'d> InputCleaning<'d> {
-    fn of(dictionary: &'d Dictionary) -> Self {
-        Self {
-            ignore_case: dictionary.ignore_case,
-            alternate_casing: dictionary.alternate_casing,
-            ignore: dictionary.ignore.as_deref(),
-            iconv: dictionary.iconv.as_ref(),
-        }
-    }
-
+impl InputCleaning<'_> {
     fn is_ignored(self, c: char) -> bool {
-        self.ignore
+        self.directives
+            .ignore
+            .as_ref()
             .is_some_and(|ignore| ignore.binary_search(&c).is_ok())
     }
 
     pub(crate) fn is_needed(self, input: &[char]) -> bool {
-        (self.ignore_case || self.ignore.is_some() || self.iconv.is_some())
+        let Directives {
+            ignore,
+            iconv,
+            casing,
+            ..
+        } = self.directives;
+        (self.ignore_case || ignore.is_some() || iconv.is_some())
             && input.iter().any(|&c| {
                 self.is_ignored(c)
-                    || self.ignore_case && case_fold(self.alternate_casing, c) != c
-                    || self.iconv.is_some_and(|iconv| iconv.might_end_key(c))
+                    || self.ignore_case && casing.fold(c) != c
+                    || iconv.as_ref().is_some_and(|iconv| iconv.might_end_key(c))
             })
     }
 
@@ -340,13 +240,11 @@ impl<'d> InputCleaning<'d> {
             .copied()
             .filter(|&c| !self.is_ignored(c))
             .collect();
-        if let Some(iconv) = self.iconv {
+        if let Some(iconv) = &self.directives.iconv {
             cleaned = iconv.apply_mappings(&cleaned);
         }
         if self.ignore_case {
-            for c in &mut cleaned {
-                *c = case_fold(self.alternate_casing, *c);
-            }
+            cleaned = self.directives.casing.to_lower_case(&cleaned);
         }
         cleaned
     }

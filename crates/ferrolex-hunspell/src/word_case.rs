@@ -17,9 +17,10 @@
 // lucene/analysis/common/src/java/org/apache/lucene/analysis/hunspell/WordCase.java
 // at commit e9bf7d4ff571ccd9271c8c7d24943418f5c2ad52 (Lucene 10.6.1).
 
-//! Case patterns of words.
+//! Case patterns of words, and how to change them.
 
-use crate::chars::{is_lower, is_upper, to_upper};
+use crate::chars::{is_lower, is_upper, to_lower, to_upper};
+use crate::directives::language_code;
 
 /// Case pattern of a word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,6 +91,45 @@ impl WordCase {
     }
 }
 
+/// How letters change their case, which depends on the language.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Casing {
+    #[default]
+    Standard,
+    /// With a dotted and a dotless "i", as in Turkish and Azeri.
+    Turkic,
+}
+
+impl Casing {
+    pub(crate) fn of_language(language: &str) -> Self {
+        match language_code(language) {
+            "tr" | "az" => Self::Turkic,
+            _ => Self::Standard,
+        }
+    }
+
+    /// The lower-case letter for a letter.
+    pub(crate) fn fold(self, c: char) -> char {
+        match (self, c) {
+            (Self::Turkic, 'I') => 'ı',
+            (Self::Turkic, 'İ') => 'i',
+            _ => to_lower(c),
+        }
+    }
+
+    pub(crate) fn to_lower_case(self, word: &[char]) -> Vec<char> {
+        word.iter().map(|&c| self.fold(c)).collect()
+    }
+
+    pub(crate) fn to_title_case(self, word: &[char]) -> Vec<char> {
+        let mut title = self.to_lower_case(word);
+        if let (Some(first), Some(&original)) = (title.first_mut(), word.first()) {
+            *first = to_upper(original);
+        }
+        title
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,5 +152,22 @@ mod tests {
             let chars: Vec<char> = word.chars().collect();
             assert_eq!(WordCase::of(&chars), expected, "{word}");
         }
+    }
+
+    #[test]
+    fn turkish_has_two_kinds_of_i() {
+        let word = ['I', 'I', 'İ'];
+        assert_eq!(
+            Casing::of_language("en_US").to_lower_case(&word)[..2],
+            ['i', 'i']
+        );
+        assert_eq!(
+            Casing::of_language("tr_TR").to_lower_case(&word),
+            ['ı', 'ı', 'i']
+        );
+        assert_eq!(
+            Casing::of_language("az").to_title_case(&word),
+            ['I', 'ı', 'i']
+        );
     }
 }

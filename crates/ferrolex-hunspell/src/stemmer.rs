@@ -26,7 +26,8 @@ use std::ops::ControlFlow;
 use crate::affix_condition::AffixKind;
 use crate::affix_trie::AffixNode;
 use crate::chars::{is_lower, to_upper};
-use crate::dictionary::Dictionary;
+use crate::dictionary::{AffixId, Dictionary};
+use crate::flag_enumerator::FlagSetId;
 use crate::flags::{Flag, SpecialFlag};
 use crate::word_case::WordCase;
 use crate::word_context::WordContext;
@@ -35,10 +36,10 @@ use crate::word_storage::{Forms, Joined, WordHash};
 /// The affixes that were removed from a word, at most three.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Affixes {
-    pub(crate) outer_prefix: Option<u32>,
-    pub(crate) inner_prefix: Option<u32>,
-    pub(crate) outer_suffix: Option<u32>,
-    pub(crate) inner_suffix: Option<u32>,
+    pub(crate) outer_prefix: Option<AffixId>,
+    pub(crate) inner_prefix: Option<AffixId>,
+    pub(crate) outer_suffix: Option<AffixId>,
+    pub(crate) inner_suffix: Option<AffixId>,
 }
 
 /// A dictionary entry that a word can be derived from.
@@ -46,7 +47,7 @@ pub(crate) struct Affixes {
 pub(crate) struct FoundRoot<'w> {
     /// The text of the dictionary entry.
     pub(crate) stem: &'w [char],
-    pub(crate) entry_id: u32,
+    pub(crate) flag_set: FlagSetId,
     pub(crate) morph_data_id: u32,
     pub(crate) affixes: Affixes,
 }
@@ -86,7 +87,7 @@ impl<'d> StrippedWord<'_, 'd> {
 /// A word from which one more affix was removed.
 struct StrippedWord<'w, 'd> {
     word: Joined<'w>,
-    affix: u32,
+    affix: AffixId,
     kind: AffixKind,
     lookup: &'w LastLookup<'d>,
 }
@@ -173,7 +174,7 @@ impl<'d> Stemmer<'d> {
                 processor(&apostrophe, Some(word_case))?;
             }
             processor(&title, Some(word_case))?;
-            if self.dictionary.check_sharp_s {
+            if self.dictionary.directives.check_sharp_s {
                 vary_sharp_s(&title, processor)?;
             }
             base = Cow::Owned(title);
@@ -184,7 +185,7 @@ impl<'d> Stemmer<'d> {
         let mut lower = base.into_owned();
         lower[0] = self.dictionary.case_fold(lower[0]);
         processor(&lower, Some(word_case))?;
-        if word_case == WordCase::Upper && self.dictionary.check_sharp_s {
+        if word_case == WordCase::Upper && self.dictionary.directives.check_sharp_s {
             vary_sharp_s(&lower, processor)?;
         }
         ControlFlow::Continue(())
@@ -220,23 +221,23 @@ impl<'d> Stemmer<'d> {
         for form in dictionary
             .lookup_word(word)
             .into_iter()
-            .flat_map(crate::word_storage::Forms::iter)
+            .flat_map(Forms::iter)
         {
             // We cannot add this form, it is a pseudo stem requiring an affix.
-            if dictionary.has_flag(form.entry_id, dictionary.need_affix) {
+            if dictionary.has_flag(form.flag_set, dictionary.directives.need_affix) {
                 continue;
             }
             if matches!(
                 context,
                 WordContext::CompoundBegin | WordContext::CompoundMiddle
-            ) && dictionary.has_flag(form.entry_id, dictionary.compound_forbid)
+            ) && dictionary.has_flag(form.flag_set, dictionary.directives.compound_forbid)
             {
                 return ControlFlow::Break(());
             }
-            if self.is_root_compatible(context, None, form.entry_id) {
+            if self.is_root_compatible(context, None, form.flag_set) {
                 processor(&FoundRoot {
                     stem: word,
-                    entry_id: form.entry_id,
+                    flag_set: form.flag_set,
                     morph_data_id: form.morph_data_id,
                     affixes: Affixes::default(),
                 })?;
@@ -290,23 +291,23 @@ impl<'d> Stemmer<'d> {
         let flag = dictionary.affix(stripped.affix).flag;
         let last_affix = Some(stripped.affix);
         for form in forms.iter() {
-            if !dictionary.has_flag(form.entry_id, flag)
+            if !dictionary.has_flag(form.flag_set, flag)
                 && !dictionary.is_flag_appended_by_affix(inner_prefix.or(outer_prefix), flag)
             {
                 continue;
             }
             if let (Some(prefix), None) = (outer_prefix, inner_prefix) {
                 let prefix_flag = dictionary.affix(prefix).flag;
-                if !dictionary.has_flag(form.entry_id, prefix_flag)
+                if !dictionary.has_flag(form.flag_set, prefix_flag)
                     && !dictionary.is_flag_appended_by_affix(last_affix, prefix_flag)
                 {
                     continue;
                 }
             }
-            if self.is_root_compatible(context, last_affix, form.entry_id) {
+            if self.is_root_compatible(context, last_affix, form.flag_set) {
                 processor(&FoundRoot {
                     stem: &candidate.word(),
-                    entry_id: form.entry_id,
+                    flag_set: form.flag_set,
                     morph_data_id: form.morph_data_id,
                     affixes: candidate.affixes,
                 })?;
@@ -320,7 +321,7 @@ impl<'d> Stemmer<'d> {
     fn output_stem(self, root: &FoundRoot<'_>) -> Vec<char> {
         let exception = self.stem_exception(root.morph_data_id);
         let stem = exception.map_or_else(|| root.stem.to_vec(), |stem| stem.chars().collect());
-        match &self.dictionary.oconv {
+        match &self.dictionary.directives.oconv {
             Some(oconv) => oconv.apply_mappings(&stem),
             None => stem,
         }
@@ -369,7 +370,7 @@ impl<'d> Stemmer<'d> {
         let dictionary = self.dictionary;
         let trie = &dictionary.prefixes;
         let mut node = AffixNode::ROOT;
-        let limit = word.len() + usize::from(dictionary.full_strip);
+        let limit = word.len() + usize::from(dictionary.directives.full_strip);
         for length in 0..limit {
             if length > 0 {
                 let Some(next) = trie.next(node, word[length - 1]) else {
@@ -419,7 +420,7 @@ impl<'d> Stemmer<'d> {
         let may_have_second_stage = affixes.outer_suffix.is_none();
         let trie = &dictionary.suffixes;
         let mut node = AffixNode::ROOT;
-        let limit = usize::from(!dictionary.full_strip);
+        let limit = usize::from(!dictionary.directives.full_strip);
         for length in (limit..=word.len()).rev() {
             if length < word.len() {
                 let c = word[length];
@@ -482,7 +483,7 @@ impl<'d> Stemmer<'d> {
     /// strip text is added.
     fn accepts_affix(
         self,
-        affix: u32,
+        affix: AffixId,
         kind: AffixKind,
         stem: &[char],
         affixes: Affixes,
@@ -501,7 +502,7 @@ impl<'d> Stemmer<'d> {
 
     fn is_affix_compatible(
         self,
-        affix: u32,
+        affix: AffixId,
         kind: AffixKind,
         affixes: Affixes,
         context: WordContext,
@@ -536,9 +537,7 @@ impl<'d> Stemmer<'d> {
             _ if !affix.is_cross_product => false,
             // Cross-check the incoming continuation class (the flag of the previous
             // affix) against this affix's flags.
-            (_, Some(suffix)) => {
-                dictionary.has_flag(u32::from(affix.append), dictionary.affix(suffix).flag)
-            }
+            (_, Some(suffix)) => dictionary.has_flag(affix.append, dictionary.affix(suffix).flag),
             (Some(_), None) => true,
         }
     }
@@ -595,7 +594,7 @@ impl<'d> Stemmer<'d> {
             } else {
                 return ControlFlow::Continue(());
             }
-        } else if is_prefix && dictionary.complex_prefixes {
+        } else if is_prefix && dictionary.directives.complex_prefixes {
             // We took away the second prefix: go look for another suffix.
             true
         } else if is_second_stage_suffix {
@@ -610,23 +609,28 @@ impl<'d> Stemmer<'d> {
     fn is_root_compatible(
         self,
         context: WordContext,
-        last_affix: Option<u32>,
-        entry_id: u32,
+        last_affix: Option<AffixId>,
+        flag_set: FlagSetId,
     ) -> bool {
         let dictionary = self.dictionary;
-        let has_flag = |flag: Flag| {
-            dictionary.has_flag(entry_id, flag)
+        let has_flag = |flag: Option<Flag>| {
+            dictionary.has_flag(flag_set, flag)
                 || dictionary.is_flag_appended_by_affix(last_affix, flag)
         };
         match context {
-            WordContext::SimpleWord => !dictionary.has_flag(entry_id, dictionary.only_in_compound),
+            WordContext::SimpleWord => {
+                !dictionary.has_flag(flag_set, dictionary.directives.only_in_compound)
+            }
             WordContext::CompoundRuleEnd => true,
-            _ => has_flag(context.required_flag(dictionary)) || has_flag(dictionary.compound_flag),
+            _ => {
+                has_flag(context.required_flag(dictionary))
+                    || has_flag(dictionary.directives.compound_flag)
+            }
         }
     }
 
-    fn needs_another_affix(self, affix: u32, kind: AffixKind, previous: Affixes) -> bool {
-        let has_flag = |affix: Option<u32>, flag| {
+    fn needs_another_affix(self, affix: AffixId, kind: AffixKind, previous: Affixes) -> bool {
+        let has_flag = |affix: Option<AffixId>, flag| {
             affix.is_some_and(|affix| self.dictionary.affix(affix).special_flags.contains(flag))
         };
         let prefix = previous.inner_prefix.or(previous.outer_prefix);

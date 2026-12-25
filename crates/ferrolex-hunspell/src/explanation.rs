@@ -1,7 +1,7 @@
 //! Explanations of why a word is accepted or rejected.
 
 use crate::affix_condition::AffixKind;
-use crate::dictionary::Dictionary;
+use crate::dictionary::{AffixId, Dictionary};
 use crate::flags::Flag;
 use crate::hunspell::{Finding, FoundPart, Hunspell, Root};
 
@@ -134,7 +134,7 @@ fn derivation(dictionary: &Dictionary, part: &FoundPart) -> Derivation {
     }
 }
 
-fn applied_affix(dictionary: &Dictionary, kind: AffixKind, id: u32) -> AppliedAffix {
+fn applied_affix(dictionary: &Dictionary, kind: AffixKind, id: AffixId) -> AppliedAffix {
     let affix = dictionary.affix(id);
     let mut add = String::new();
     dictionary.affix_trie(kind).for_each(|text, ids| {
@@ -147,7 +147,7 @@ fn applied_affix(dictionary: &Dictionary, kind: AffixKind, id: u32) -> AppliedAf
     });
     AppliedAffix {
         kind,
-        flag: dictionary.flag_parsing.print_flag(affix.flag),
+        flag: dictionary.directives.flag_parsing.print_flag(affix.flag),
         strip: to_string(dictionary.strip(affix)),
         add,
     }
@@ -166,7 +166,7 @@ fn rejection(dictionary: &Dictionary, word: &[char]) -> Rejection {
         dictionary.to_title_case(&word),
     ];
     let speller = Hunspell::new(dictionary);
-    let find_with = |flag: Flag| {
+    let find_with = |flag: Option<Flag>| {
         std::iter::once(&word)
             .chain(&variants)
             .find(|variant| {
@@ -181,10 +181,10 @@ fn rejection(dictionary: &Dictionary, word: &[char]) -> Rejection {
             stem: to_string(&stem),
         };
     }
-    if let Some(stem) = find_with(dictionary.only_in_compound) {
+    if let Some(stem) = find_with(dictionary.directives.only_in_compound) {
         return Rejection::OnlyInCompound { stem };
     }
-    if let Some(stem) = find_with(dictionary.need_affix) {
+    if let Some(stem) = find_with(dictionary.directives.need_affix) {
         return Rejection::NeedsAffix { stem };
     }
     Rejection::NotFound

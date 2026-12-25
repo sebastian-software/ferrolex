@@ -25,7 +25,8 @@ use std::collections::BTreeSet;
 use crate::affix_condition::AffixKind;
 use crate::affix_trie::AffixNode;
 use crate::chars::is_upper;
-use crate::dictionary::Dictionary;
+use crate::dictionary::{AffixId, Dictionary};
+use crate::flag_enumerator::FlagSetId;
 use crate::flags::SpecialFlag;
 use crate::hunspell::{Checked, Hunspell, find};
 use crate::priority_queue::PriorityQueue;
@@ -80,7 +81,7 @@ impl PartialOrd for Weighted {
 #[derive(Clone, Debug)]
 struct WeightedRoot {
     weighted: Weighted,
-    entry_id: u32,
+    flag_set: FlagSetId,
 }
 
 /// Keeps the [`MAX_ROOTS`] best roots.
@@ -155,7 +156,7 @@ impl<'s> GeneratingSuggester<'s> {
     ) -> Checked<Vec<WeightedRoot>> {
         let dictionary = self.dictionary;
         let ignore_title_case =
-            original_case == WordCase::Lower && !dictionary.has_language(&["de"]);
+            original_case == WordCase::Lower && !dictionary.directives.has_language(&["de"]);
         let scorer = TrigramScorer::new(word);
         let form_step = dictionary.form_step();
         let mut best = BestRoots::new();
@@ -178,7 +179,7 @@ impl<'s> GeneratingSuggester<'s> {
                             score,
                             word: root.to_vec(),
                         },
-                        entry_id: form.entry_id,
+                        flag_set: form.flag_set,
                     });
                 }
                 Ok(())
@@ -224,7 +225,7 @@ impl<'s> GeneratingSuggester<'s> {
         let threshold = calculate_threshold(misspelled);
         let mut expanded = BTreeSet::new();
         for root in roots {
-            for guess in self.expand_root(&root.weighted.word, root.entry_id, misspelled) {
+            for guess in self.expand_root(&root.weighted.word, root.flag_set, misspelled) {
                 let lower = self.dictionary.to_lower_case(&guess);
                 let score = any_mismatch_ngram(misspelled.len(), misspelled, &lower, false)
                     + to_i32(common_prefix(misspelled, &guess));
@@ -237,11 +238,16 @@ impl<'s> GeneratingSuggester<'s> {
     }
 
     /// Applies the affixes to a root that also occur in the misspelled word.
-    fn expand_root(&self, root: &[char], entry_id: u32, misspelled: &[char]) -> Vec<Vec<char>> {
+    fn expand_root(
+        &self,
+        root: &[char],
+        flag_set: FlagSetId,
+        misspelled: &[char],
+    ) -> Vec<Vec<char>> {
         let dictionary = self.dictionary;
         let mut cross_products = Vec::new();
         let mut result = OrderedWords::default();
-        if !dictionary.has_flag(entry_id, dictionary.need_affix) {
+        if !dictionary.has_flag(flag_set, dictionary.directives.need_affix) {
             result.add(root.to_vec());
         }
 
@@ -250,7 +256,7 @@ impl<'s> GeneratingSuggester<'s> {
                 return;
             };
             let stem = &root[..stem_length];
-            if !self.has_compatible_flags(entry_id, suffix) || !self.accepts_stem(suffix, stem) {
+            if !self.has_compatible_flags(flag_set, suffix) || !self.accepts_stem(suffix, stem) {
                 return;
             }
             let suffix_text = &misspelled[misspelled.len() - suffix_length..];
@@ -264,7 +270,7 @@ impl<'s> GeneratingSuggester<'s> {
         // Cross-product prefixes.
         self.process_affixes(AffixKind::Prefix, misspelled, |prefix_length, prefix| {
             let affix = dictionary.affix(prefix);
-            if !dictionary.has_flag(entry_id, affix.flag) || !affix.is_cross_product {
+            if !dictionary.has_flag(flag_set, affix.flag) || !affix.is_cross_product {
                 return;
             }
             for suffixed in &cross_products {
@@ -279,7 +285,7 @@ impl<'s> GeneratingSuggester<'s> {
         // Pure prefixes.
         self.process_affixes(AffixKind::Prefix, misspelled, |prefix_length, prefix| {
             if let Some(stem) = root.get(self.strip_length(prefix)..)
-                && self.has_compatible_flags(entry_id, prefix)
+                && self.has_compatible_flags(flag_set, prefix)
                 && self.accepts_stem(prefix, stem)
             {
                 result.add([&misspelled[..prefix_length], stem].concat());
@@ -295,7 +301,7 @@ impl<'s> GeneratingSuggester<'s> {
         &self,
         kind: AffixKind,
         word: &[char],
-        mut processor: impl FnMut(usize, u32),
+        mut processor: impl FnMut(usize, AffixId),
     ) {
         let trie = self.dictionary.affix_trie(kind);
         let mut node = AffixNode::ROOT;
@@ -316,27 +322,27 @@ impl<'s> GeneratingSuggester<'s> {
         }
     }
 
-    fn has_compatible_flags(&self, entry_id: u32, affix: u32) -> bool {
+    fn has_compatible_flags(&self, flag_set: FlagSetId, affix: AffixId) -> bool {
         let dictionary = self.dictionary;
         let affix = dictionary.affix(affix);
-        dictionary.has_flag(entry_id, affix.flag)
+        dictionary.has_flag(flag_set, affix.flag)
             && !affix.special_flags.contains(SpecialFlag::NeedAffix)
             && !affix.special_flags.contains(SpecialFlag::Circumfix)
             && !affix.special_flags.contains(SpecialFlag::OnlyInCompound)
     }
 
-    fn accepts_stem(&self, affix: u32, stem: &[char]) -> bool {
+    fn accepts_stem(&self, affix: AffixId, stem: &[char]) -> bool {
         self.dictionary
             .condition(self.dictionary.affix(affix))
             .is_none_or(|condition| condition.accepts_stem(stem))
     }
 
-    fn strip_length(&self, affix: u32) -> usize {
+    fn strip_length(&self, affix: AffixId) -> usize {
         self.dictionary.strip(self.dictionary.affix(affix)).len()
     }
 
     fn rank_by_similarity(&self, word: &[char], expanded: Vec<Weighted>) -> BTreeSet<Weighted> {
-        let factor = (10.0 - f64::from(self.dictionary.max_diff)) / 5.0;
+        let factor = (10.0 - f64::from(self.dictionary.directives.max_diff)) / 5.0;
         let mut by_similarity = BTreeSet::new();
         for Weighted { score, word: guess } in expanded {
             let lower = self.dictionary.to_lower_case(&guess);
@@ -378,7 +384,7 @@ impl<'s> GeneratingSuggester<'s> {
             }
             let is_bad = score < -100;
             // Keep the best n-gram suggestions, unless in ONLYMAXDIFF mode.
-            if is_bad && (!result.is_empty() || self.dictionary.only_max_diff) {
+            if is_bad && (!result.is_empty() || self.dictionary.directives.only_max_diff) {
                 break;
             }
             let contains = |other: &[char]| find(&word, other, 0).is_some();
@@ -387,7 +393,7 @@ impl<'s> GeneratingSuggester<'s> {
                 && self.speller.check_word(&word)?
             {
                 result.push(word);
-                if to_i32(result.len()) >= self.dictionary.max_ngram_suggestions {
+                if to_i32(result.len()) >= self.dictionary.directives.max_ngram_suggestions {
                     break;
                 }
             }
@@ -443,7 +449,7 @@ pub(crate) fn ngram_score(n: usize, first: &[char], second: &[char], weighted: b
         let mut found = 0;
         for start in 0..=length - size {
             if let Some(from) = last_starts[start] {
-                last_starts[start] = index_of(second, from, &first[start..start + size]);
+                last_starts[start] = find(second, &first[start..start + size], from);
                 if last_starts[start].is_some() {
                     found += 1;
                     continue;
@@ -463,13 +469,6 @@ pub(crate) fn ngram_score(n: usize, first: &[char], second: &[char], weighted: b
         }
     }
     score
-}
-
-fn index_of(word: &[char], from: usize, text: &[char]) -> Option<usize> {
-    word.get(from..)?
-        .windows(text.len())
-        .position(|window| window == text)
-        .map(|position| from + position)
 }
 
 /// The `NGRAM_LONGER_WORSE` flag in Hunspell.

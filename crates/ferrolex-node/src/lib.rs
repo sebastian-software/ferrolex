@@ -127,7 +127,7 @@ pub struct SpellChecker {
 }
 
 #[napi]
-#[allow(
+#[expect(
     clippy::needless_pass_by_value,
     reason = "napi-rs converts JavaScript strings and options into owned Rust values"
 )]

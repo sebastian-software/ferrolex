@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 use super::{fixture, load_fixture, load_with};
 use crate::affix_condition::AffixKind;
 use crate::affix_trie::AffixNode;
-use crate::dictionary::Dictionary;
+use crate::dictionary::{AffixId, Dictionary};
 use crate::error::{ImportError, SourceFile};
 use crate::flags::FlagParsing;
 use crate::loading::{ImportOptions, load};
@@ -33,7 +33,7 @@ use crate::to_chars;
 use crate::{Rejection, import};
 
 /// The affixes with the given text. Suffixes are read backwards.
-fn affixes<'d>(dictionary: &'d Dictionary, kind: AffixKind, text: &str) -> &'d [u32] {
+fn affixes<'d>(dictionary: &'d Dictionary, kind: AffixKind, text: &str) -> &'d [AffixId] {
     let trie = dictionary.affix_trie(kind);
     let node = text
         .chars()
@@ -47,7 +47,7 @@ fn flags(dictionary: &Dictionary, word: &str) -> Option<Vec<Vec<u16>>> {
     let flags = forms.iter();
     Some(
         flags
-            .map(|form| dictionary.flag_lookup.flags(form.entry_id).to_vec())
+            .map(|form| dictionary.flag_lookup.flags(form.flag_set).to_vec())
             .collect(),
     )
 }
@@ -161,7 +161,7 @@ fn flags_before_the_flag_directive() {
         b"1\nfoo/42",
         ImportOptions::default(),
     );
-    assert_eq!(dictionary.keep_case, 42);
+    assert_eq!(dictionary.directives.keep_case, Some(42));
 }
 
 fn load_tolerantly(affix: &str, words: &str) -> Dictionary {
@@ -173,8 +173,8 @@ fn load_tolerantly(affix: &str, words: &str) -> Dictionary {
 #[test]
 fn forgivable_errors() {
     let dictionary = load_tolerantly("forgivable-errors.aff", "forgivable-errors.dic");
-    assert_eq!(dictionary.rep_table.len(), 1);
-    assert_eq!(dictionary.compound_max, 2);
+    assert_eq!(dictionary.directives.rep_table.len(), 1);
+    assert_eq!(dictionary.directives.compound_max, 2);
 
     // These are fine even without tolerance.
     load_fixture("forgivable-errors-long", "single-word");

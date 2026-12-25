@@ -161,6 +161,10 @@ fn digit(c: char) -> Option<u32> {
     Some(u32::from(c) - u32::from(zero)).filter(|&value| value < 10)
 }
 
+pub(crate) fn to_chars(text: &str) -> Vec<char> {
+    text.chars().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

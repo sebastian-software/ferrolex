@@ -21,13 +21,22 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::flags::{FLAG_UNSET, Flag};
+use crate::flags::Flag;
+
+/// The position of a flag set in a [`FlagLookup`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct FlagSetId(pub(crate) u32);
+
+impl FlagSetId {
+    /// The set without any flags.
+    pub(crate) const EMPTY: Self = Self(0);
+}
 
 /// Gives every distinct sorted flag sequence an id and stores the sequences in
 /// one array.
 pub(crate) struct FlagEnumerator {
     data: Vec<u16>,
-    indices: FxHashMap<Box<[Flag]>, u32>,
+    indices: FxHashMap<Box<[Flag]>, FlagSetId>,
 }
 
 impl FlagEnumerator {
@@ -36,12 +45,12 @@ impl FlagEnumerator {
             data: Vec::new(),
             indices: FxHashMap::default(),
         };
-        // No flags have the id 0.
-        enumerator.insert(Vec::new(), 0);
+        let empty = enumerator.insert(Vec::new(), 0);
+        debug_assert_eq!(empty, FlagSetId::EMPTY);
         enumerator
     }
 
-    pub(crate) fn add(&mut self, mut flags: Vec<Flag>) -> Result<u32, String> {
+    pub(crate) fn add(&mut self, mut flags: Vec<Flag>) -> Result<FlagSetId, String> {
         flags.sort_unstable();
         if let Some(&existing) = self.indices.get(flags.as_slice()) {
             return Ok(existing);
@@ -50,12 +59,12 @@ impl FlagEnumerator {
         Ok(self.insert(flags, length))
     }
 
-    fn insert(&mut self, flags: Vec<Flag>, length: u16) -> u32 {
+    fn insert(&mut self, flags: Vec<Flag>, length: u16) -> FlagSetId {
         let id = u32::try_from(self.data.len()).expect("flag data is smaller than the dictionary");
         self.data.push(length);
         self.data.extend_from_slice(&flags);
-        self.indices.insert(flags.into_boxed_slice(), id);
-        id
+        self.indices.insert(flags.into_boxed_slice(), FlagSetId(id));
+        FlagSetId(id)
     }
 
     pub(crate) fn finish(self) -> FlagLookup {
@@ -72,24 +81,22 @@ pub(crate) struct FlagLookup {
 }
 
 impl FlagLookup {
-    pub(crate) fn has_flag(&self, id: u32, flag: Flag) -> bool {
-        has_flag_in_sorted(flag, self.flags(id))
+    /// Whether a flag set contains a flag. Lucene never finds the flag 0.
+    pub(crate) fn has_flag(&self, id: FlagSetId, flag: Flag) -> bool {
+        flag != 0
+            && self
+                .flags(id)
+                .iter()
+                .take_while(|&&candidate| candidate <= flag)
+                .any(|&candidate| candidate == flag)
     }
 
     /// The sorted flags of a flag set.
-    pub(crate) fn flags(&self, id: u32) -> &[Flag] {
-        let start = id as usize;
+    pub(crate) fn flags(&self, id: FlagSetId) -> &[Flag] {
+        let start = id.0 as usize;
         let length = usize::from(self.data[start]);
         &self.data[start + 1..=start + length]
     }
-}
-
-pub(crate) fn has_flag_in_sorted(flag: Flag, sorted: &[Flag]) -> bool {
-    flag != FLAG_UNSET
-        && sorted
-            .iter()
-            .take_while(|&&candidate| candidate <= flag)
-            .any(|&candidate| candidate == flag)
 }
 
 #[cfg(test)]
@@ -99,16 +106,16 @@ mod tests {
     #[test]
     fn deduplicates_flag_sets_in_any_order() {
         let mut enumerator = FlagEnumerator::new();
-        assert_eq!(enumerator.add(Vec::new()), Ok(0));
+        assert_eq!(enumerator.add(Vec::new()), Ok(FlagSetId::EMPTY));
         let first = enumerator.add(vec![3, 1]).unwrap();
         assert_eq!(enumerator.add(vec![1, 3]), Ok(first));
-        let second = enumerator.add(vec![2]).unwrap();
+        let second = enumerator.add(vec![2, 0]).unwrap();
         let lookup = enumerator.finish();
 
         assert_eq!(lookup.flags(first), [1, 3]);
         assert!(lookup.has_flag(first, 3));
         assert!(!lookup.has_flag(first, 2));
         assert!(lookup.has_flag(second, 2));
-        assert!(!lookup.has_flag(0, FLAG_UNSET));
+        assert!(!lookup.has_flag(second, 0));
     }
 }

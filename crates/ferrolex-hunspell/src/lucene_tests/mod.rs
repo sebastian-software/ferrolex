@@ -33,7 +33,7 @@ mod stemming;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::dictionary::Dictionary;
+use crate::dictionary::{AffixId, Dictionary};
 use crate::loading::{ImportOptions, load};
 use crate::stemmer::Stemmer;
 use crate::suggester::Suggester;
@@ -90,7 +90,7 @@ fn analyses(dictionary: &Dictionary, word: &str) -> Vec<Analysis> {
     let mut result = Vec::new();
     Stemmer::new(dictionary).analyze(&to_chars(word), &mut |root| {
         let affixes = root.affixes;
-        let flags = |affixes: [Option<u32>; 2]| {
+        let flags = |affixes: [Option<AffixId>; 2]| {
             let affixes = affixes.into_iter().flatten();
             affixes.map(|affix| print_flag(dictionary, affix)).collect()
         };
@@ -104,7 +104,7 @@ fn analyses(dictionary: &Dictionary, word: &str) -> Vec<Analysis> {
 }
 
 fn analysis_of(form: &AffixedWord, dictionary: &Dictionary) -> Analysis {
-    let flags = |affixes: &[u32]| {
+    let flags = |affixes: &[AffixId]| {
         let affixes = affixes.iter();
         affixes
             .map(|&affix| print_flag(dictionary, affix))
@@ -117,8 +117,9 @@ fn analysis_of(form: &AffixedWord, dictionary: &Dictionary) -> Analysis {
     )
 }
 
-fn print_flag(dictionary: &Dictionary, affix: u32) -> String {
+fn print_flag(dictionary: &Dictionary, affix: AffixId) -> String {
     dictionary
+        .directives
         .flag_parsing
         .print_flag(dictionary.affix(affix).flag)
 }

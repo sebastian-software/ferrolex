@@ -470,7 +470,7 @@ pub fn compile_frequency_word_list(text: &str) -> Result<Vec<u8>, FrequencyListE
 }
 
 /// Writes words in `FLEXDIC` version 2.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the compact artifact writer keeps every checked layout calculation auditable"
 )]

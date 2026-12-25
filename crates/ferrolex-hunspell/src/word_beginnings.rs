@@ -1,8 +1,7 @@
 //! Quick rejection of texts that no word starts with.
 
 use crate::affix_trie::{AffixGroup, AffixNode};
-use crate::dictionary::Dictionary;
-use crate::flags::FLAG_UNSET;
+use crate::dictionary::{AffixId, Dictionary};
 use crate::word_storage::WordHash;
 
 /// Knows how the accepted words can begin, so that the search for corrections can
@@ -25,10 +24,8 @@ impl WordBeginnings {
     /// Returns `None` if words can have more parts than a prefix, a dictionary entry,
     /// and two suffixes.
     pub(crate) fn new(dictionary: &Dictionary) -> Option<Self> {
-        let has_compounds = dictionary.compound_rules.is_some()
-            || dictionary.compound_begin != FLAG_UNSET
-            || dictionary.compound_flag != FLAG_UNSET;
-        if has_compounds || dictionary.complex_prefixes {
+        let directives = &dictionary.directives;
+        if directives.have_compounds() || directives.complex_prefixes {
             return None;
         }
         let mut suffixes = Vec::new();
@@ -43,7 +40,7 @@ impl WordBeginnings {
             });
             let first = suffixes.len();
             suffixes.extend(hashes);
-            let is_outer = |&affix: &u32| dictionary.affix(affix).has_second_stage;
+            let is_outer = |&affix: &AffixId| dictionary.affix(affix).has_second_stage;
             if affixes.iter().any(is_outer) {
                 outer_suffixes.extend_from_slice(&suffixes[first..]);
             }
