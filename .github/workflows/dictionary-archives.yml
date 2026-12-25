@@ -50,12 +50,12 @@ jobs:
             cargo run --locked --release -p ferrolex-dictionaries --example dictionary_archives -- build target/archives "${locales[@]}"
           fi
       - name: Upload them
-        if: github.ref == 'refs/heads/main'
+        if: github.repository == 'sebastian-software/ferrolex' && github.ref == 'refs/heads/main'
         env:
           BUNNY_STORAGE_HOSTNAME: ${{ vars.BUNNY_STORAGE_HOSTNAME }}
           BUNNY_STORAGE_ZONE: ${{ vars.BUNNY_STORAGE_ZONE }}
           BUNNY_STORAGE_ACCESS_KEY: ${{ secrets.BUNNY_STORAGE_ACCESS_KEY }}
         run: node scripts/publish-dictionary-archives.mjs upload target/archives/list.tsv target/archives
       - name: Check the public addresses
-        if: github.ref == 'refs/heads/main'
+        if: github.repository == 'sebastian-software/ferrolex' && github.ref == 'refs/heads/main'
         run: node scripts/publish-dictionary-archives.mjs verify target/archives/list.tsv

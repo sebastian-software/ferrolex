@@ -51,9 +51,7 @@ const MORE_NOTICES: &[(&str, &[&str])] = &[
     ("vi_VN", &["vi/LICENSES-vi.txt"]),
 ];
 
-/// Projects that maintain a dictionary outside of the collection.
-///
-/// Most of them generate it from other files, and the GPL asks for a pointer to these.
+/// Projects that maintain a dictionary, or the one it is based on, outside of the collection.
 const PROJECTS: &[(&str, &str)] = &[
     ("en_US", "http://wordlist.aspell.net/"),
     ("de_DE", "https://www.j3e.de/ispell/igerman98/"),
@@ -171,11 +169,7 @@ fn pack(source: LibreOfficeDictionary, directory: &Path) -> Result<Vec<u8>> {
         let name = url.rsplit('/').next().ok_or("the notice has no name")?;
         files.push((format!("notices/{name}"), PatientFetcher.fetch(&url)?));
     }
-    for license in source.license_spdx_expression().split(" OR ") {
-        // The text of this license names the authors, so the notices contain it.
-        if license == "BSD-3-Clause" {
-            continue;
-        }
+    for license in license_texts(source.license_spdx_expression()) {
         let url = format!(
             "https://raw.githubusercontent.com/spdx/license-list-data/{SPDX_REVISION}/text/{license}.txt"
         );
@@ -225,7 +219,7 @@ fn readme(
         source.dic_url(),
     );
     if let Some(project) = values(PROJECTS, locale) {
-        text += "They come from this project, which also has the files they are made of:\n\n  ";
+        text += "They are based on this project:\n\n  ";
         text += project;
         text += "\n\n";
     }
@@ -236,10 +230,38 @@ fn readme(
     if license.contains(" OR ") {
         text += "You can choose one of these licenses.\n";
     }
-    text += "\nThe folder \"notices\" has the notices of the authors, and \"LICENSES\" has the\n\
-             license texts.\n\n\
-             Packed by Sebastian Software GmbH for https://ferrolex.dev\n";
+    text += "\nThe folder \"notices\" has the notices of the authors";
+    text += match (has_bsd(license), license_texts(license).is_empty()) {
+        (true, true) => " with the license text.\n",
+        (true, false) => " with the BSD license,\nand \"LICENSES\" has the other license texts.\n",
+        (false, _) => ", and \"LICENSES\" has the\nlicense texts.\n",
+    };
+    if license.contains("LGPL-3.0") {
+        text += "The LGPL 3.0 only adds permissions to the GPL 3.0, so both texts are there.\n";
+    }
+    text += "\nPacked by Sebastian Software GmbH for https://ferrolex.dev\n";
     text
+}
+
+/// The text of this license names the authors, so the notices contain it.
+const BSD: &str = "BSD-3-Clause";
+
+fn has_bsd(expression: &str) -> bool {
+    expression.split(" OR ").any(|license| license == BSD)
+}
+
+/// The SPDX names of the license texts that an archive needs next to the notices.
+fn license_texts(expression: &str) -> Vec<&str> {
+    let mut names: Vec<&str> = expression
+        .split(" OR ")
+        .filter(|&license| license != BSD)
+        .collect();
+    // Version 3 of the LGPL contains the GPL only as a reference.
+    let needs_gpl = names.iter().any(|name| name.starts_with("LGPL-3.0"));
+    if needs_gpl && !names.iter().any(|name| name.starts_with("GPL-3.0")) {
+        names.push("GPL-3.0-only");
+    }
+    names
 }
 
 fn values<T: Copy>(table: &[(&str, T)], locale: &str) -> Option<T> {

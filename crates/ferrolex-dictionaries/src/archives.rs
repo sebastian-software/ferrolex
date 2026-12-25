@@ -23,8 +23,8 @@ pub(crate) const CS_CZ: DictionaryArchive = DictionaryArchive {
 
 pub(crate) const DE_DE: DictionaryArchive = DictionaryArchive {
     locale: "de_DE",
-    sha256: "8de67f57595dc13fb3bc0e9d08ff9820896705691d76c79380c9011ef925bf13",
-    bytes: 1_246_507,
+    sha256: "02c86b166f85b8899330d8bd67ec52f3c066f20a8870d808af9f801506ce7d57",
+    bytes: 1_246_488,
 };
 
 pub(crate) const EL_GR: DictionaryArchive = DictionaryArchive {
@@ -35,20 +35,20 @@ pub(crate) const EL_GR: DictionaryArchive = DictionaryArchive {
 
 pub(crate) const EN_US: DictionaryArchive = DictionaryArchive {
     locale: "en_US",
-    sha256: "f99909eb90892203d033a4c90f7b7da0d3c24ff3f0b1aa5bcfd9f929767420b9",
-    bytes: 211_819,
+    sha256: "a15ef58a7f48c31cab96219921a7139fb76c775c9370bac09f2601703e433f80",
+    bytes: 211_803,
 };
 
 pub(crate) const ES_ES: DictionaryArchive = DictionaryArchive {
     locale: "es_ES",
-    sha256: "50b2833feb689cf157cc3f4cd03f4af431555fa45a2fa0eaf4326a10bf690526",
-    bytes: 272_109,
+    sha256: "6d948cd5a128b855327d8c6658aa8ec77d2998dc464e4789a951f72c9fe442c1",
+    bytes: 272_147,
 };
 
 pub(crate) const FA_IR: DictionaryArchive = DictionaryArchive {
     locale: "fa_IR",
-    sha256: "d0c66b071d735b0f94c9451de7fe782cb941630052ba96abbbe8d4e869b18472",
-    bytes: 373_128,
+    sha256: "0ce28b9bfd0022d95be2239b5fa2f7500ca4a54795cdf70d96af0fe4ff2d24fe",
+    bytes: 373_111,
 };
 
 pub(crate) const FR_FR: DictionaryArchive = DictionaryArchive {
@@ -59,20 +59,20 @@ pub(crate) const FR_FR: DictionaryArchive = DictionaryArchive {
 
 pub(crate) const HI_IN: DictionaryArchive = DictionaryArchive {
     locale: "hi_IN",
-    sha256: "cdeaf31ccdc98ccb18a4b9684dca5d69a0c69cf166ac75293bd4baebb42f97d9",
-    bytes: 1_296_586,
+    sha256: "7cfe70a328b77143464e5483aaeee484efdeb1ecbce9e93e5d911009650262e4",
+    bytes: 1_296_567,
 };
 
 pub(crate) const HU_HU: DictionaryArchive = DictionaryArchive {
     locale: "hu_HU",
-    sha256: "8b3d8bb8932439f7e60655b502f81cebfb1c3f7d6f3df1110a6ccf3bee94f14c",
-    bytes: 877_057,
+    sha256: "807212a6f7c83ead68d1f381c0027dd09ca9865fd0e1caf43010482386108662",
+    bytes: 888_888,
 };
 
 pub(crate) const ID_ID: DictionaryArchive = DictionaryArchive {
     locale: "id_ID",
-    sha256: "984eae2833d2c9b0ae5c1554cd02b9eaed3fd2e9801b0879e3dd8e1a6611565b",
-    bytes: 192_703,
+    sha256: "04520ad8252f4ab61f1c5e001b473bf225de8e9f67c418f1aa23fc0322079113",
+    bytes: 204_529,
 };
 
 pub(crate) const IT_IT: DictionaryArchive = DictionaryArchive {
@@ -83,14 +83,14 @@ pub(crate) const IT_IT: DictionaryArchive = DictionaryArchive {
 
 pub(crate) const KO_KR: DictionaryArchive = DictionaryArchive {
     locale: "ko_KR",
-    sha256: "a3ec9199292e716b99ebe27506d9dc2e0fe9598c272828088520767a3831ced5",
-    bytes: 867_883,
+    sha256: "80e72b3488ae463f91000424680638531391d93cb74d421284d20d054f196434",
+    bytes: 867_864,
 };
 
 pub(crate) const NL_NL: DictionaryArchive = DictionaryArchive {
     locale: "nl_NL",
-    sha256: "59bd90b849c1fe00d6b1aec42598679a12e20ae4ab964d4a270af3e48fd6a44b",
-    bytes: 839_943,
+    sha256: "47a078ac77bfb22793167331417b07ccd092d7ced069551a30da8d58de3a6787",
+    bytes: 839_938,
 };
 
 pub(crate) const PL_PL: DictionaryArchive = DictionaryArchive {
@@ -101,8 +101,8 @@ pub(crate) const PL_PL: DictionaryArchive = DictionaryArchive {
 
 pub(crate) const PT_BR: DictionaryArchive = DictionaryArchive {
     locale: "pt_BR",
-    sha256: "bf22892badf2ab68f250441d350213b5b4537f7bd6f81ea2c942c3864c42b9b4",
-    bytes: 1_408_952,
+    sha256: "f542ff6f41382bed3d6101992a7273239af74be8e224ae274f5ee7eea76b3efd",
+    bytes: 1_420_781,
 };
 
 pub(crate) const PT_PT: DictionaryArchive = DictionaryArchive {
@@ -119,14 +119,14 @@ pub(crate) const RO_RO: DictionaryArchive = DictionaryArchive {
 
 pub(crate) const RU_RU: DictionaryArchive = DictionaryArchive {
     locale: "ru_RU",
-    sha256: "05b4c32ae006ed8981b0c0750f3197262fa395b1dec19b795b7a039f0099062c",
-    bytes: 603_513,
+    sha256: "1d39d941bec73514bcd59c16dfa6459a18c7f7bd8f0fa4a550e20043143fd3b4",
+    bytes: 603_501,
 };
 
 pub(crate) const SV_SE: DictionaryArchive = DictionaryArchive {
     locale: "sv_SE",
-    sha256: "2dc9f9885a8617c803c02d7eed76bb087631bbb179859457383790d42dfbff07",
-    bytes: 747_695,
+    sha256: "104cad720b7388e9b8aadf44f0f460d4c43eafe2f4573968207252644dcfce8c",
+    bytes: 759_522,
 };
 
 pub(crate) const TR_TR: DictionaryArchive = DictionaryArchive {
@@ -137,8 +137,8 @@ pub(crate) const TR_TR: DictionaryArchive = DictionaryArchive {
 
 pub(crate) const UK_UA: DictionaryArchive = DictionaryArchive {
     locale: "uk_UA",
-    sha256: "5b0fe4f8aa4322ef94670d6bcc95ed4dfef40d0f1b2d810fa70ec0891a2fb3f7",
-    bytes: 1_564_022,
+    sha256: "2baa4b1e70e0f8d4742bcc5ca5e11147acc8efcedb74714066573b7cc6975eda",
+    bytes: 1_564_005,
 };
 
 pub(crate) const VI_VN: DictionaryArchive = DictionaryArchive {

@@ -5,7 +5,7 @@
 //   node scripts/publish-dictionary-archives.mjs verify <list>
 //
 // <list> is the output of `dictionary_archives list`, and <directory> has the archives
-// from `dictionary_archives build`. See docs/dictionary-fetching.md#archives.
+// from `dictionary_archives build`. See docs/dictionary-fetching.md#as-a-zip-archive.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -21,13 +21,14 @@ export function parseList(text) {
     .split("\n")
     .map((line) => {
       const [locale, sha256, bytes, url] = line.split("\t");
-      const expected = new RegExp(`/dictionaries/${locale}/${sha256?.slice(0, 16)}/${locale}\\.zip$`);
+      const address = URL.canParse(url) ? new URL(url) : null;
       if (
         !/^[A-Za-z]+(?:_[A-Z]+)?$/.test(locale) ||
         !/^[0-9a-f]{64}$/.test(sha256) ||
-        !(Number(bytes) > 0) ||
-        !URL.canParse(url) ||
-        !expected.test(new URL(url).pathname)
+        !/^[1-9][0-9]*$/.test(bytes) ||
+        // Nothing but the protocol, the server, and exactly this path.
+        address?.protocol !== "https:" ||
+        url !== `${address.origin}/dictionaries/${locale}/${sha256.slice(0, 16)}/${locale}.zip`
       )
         throw new Error(`Invalid archive: ${line}`);
       return { locale, sha256, bytes: Number(bytes), url };
@@ -123,7 +124,7 @@ export async function upload(archives, readArchive, { hostname, zone, accessKey 
 }
 
 async function main([command, list, directory]) {
-  if (!list || !["missing", "upload", "verify"].includes(command))
+  if (!list || !["missing", "upload", "verify"].includes(command) || (command === "upload" && !directory))
     throw new Error("usage: missing <list> | upload <list> <directory> | verify <list>");
   const archives = parseList(await readFile(list, "utf8"));
   if (command === "missing") {

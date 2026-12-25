@@ -14,12 +14,16 @@ const access = { hostname: "storage.bunnycdn.com", zone: "example", accessKey: "
 /** A server that keeps files by their path. */
 function server(files = new Map()) {
   const requests = [];
-  const fetchImpl = async (address, { method = "GET", body, headers } = {}) => {
+  const fetchImpl = async (address, { method = "GET", body, headers, redirect } = {}) => {
     const { hostname, pathname } = new URL(address);
+    // A redirect could send the access key or an archive to another server.
+    assert.equal(redirect, "error");
     requests.push(`${method} ${hostname}`);
     if (hostname === access.hostname) assert.equal(headers.AccessKey, access.accessKey);
     else assert.equal(headers, undefined);
     if (method === "PUT") {
+      const checksum = createHash("sha256").update(body).digest("hex").toUpperCase();
+      assert.equal(headers.Checksum, checksum);
       files.set(pathname, body);
       return new Response(null, { status: 201 });
     }
@@ -40,6 +44,12 @@ test("a list line needs a digest that is part of the address", () => {
     line.replace(sha256, sha256.toUpperCase()),
     line.replace(sha256, "0".repeat(64)),
     line.replace(`\t${content.length}\t`, "\t0\t"),
+    line.replace(`\t${content.length}\t`, "\t1.5\t"),
+    line.replaceAll("de_DE", "de[DE"),
+    line.replace("https:", "http:"),
+    line.replace("/dictionaries/", "/other/dictionaries/"),
+    line.replace("https://", "https://user@"),
+    `${line}?download`,
   ])
     assert.throws(() => parseList(invalid), /Invalid archive/, invalid);
 });
