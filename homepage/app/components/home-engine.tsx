@@ -118,7 +118,7 @@ export function Architecture() {
       <MonoLayerStack
         label="Ferrolex’s layers"
         layers={layers}
-        footerText="The engine crates contain no unsafe code and link no C or C++ library. Only the optional dictionary downloader brings native code, for its TLS connection."
+        footerText="The engine crates contain no unsafe code and link no C or C++ library. Only the online services of the command line tool bring native code, for their TLS connection."
         footerActions={
           <>
             <Link to="/reference/overview/">Engine and CLI</Link>

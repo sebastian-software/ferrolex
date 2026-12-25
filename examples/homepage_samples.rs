@@ -1,9 +1,9 @@
 //! Prints the samples on the homepage as JSON. Everything in it is real output.
 //!
 //! `homepage/scripts/render-home-samples.mjs` runs this program and writes its output to
-//! `homepage/app/data/home-samples.json`. The only argument is a directory for the
-//! dictionaries, which are downloaded if they are missing. Their content is not
-//! committed; the JSON only has the words below and the answers.
+//! `homepage/app/data/home-samples.json`. The only argument is the directory with
+//! the dictionaries, which the script downloads first. Their content is not committed; the
+//! JSON only has the words below and the answers.
 
 use std::error::Error;
 use std::fs;
@@ -11,10 +11,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ferrolex::{
-    AcceptedPiece, AffixKind, Checker, Completeness, Derivation, Dictionary, DictionaryInstaller,
-    Explanation, HunspellDictionary, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, Rejection,
-    SuggestOptions, Suggester, UreqFetcher, WordList, catalog_import_options, find_locale,
-    import_with_options,
+    AcceptedPiece, AffixKind, Checker, Completeness, Derivation, Dictionary, Explanation,
+    HunspellDictionary, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, Rejection, SuggestOptions,
+    Suggester, WordList, catalog_import_options, find_locale, import_with_options,
 };
 use ferrolex_code::{
     Analyzer, CommentSyntax, Document, IdentifierSegment, IdentifierSplitConfig, TokenClass,
@@ -86,12 +85,11 @@ const SOURCES: [Source; 3] = [
 const PROJECT_WORDS: [&str; 3] = ["OAuth", "callback", "checksum"];
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let cache = PathBuf::from(
+    let directory = PathBuf::from(
         std::env::args()
             .nth(1)
             .ok_or("the directory for dictionaries is missing")?,
     );
-    let installer = DictionaryInstaller::new(UreqFetcher);
     let mut dictionaries = Vec::new();
     let mut explained = Vec::new();
     let mut verdicts = Vec::new();
@@ -101,9 +99,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     for locale in &LOCALES {
         let source = find_locale(locale.id).ok_or("the catalog lost a language")?;
         let manifest = source.manifest()?;
-        let files = installer.install(&manifest, &cache)?;
-        let affix = fs::read(files.aff_path())?;
-        let words = fs::read(files.dic_path())?;
+        let files = directory.join(locale.id);
+        let affix = fs::read(files.join(manifest.aff().name()))?;
+        let words = fs::read(files.join(manifest.dic().name()))?;
         let entries = words.split(|&byte| byte == b'\n').skip(1);
         let entries = entries.filter(|line| !line.trim_ascii().is_empty()).count();
         dictionaries.push(json!({

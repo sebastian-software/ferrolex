@@ -1,4 +1,4 @@
-//! Downloads, checks, and stores dictionaries.
+//! Checks and stores dictionaries.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,15 +34,18 @@ impl<F> DictionaryInstaller<F> {
 }
 
 impl<F: Fetcher> DictionaryInstaller<F> {
-    /// Downloads, verifies, and atomically installs both dictionary files.
+    /// Gets both dictionary files from the fetcher, verifies them, and installs them.
+    ///
+    /// A file that is already there with the right bytes is used without the fetcher. Each
+    /// file is written completely or not at all. After an error, one of them can be there.
     ///
     /// The cache root is never inferred from environment variables. The files
     /// land at `<cache_root>/<locale>/<manifest-file-name>`.
     ///
     /// # Errors
     ///
-    /// Returns [`FetchError`] if transport, size, digest verification, or the
-    /// atomic cache write fails. Existing cache files with mismatched bytes are
+    /// Returns [`FetchError`] if the fetcher, the size, the digest, or the atomic
+    /// cache write fails. Existing cache files with mismatched bytes are
     /// left untouched and return [`FetchError::CacheConflict`].
     pub fn install(
         &self,

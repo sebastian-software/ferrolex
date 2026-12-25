@@ -20,7 +20,7 @@ not currently have a concrete consumer or distribution requirement.
 ## Decision
 
 Node.js is the only selected direct non-Rust integration. Its API mirrors the
-Rust engine's dictionary, checking, suggestion, and managed-acquisition model.
+Rust engine's dictionary, checking, and suggestion model.
 `@ferrolex/node` is the selected package, with `sebastian-software` as the
 repository and release owner. The package names are fixed before publication:
 `@ferrolex/node` plus the seven platform packages for Linux glibc/musl,
@@ -50,8 +50,7 @@ Rust or Node.js API after parsing. They do not require a ferrolex-owned LSP.
 
 The Node.js binding is promoted as the supported pre-1.0 integration because
 it has a named release owner, documented TypeScript API, prebuilt binary
-policy, managed dictionary workflow, and clean-install tests on its declared
-platforms. The first npm publication additionally requires verified registry
+policy, and clean-install tests on its declared platforms. The first npm publication additionally requires verified registry
 access for the `@ferrolex` scope and trusted publishers for the exact release
 workflow; source control and CI do not imply that registry configuration.
 

@@ -116,7 +116,7 @@ For the archives:
 - The catalog has the SHA-256 checksum of every archive. In Rust, use
   `find_locale("de_DE")` with `archive()` and `sources()`.
 
-For downloads with the command line and the Rust API:
+For downloads with the command line:
 
 - Only `https://` addresses from the catalog are used, and redirects are refused.
 - An archive must have the SHA-256 checksum from the catalog before it is unpacked, and
@@ -127,26 +127,20 @@ For downloads with the command line and the Rust API:
   same dictionary at the same time. If the command fails, one of the two files can already
   be there. The next run uses it.
 - A dictionary is never updated by itself.
-- A download may take 60 seconds on the command line, and 75 seconds per file with the Rust
-  API. After that, it fails and names the address.
+- A download may take 60 seconds. After that, it fails and names the address.
 
 ## Rust API
 
-The `ferrolex` crate has the catalog and an installer with the same guarantees. It does not
-use our server: `UreqFetcher` downloads the original files from the repository of LibreOffice.
-You can also pass your own `Fetcher`, or unpack an archive and only load the files.
+Neither the `ferrolex` crate nor the [Node.js package](bindings.md) downloads anything. Get
+the files in one of the two ways above, and load them:
 
 ```rust,no_run
-use ferrolex::{
-    DictionaryInstaller, UreqFetcher, catalog_import_options, find_locale, import_with_options,
-};
+use ferrolex::{catalog_import_options, find_locale, import_with_options};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 let source = find_locale("de_DE").ok_or("de_DE is not in the catalog")?;
-let installed =
-    DictionaryInstaller::new(UreqFetcher).install(&source.manifest()?, ".ferrolex-dictionaries")?;
-let affix = std::fs::read(installed.aff_path())?;
-let words = std::fs::read(installed.dic_path())?;
+let affix = std::fs::read(".ferrolex-dictionaries/de_DE/de_DE_frami.aff")?;
+let words = std::fs::read(".ferrolex-dictionaries/de_DE/de_DE_frami.dic")?;
 let dictionary = import_with_options(&affix, &words, catalog_import_options(source))?;
 assert!(dictionary.contains("Haustür"));
 # Ok(())
@@ -155,3 +149,7 @@ assert!(dictionary.contains("Haustür"));
 
 `catalog_import_options` returns the options that a dictionary needs. They only differ
 from the default for Bengali.
+
+If your program gets the files in another way, `DictionaryInstaller` compares them with the
+checksums of the catalog and stores them with the same guarantees. You give it a `Fetcher`
+that returns the bytes of a file.

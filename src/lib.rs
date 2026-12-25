@@ -43,7 +43,7 @@ pub use ferrolex_suggest as suggest;
 pub use ferrolex_dictionaries::{
     DictionaryArchive, DictionaryInstaller, DictionarySource, FetchError, Fetcher,
     InstalledDictionary, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, LibreOfficeDictionary,
-    ManifestError, UreqFetcher, VerifiedDictionary, VerifiedFile, find_locale,
+    ManifestError, VerifiedDictionary, VerifiedFile, find_locale,
 };
 pub use ferrolex_hunspell::{
     AcceptedPiece, AffixKind, AppliedAffix, Derivation, Explanation, HunspellDictionary,

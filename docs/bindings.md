@@ -17,29 +17,25 @@ JavaScript contract are reviewable.
 ## TypeScript API
 
 ```ts
-import { SpellChecker, dictionaryCatalog } from '@ferrolex/node'
+import { SpellChecker } from '@ferrolex/node'
 
 // A word list with one word per line
 const words = new SpellChecker('ferrolex\nFerris')
 words.check('ferrolex') // true
 words.suggest('ferolex').suggestions // ['ferrolex']
 
-// Your own Hunspell dictionary
-const local = SpellChecker.fromHunspell('dictionary.aff', 'dictionary.dic')
-local.check('derived-form')
-
-// A dictionary from the reviewed catalog
-const managed = await SpellChecker.install('en_US', '.ferrolex-dictionaries')
-managed.suggest('recieve', { maxResults: 5 })
-
-const sources = dictionaryCatalog()
+// A Hunspell dictionary
+const english = SpellChecker.fromHunspell('en_US/en_US.aff', 'en_US/en_US.dic')
+english.suggest('recieve', { maxResults: 5 })
 ```
 
+The package contains no dictionaries and downloads none. The
+[catalog](dictionary-fetching.md#catalog) has reviewed ones as ZIP archives, and
+`ferrolex dictionary install` can download them as well.
+
 `fromHunspell` loads files synchronously. Its option `tolerant` accepts
-[slightly malformed files](hunspell-format.md#slightly-malformed-files). `install`
-downloads and verifies a dictionary, or uses the copy in the given directory, and loads
-it without blocking the event loop. See [Dictionary fetching](dictionary-fetching.md) for
-the catalog and its licenses.
+[slightly malformed files](hunspell-format.md#slightly-malformed-files), which the Bengali
+dictionary of the catalog needs.
 
 `suggest(word, options)` returns `{ suggestions, completeness }`. The suggestions are
 strings, the best one first. `maxResults` limits their number. `timeLimitMs` changes the
@@ -77,8 +73,7 @@ CI builds each declared native target, loads every runtime-testable target, runs
 the JavaScript API tests,
 checks that napi-rs regenerates the committed loader and declarations without a
 diff, then installs the packed root and platform tarballs in an empty consumer
-directory. Linux CI additionally exercises the managed `en_US` path against a
-fresh verified cache. The release-version contract keeps the Cargo crate, npm
+directory. The release-version contract keeps the Cargo crate, npm
 root package, and lockfile on the same version. The platform packages are added to the
 root package when it is packed, because npm has them only after a release.
 

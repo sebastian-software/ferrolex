@@ -1,31 +1,23 @@
-//! Downloads with limits for time and size.
+//! What the installer needs from the program that uses it.
 
 use std::error::Error;
 use std::fmt;
-use std::io::{self, Read};
+use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
-
-use rustls::crypto::ring;
-use ureq::tls::TlsConfig;
-
-use crate::manifest::is_https_url;
 
 pub(crate) const DEFAULT_MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
-pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-pub(crate) const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(15);
-pub(crate) const RESPONSE_BODY_TIMEOUT: Duration = Duration::from_secs(60);
-pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(75);
 
-/// Transport abstraction so verification can be tested without a network.
+/// Gets the files of a dictionary for the installer.
+///
+/// This crate cannot download anything itself. The `ferrolex` command, for example, takes the
+/// files from an archive, which it only downloads with the consent of the user.
 pub trait Fetcher {
-    /// Gets all response bytes for one HTTPS URL.
+    /// Gets all bytes of the file with this HTTPS URL.
     ///
     /// # Errors
     ///
     /// Implementations return [`FetchError`] when the transport or response
-    /// cannot satisfy their acquisition policy.
+    /// cannot get the file.
     fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchError>;
 
     /// Gets response bytes while enforcing a caller-selected upper bound.
@@ -48,70 +40,6 @@ pub trait Fetcher {
     }
 }
 
-/// HTTPS fetcher backed by `ureq` and rustls root certificates.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct UreqFetcher;
-
-impl UreqFetcher {
-    #[expect(
-        deprecated,
-        reason = "ring is easier to build than the default, which also needs CMake on some platforms"
-    )]
-    pub(crate) fn agent() -> ureq::Agent {
-        ureq::Agent::new_with_config(
-            ureq::Agent::config_builder()
-                .max_redirects(0)
-                .timeout_connect(Some(CONNECT_TIMEOUT))
-                .timeout_recv_response(Some(RESPONSE_HEADER_TIMEOUT))
-                .timeout_recv_body(Some(RESPONSE_BODY_TIMEOUT))
-                .timeout_global(Some(REQUEST_TIMEOUT))
-                .tls_config(
-                    TlsConfig::builder()
-                        .unversioned_rustls_crypto_provider(Arc::new(ring::default_provider()))
-                        .build(),
-                )
-                .build(),
-        )
-    }
-}
-
-impl Fetcher for UreqFetcher {
-    fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchError> {
-        self.fetch_with_limit(url, DEFAULT_MAX_FILE_BYTES)
-    }
-
-    fn fetch_with_limit(
-        &self,
-        url: &str,
-        maximum_file_bytes: usize,
-    ) -> Result<Vec<u8>, FetchError> {
-        if !is_https_url(url) {
-            return Err(FetchError::InsecureUrl(url.to_owned()));
-        }
-        let response = Self::agent()
-            .get(url)
-            .call()
-            .map_err(|error| map_ureq_error(url, error))?;
-        reject_redirect(url, response.status())?;
-        let mut reader = response.into_body().into_reader();
-        read_response_with_limit(url, &mut reader, maximum_file_bytes)
-    }
-}
-
-pub(crate) fn read_response_with_limit(
-    url: &str,
-    reader: &mut impl Read,
-    maximum_file_bytes: usize,
-) -> Result<Vec<u8>, FetchError> {
-    let read_limit = u64::try_from(maximum_file_bytes.saturating_add(1)).unwrap_or(u64::MAX);
-    let mut bytes = Vec::new();
-    reader
-        .take(read_limit)
-        .read_to_end(&mut bytes)
-        .map_err(|source| map_response_read_error(url, source))?;
-    enforce_response_limit(url, bytes, maximum_file_bytes)
-}
-
 pub(crate) fn enforce_response_limit(
     url: &str,
     bytes: Vec<u8>,
@@ -127,28 +55,12 @@ pub(crate) fn enforce_response_limit(
     Ok(bytes)
 }
 
-/// An acquisition, integrity, or cache failure.
+/// A missing file, wrong bytes, or a problem with the cache.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum FetchError {
-    /// The requested URL is not HTTPS.
-    InsecureUrl(String),
-    /// The HTTP client rejected or could not complete the request.
+    /// There was no way to get the file, for example because a download failed.
     Transport(String),
-    /// The source returned an HTTP redirect that was not followed.
-    Redirect {
-        /// Original source URL that returned the redirect.
-        url: String,
-        /// HTTP redirect status code.
-        status: u16,
-    },
-    /// The HTTP client exceeded a configured timeout while fetching a source.
-    Timeout {
-        /// Source URL whose transfer did not complete in time.
-        url: String,
-        /// Transfer stage at which the timeout occurred.
-        stage: String,
-    },
     /// The response body could not be read.
     Read(io::Error),
     /// Response exceeded the caller's per-file bound.
@@ -197,17 +109,7 @@ pub enum FetchError {
 impl fmt::Display for FetchError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InsecureUrl(url) => write!(formatter, "refusing non-HTTPS URL `{url}`"),
             Self::Transport(message) => write!(formatter, "dictionary download failed: {message}"),
-            Self::Redirect { url, status } => {
-                write!(formatter, "refusing HTTP redirect {status} from `{url}`")
-            }
-            Self::Timeout { url, stage } => {
-                write!(
-                    formatter,
-                    "dictionary download timed out while {stage} for `{url}`"
-                )
-            }
             Self::Read(source) => write!(formatter, "could not read dictionary response: {source}"),
             Self::FileTooLarge { url, limit, actual } => {
                 write!(
@@ -260,51 +162,10 @@ impl Error for FetchError {
             | Self::CreateCache { source, .. }
             | Self::ReadCache { source, .. }
             | Self::WriteCache { source, .. } => Some(source),
-            Self::InsecureUrl(_)
-            | Self::Transport(_)
-            | Self::Redirect { .. }
-            | Self::Timeout { .. }
+            Self::Transport(_)
             | Self::FileTooLarge { .. }
             | Self::ChecksumMismatch { .. }
             | Self::CacheConflict(_) => None,
         }
-    }
-}
-
-pub(crate) fn map_ureq_error(url: &str, error: ureq::Error) -> FetchError {
-    match error {
-        ureq::Error::Timeout(timeout) => timeout_error(url, timeout),
-        other => FetchError::Transport(other.to_string()),
-    }
-}
-
-pub(crate) fn reject_redirect(url: &str, status: ureq::http::StatusCode) -> Result<(), FetchError> {
-    if status.is_redirection() {
-        return Err(FetchError::Redirect {
-            url: url.to_owned(),
-            status: status.as_u16(),
-        });
-    }
-    Ok(())
-}
-
-pub(crate) fn map_response_read_error(url: &str, source: io::Error) -> FetchError {
-    let timeout = source
-        .get_ref()
-        .and_then(|error| error.downcast_ref::<ureq::Error>())
-        .and_then(|error| match error {
-            ureq::Error::Timeout(timeout) => Some(*timeout),
-            _ => None,
-        });
-    match timeout {
-        Some(timeout) => timeout_error(url, timeout),
-        None => FetchError::Read(source),
-    }
-}
-
-fn timeout_error(url: &str, timeout: ureq::Timeout) -> FetchError {
-    FetchError::Timeout {
-        url: url.to_owned(),
-        stage: timeout.to_string(),
     }
 }

@@ -35,8 +35,9 @@ recognition and suggestions.
   ([ADR-0012](docs/adr/0012-port-lucene-hunspell-engine.md)).
 - `ferrolex-suggest` finds similar words in word lists and merges them with the
   suggestions of Hunspell dictionaries.
-- `ferrolex-dictionaries` contains the reviewed catalog and downloads dictionaries into a
-  directory that the caller chooses. It never bundles or silently updates them.
+- `ferrolex-dictionaries` contains the reviewed catalog. It verifies dictionaries and
+  installs them into a directory that the caller chooses. It contains no dictionaries and
+  downloads none.
 - `ferrolex-node` makes the engine available in Node.js. It should expose the same
   concepts rather than grow a separate spell checker.
 

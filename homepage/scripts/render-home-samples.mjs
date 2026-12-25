@@ -5,8 +5,8 @@
  * explanations, checks, suggestions, code findings and the compiled word list
  * that examples/homepage_samples.rs prints.
  *
- * The program installs the reviewed LibreOffice en_US and de_DE dictionaries
- * into target/homepage-samples, outside the repository's tracked files. No
+ * The reviewed LibreOffice en_US and de_DE dictionaries are downloaded into
+ * target/homepage-samples, outside the repository's tracked files. No
  * dictionary content is committed.
  *
  * - `pnpm sample:write` runs the program and writes the file.
@@ -57,21 +57,16 @@ if (mode === "text") {
 }
 
 function render() {
-  const output = execFileSync(
-    "cargo",
-    [
-      "run",
-      "--locked",
-      "--release",
-      "--quiet",
-      "--example",
-      "homepage_samples",
-      "--",
-      "target/homepage-samples",
-    ],
-    { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
-  );
-  return JSON.parse(output);
+  const run = (...example) =>
+    execFileSync("cargo", ["run", "--locked", "--release", "--quiet", ...example], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  const dictionaries = "target/homepage-samples";
+  const archives = ["-p", "ferrolex-dictionaries", "--example", "dictionary_archives", "--"];
+  run(...archives, "fetch", dictionaries, "en_US", "de_DE");
+  return JSON.parse(run("--example", "homepage_samples", "--", dictionaries));
 }
 
 /** What a stopped search has found depends on the speed of the machine. */

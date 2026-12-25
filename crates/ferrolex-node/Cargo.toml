@@ -21,7 +21,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ferrolex-core.workspace = true
-ferrolex-dictionaries.workspace = true
 ferrolex-hunspell.workspace = true
 ferrolex-suggest.workspace = true
 napi.workspace = true

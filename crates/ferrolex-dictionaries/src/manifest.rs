@@ -6,7 +6,7 @@ use std::path::{Component, Path};
 
 use sha2::{Digest as _, Sha256};
 
-/// A digest-pinned dictionary manifest that may be downloaded.
+/// The files of a dictionary with their addresses and SHA-256 digests.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifiedDictionary {
     pub(crate) locale: String,

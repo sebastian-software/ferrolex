@@ -14,7 +14,8 @@ ferrolex asks once, when you download a dictionary on a terminal for the first t
 can turn on everything, nothing, or single services. Without an answer, everything is off.
 Downloads and update notices also work without statistics and reports.
 
-The Rust crates and the Node.js package never ask, and they send no statistics or reports.
+The Rust crates and the Node.js package have no online services. They never ask, download, or
+send anything.
 
 ## Change your choice
 

@@ -46,8 +46,10 @@ during normal checking, compilation, tests, or CI; it follows no redirects and p
 background updates. `dictionary install` additionally loads the dictionary once to make sure
 that it works.
 
-The installer of the library crates verifies files in the same way, but leaves the transport
-to the caller. The included `UreqFetcher` downloads the upstream files.
+The library crates and the Node.js package cannot download anything. An application would
+otherwise contact a server without the consent that the command-line tool asks for. The
+installer of the library crates verifies files in the same way, but the caller has to
+provide them.
 
 A product that redistributes a dictionary must retain and comply with that locale's
 recorded license notice. This also applies to our archives.
@@ -88,8 +90,8 @@ with other programs.
   belong into the archive.
 - The catalog is a reviewed source manifest, not a claim that all LibreOffice
   dictionaries share one license.
-- Each install is an explicit network action and needs a caller-supplied cache
-  location; normal runtime behavior remains offline and deterministic.
+- Each install is an explicit action and needs a caller-supplied cache location. It only
+  uses the network if a file is not in the cache. Checking text always works offline.
 - Old archives stay on the server, so its storage only grows. All archives of the first
   catalog together have 33 MB, and the source files 19 MB.
 - We can only offer source files that we find. The catalog therefore has no Swedish
