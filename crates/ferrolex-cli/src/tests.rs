@@ -7,22 +7,30 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use ferrolex_code::{Analyzer, CommentSyntax, Document};
 use ferrolex_compiler::{CompiledDictionary, MAX_COMPILED_ARTIFACT_BYTES, ValidationError};
-use ferrolex_core::{Dictionary, SuggestionSource, Suggestions, WordListError};
-use ferrolex_hunspell::import;
+use ferrolex_core::{
+    Completeness, Dictionary, SuggestionSource, Suggestions, WordList, WordListError,
+};
+use ferrolex_hunspell::{ImportOptions, import};
+use ferrolex_suggest::{SuggestOptions, Suggester};
 
-use super::commands::{
-    AnalysisSuggestionEngine, UserDictionaryLock, add_user_dictionary_word, analysis_paths,
-    comment_syntax_for_path, completeness_code, hidden_sibling, import_hunspell_files,
-    load_dictionaries, read_analysis_source, read_compiled_artifact, render_explanation,
+use crate::args::{
+    AnalyzeCommand, CheckCommand, CheckInput, CheckTarget, Command, CompileCommand,
+    DictionaryCommand, DictionarySources, ExplainCommand, OutputFormat, SuggestCommand,
+    ValidateCommand, parse_arguments,
 };
-use super::{
-    AnalyzeCommand, Analyzer, CheckCommand, CheckInput, CheckTarget, CliError, Command,
-    CommentSyntax, CompileCommand, Completeness, DictionaryCommand, DictionarySources, Document,
-    ExplainCommand, ImportOptions, LineIndex, OutputFormat, RunOutcome, STALE_TEMPORARY_FILE_AGE,
-    SuggestCommand, SuggestOptions, Suggester, ValidateCommand, WordList, analyze, help,
-    parse_arguments, run,
+use crate::commands::analyze::{
+    AnalysisSuggestionEngine, analysis_paths, analyze, comment_syntax_for_path,
+    read_analysis_source,
 };
+use crate::commands::explain::render_explanation;
+use crate::commands::suggest::completeness_code;
+use crate::error::CliError;
+use crate::output::{LineIndex, RunOutcome};
+use crate::sources::{import_hunspell_files, load_dictionaries, read_compiled_artifact};
+use crate::user_dictionary::{STALE_TEMPORARY_FILE_AGE, add_word, hidden_sibling, lock};
+use crate::{help, run};
 
 static NEXT_TEMPORARY_FILE: AtomicUsize = AtomicUsize::new(0);
 
@@ -226,7 +234,7 @@ fn permits_an_automatic_user_dictionary_source() {
 fn add_word_serializes_updates_and_sweeps_only_stale_temporary_files() {
     let directory = temporary_directory();
     let dictionary_path = directory.path.join("words.txt");
-    let stale_temporary = directory.path.join(".words.txt.999999.tmp");
+    let stale_temporary = directory.path.join(".words.txt.tmp-stale");
     let fresh_temporary = directory.path.join(".words.txt.tmp-active");
     fs::write(&stale_temporary, "stale").expect("stale fixture is writable");
     fs::write(&fresh_temporary, "active").expect("active fixture is writable");
@@ -251,15 +259,14 @@ fn add_word_serializes_updates_and_sweeps_only_stale_temporary_files() {
         .expect("lock fixture opens")
         .set_times(fs::FileTimes::new().set_modified(old_lock_time))
         .expect("lock fixture timestamp is writable");
-    let lock = UserDictionaryLock::acquire(&dictionary_path).expect("test holds the lock");
+    let held = lock(&dictionary_path).expect("test holds the lock");
     let concurrent_path = dictionary_path.clone();
     let writer = thread::spawn(move || {
-        add_user_dictionary_word("second", &concurrent_path)
-            .expect("concurrent word is eventually added");
+        add_word("second", &concurrent_path).expect("concurrent word is eventually added");
     });
     thread::sleep(Duration::from_millis(50));
     fs::write(&dictionary_path, "first\n").expect("first writer commits while holding lock");
-    drop(lock);
+    drop(held);
     writer.join().expect("concurrent writer does not panic");
 
     assert_eq!(
@@ -1435,8 +1442,8 @@ fn checks_single_words_with_the_same_nfc_fallback_as_files() {
 fn add_word_rejects_entries_that_would_be_lost_on_reload() {
     let dictionary = temporary_dictionary("normal\n");
 
-    let error = add_user_dictionary_word("#tag", &dictionary.path)
-        .expect_err("comment-looking words cannot be persisted");
+    let error =
+        add_word("#tag", &dictionary.path).expect_err("comment-looking words cannot be persisted");
 
     assert!(matches!(
         error,

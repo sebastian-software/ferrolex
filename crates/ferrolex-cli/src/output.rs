@@ -1,0 +1,73 @@
+//! Results and findings of the commands.
+
+use std::fmt;
+use std::io::{self, Write as _};
+use std::process::ExitCode;
+
+use crate::args::OutputFormat;
+use crate::error::CliError;
+
+pub(crate) struct LineIndex {
+    pub(crate) starts: Vec<usize>,
+}
+
+impl LineIndex {
+    pub(crate) fn new(text: &str) -> Self {
+        let mut starts = vec![0];
+        starts.extend(
+            text.bytes()
+                .enumerate()
+                .filter_map(|(offset, byte)| (byte == b'\n').then_some(offset + 1)),
+        );
+        Self { starts }
+    }
+
+    pub(crate) fn line_and_column(&self, text: &str, byte_offset: usize) -> (usize, usize) {
+        let line_index = self.starts.partition_point(|start| *start <= byte_offset) - 1;
+        let column = text[self.starts[line_index]..byte_offset].chars().count() + 1;
+        (line_index + 1, column)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RunOutcome {
+    Success,
+    Misspelled,
+}
+
+impl RunOutcome {
+    pub(crate) fn exit_code(self) -> ExitCode {
+        match self {
+            Self::Success => ExitCode::SUCCESS,
+            Self::Misspelled => ExitCode::from(1),
+        }
+    }
+}
+
+/// Writes findings to the standard output. There can be many of them, so they are
+/// collected and written together, at the latest after each file.
+pub(crate) struct Report {
+    output: io::BufWriter<io::StdoutLock<'static>>,
+    pub(crate) format: OutputFormat,
+}
+
+impl Report {
+    pub(crate) fn new(format: OutputFormat) -> Self {
+        Self {
+            output: io::BufWriter::new(io::stdout().lock()),
+            format,
+        }
+    }
+
+    pub(crate) fn write(&mut self, line: impl fmt::Display) -> Result<(), CliError> {
+        writeln!(self.output, "{line}").map_err(CliError::WriteOutput)
+    }
+
+    pub(crate) fn flush(&mut self) -> Result<(), CliError> {
+        self.output.flush().map_err(CliError::WriteOutput)
+    }
+}
+
+pub(crate) fn print_json(value: impl fmt::Display) {
+    println!("{value}");
+}

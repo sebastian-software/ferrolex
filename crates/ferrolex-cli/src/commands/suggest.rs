@@ -1,0 +1,43 @@
+//! `ferrolex suggest`
+
+use ferrolex_core::Completeness;
+use ferrolex_suggest::Suggester;
+use serde_json::json;
+
+use crate::args::{OutputFormat, SuggestCommand};
+use crate::error::CliError;
+use crate::output::{RunOutcome, print_json};
+use crate::sources::load_dictionaries;
+
+pub(crate) fn suggest(command: &SuggestCommand) -> Result<RunOutcome, CliError> {
+    let dictionary = load_dictionaries(&command.sources, "suggest")?;
+    let result = Suggester::new(&dictionary, command.options).suggest(&command.word);
+    for word in &result.words {
+        match command.output_format {
+            OutputFormat::Text => println!("suggestion: {word}"),
+            OutputFormat::Json => print_json(json!({ "type": "suggestion", "word": word })),
+        }
+    }
+    let is_complete = result.completeness == Completeness::Complete;
+    match command.output_format {
+        OutputFormat::Json => print_json(json!({
+            "type": "suggestion-summary",
+            "word": command.word,
+            "completeness": completeness_code(result.completeness),
+            "complete": is_complete,
+        })),
+        OutputFormat::Text if !is_complete => eprintln!(
+            "the search stopped at the time limit; there may be more suggestions with a higher `--time-limit`"
+        ),
+        OutputFormat::Text => {}
+    }
+    Ok(RunOutcome::Success)
+}
+
+pub(crate) const fn completeness_code(completeness: Completeness) -> &'static str {
+    match completeness {
+        Completeness::Complete => "complete",
+        Completeness::TimeLimitReached => "time-limit-reached",
+        _ => "incomplete",
+    }
+}

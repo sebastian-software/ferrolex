@@ -1,51 +1,21 @@
-//! CLI command types, output state, and user-facing errors.
+//! CLI command types and argument parsing.
 
-use super::*;
+use std::path::PathBuf;
+use std::time::Duration;
 
 use clap::{ArgAction, Args, Parser, Subcommand};
+use ferrolex_code::CommentSyntax;
+use ferrolex_suggest::SuggestOptions;
 
-pub(crate) struct LineIndex {
-    pub(crate) starts: Vec<usize>,
-}
-
-impl LineIndex {
-    pub(crate) fn new(text: &str) -> Self {
-        let mut starts = vec![0];
-        starts.extend(
-            text.bytes()
-                .enumerate()
-                .filter_map(|(offset, byte)| (byte == b'\n').then_some(offset + 1)),
-        );
-        Self { starts }
-    }
-
-    pub(crate) fn line_and_column(&self, text: &str, byte_offset: usize) -> (usize, usize) {
-        let line_index = self.starts.partition_point(|start| *start <= byte_offset) - 1;
-        let column = text[self.starts[line_index]..byte_offset].chars().count() + 1;
-        (line_index + 1, column)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum RunOutcome {
-    Success,
-    Misspelled,
-}
+use crate::error::CliError;
+use crate::help;
+use crate::user_dictionary::global_user_dictionary_path;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum OutputFormat {
     #[default]
     Text,
     Json,
-}
-
-impl RunOutcome {
-    pub(crate) fn exit_code(self) -> ExitCode {
-        match self {
-            Self::Success => ExitCode::SUCCESS,
-            Self::Misspelled => ExitCode::from(1),
-        }
-    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -651,7 +621,7 @@ fn convert_dictionary(command: RawDictionary) -> Result<Command, CliError> {
                 ));
             }
             let path = if global {
-                super::global_user_dictionary_path()?
+                global_user_dictionary_path()?
             } else {
                 one_path(&workspace, "--workspace")?
                     .unwrap_or_else(|| PathBuf::from("."))
@@ -720,230 +690,5 @@ fn one_positive(values: &[usize], option: &str) -> Result<Option<usize>, CliErro
         _ => Err(CliError::Usage(format!(
             "`{option}` may only be supplied once"
         ))),
-    }
-}
-
-#[derive(Debug)]
-pub(crate) enum CliError {
-    Usage(String),
-    ReadDictionary {
-        path: PathBuf,
-        source: io::Error,
-    },
-    ReadInput {
-        path: PathBuf,
-        source: io::Error,
-    },
-    WalkInput(WalkError),
-    InvalidGlob {
-        pattern: String,
-        source: PatternError,
-    },
-    ArtifactTooLarge {
-        path: PathBuf,
-        actual: u64,
-    },
-    ImportHunspell {
-        aff_path: PathBuf,
-        source: ImportError,
-        /// Whether `--tolerant` helps.
-        is_tolerable: bool,
-    },
-    WriteArtifact {
-        path: PathBuf,
-        source: io::Error,
-    },
-    CompileDictionary(CompileError),
-    CompileFrequencyList(FrequencyListError),
-    InvalidDictionary(ferrolex_core::WordListError),
-    LoadArtifact {
-        path: PathBuf,
-        source: LoadError,
-    },
-    ValidateArtifact {
-        path: PathBuf,
-        source: ValidationError,
-    },
-    WriteUserDictionary {
-        path: PathBuf,
-        source: io::Error,
-    },
-    InvalidUserWord(ferrolex_core::WordListError),
-    ReadProjectConfig {
-        path: PathBuf,
-        source: io::Error,
-    },
-    ProjectConfig {
-        path: PathBuf,
-        source: ProjectConfigError,
-    },
-    ApplyProjectConfig {
-        path: PathBuf,
-        source: AnalyzerConfigError,
-    },
-    DictionaryManifest(DictionaryManifestError),
-    FetchDictionary(DictionaryFetchError),
-    WriteOutput(io::Error),
-}
-
-impl CliError {
-    pub(crate) const fn is_usage(&self) -> bool {
-        matches!(self, Self::Usage(_))
-    }
-}
-
-impl fmt::Display for CliError {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "each error variant keeps its path-aware diagnostic adjacent to its definition"
-    )]
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Usage(message) => formatter.write_str(message),
-            Self::ReadDictionary { path, source } => {
-                write!(
-                    formatter,
-                    "could not read dictionary `{}`: {source}",
-                    path.display()
-                )
-            }
-            Self::ReadInput { path, source } => {
-                write!(
-                    formatter,
-                    "could not read input `{}`: {source}",
-                    path.display()
-                )
-            }
-            Self::WalkInput(source) => {
-                write!(
-                    formatter,
-                    "could not read input `{}`",
-                    source.path().display()
-                )?;
-                source
-                    .source()
-                    .map_or(Ok(()), |cause| write!(formatter, ": {cause}"))
-            }
-            Self::InvalidGlob { pattern, source } => {
-                write!(formatter, "invalid glob `{pattern}`: {source}")
-            }
-            Self::ArtifactTooLarge { path, actual } => write!(
-                formatter,
-                "compiled artifact `{}` is {actual} bytes and exceeds the {} MiB runtime limit",
-                path.display(),
-                MAX_COMPILED_ARTIFACT_BYTES / (1024 * 1024)
-            ),
-            Self::ImportHunspell {
-                aff_path,
-                source,
-                is_tolerable,
-            } => {
-                write!(
-                    formatter,
-                    "could not load Hunspell dictionary `{}`: {source}",
-                    aff_path.display()
-                )?;
-                if *is_tolerable {
-                    formatter.write_str("; `--tolerant` accepts it")?;
-                }
-                Ok(())
-            }
-            Self::WriteArtifact { path, source } => {
-                write!(
-                    formatter,
-                    "could not write artifact `{}`: {source}",
-                    path.display()
-                )
-            }
-            Self::CompileDictionary(source) => {
-                write!(formatter, "could not compile dictionary: {source}")
-            }
-            Self::CompileFrequencyList(source) => {
-                write!(formatter, "could not compile frequency word list: {source}")
-            }
-            Self::InvalidDictionary(source) => {
-                write!(formatter, "invalid dictionary: {source}")
-            }
-            Self::LoadArtifact { path, source } => {
-                write!(
-                    formatter,
-                    "invalid compiled artifact `{}`: {source}",
-                    path.display()
-                )
-            }
-            Self::ValidateArtifact { path, source } => {
-                write!(
-                    formatter,
-                    "invalid compiled artifact `{}`: {source}",
-                    path.display()
-                )
-            }
-            Self::WriteUserDictionary { path, source } => {
-                write!(
-                    formatter,
-                    "could not atomically write user dictionary `{}`: {source}",
-                    path.display()
-                )
-            }
-            Self::InvalidUserWord(source) => {
-                write!(formatter, "invalid user dictionary word: {source}")
-            }
-            Self::ReadProjectConfig { path, source } => {
-                write!(
-                    formatter,
-                    "could not read project config `{}`: {source}",
-                    path.display()
-                )
-            }
-            Self::ProjectConfig { path, source } => {
-                write!(
-                    formatter,
-                    "invalid project config `{}`: {source}",
-                    path.display()
-                )
-            }
-            Self::ApplyProjectConfig { path, source } => {
-                write!(
-                    formatter,
-                    "could not apply project config `{}`: {source}",
-                    path.display()
-                )
-            }
-            Self::DictionaryManifest(source) => {
-                write!(formatter, "invalid dictionary review manifest: {source}")
-            }
-            Self::FetchDictionary(source) => {
-                write!(formatter, "could not fetch dictionary: {source}")
-            }
-            Self::WriteOutput(source) => {
-                write!(formatter, "could not write the output: {source}")
-            }
-        }
-    }
-}
-
-impl Error for CliError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Usage(_) | Self::ArtifactTooLarge { .. } => None,
-            Self::ReadDictionary { source, .. }
-            | Self::ReadInput { source, .. }
-            | Self::WriteArtifact { source, .. }
-            | Self::WriteUserDictionary { source, .. }
-            | Self::ReadProjectConfig { source, .. }
-            | Self::WriteOutput(source) => Some(source),
-            Self::WalkInput(source) => Some(source),
-            Self::InvalidGlob { source, .. } => Some(source),
-            Self::CompileDictionary(source) => Some(source),
-            Self::CompileFrequencyList(source) => Some(source),
-            Self::ImportHunspell { source, .. } => Some(source),
-            Self::LoadArtifact { source, .. } => Some(source),
-            Self::ValidateArtifact { source, .. } => Some(source),
-            Self::ProjectConfig { source, .. } => Some(source),
-            Self::ApplyProjectConfig { source, .. } => Some(source),
-            Self::DictionaryManifest(source) => Some(source),
-            Self::FetchDictionary(source) => Some(source),
-            Self::InvalidDictionary(source) | Self::InvalidUserWord(source) => Some(source),
-        }
     }
 }

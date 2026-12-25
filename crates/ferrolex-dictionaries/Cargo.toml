@@ -17,7 +17,6 @@ readme = "README.md"
 all-features = true
 
 [dependencies]
-fs2.workspace = true
 sha2.workspace = true
 ureq.workspace = true
 

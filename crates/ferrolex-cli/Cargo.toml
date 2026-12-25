@@ -31,7 +31,6 @@ ferrolex.workspace = true
 ferrolex-hunspell.workspace = true
 ferrolex-suggest.workspace = true
 ferrolex-text.workspace = true
-fs2.workspace = true
 same-file.workspace = true
 serde_json.workspace = true
 
