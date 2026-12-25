@@ -2,8 +2,11 @@
 
 # Compares ferrolex with Lucene and with the test suite of Hunspell.
 #
-# Without locales, all dictionaries of the catalog are compared. Needs Java 25, Git,
-# and network access. See docs/compatibility-testing.md.
+# Lucene and ferrolex use the dictionaries of the catalog, those of Hunspell's test suite,
+# and 100 small dictionaries with random directives.
+#
+# Without locales, all dictionaries of the catalog are compared. Needs Java 25,
+# Python 3, Git, and network access. See docs/compatibility-testing.md.
 set -euo pipefail
 
 directory=${1:?usage: check-hunspell-compatibility.sh <directory> [<locale>...]}
@@ -14,8 +17,10 @@ cd "$(dirname "$0")/.."
 
 scripts/fetch-hunspell-suite.sh "$directory/suite"
 scripts/fetch-dictionaries.sh "$directory/dictionaries" "$@"
+python3 reference/lucene/random-dictionaries.py "$directory/random" 100
 reference/lucene/run.sh "$directory/results" \
-  "hunspell=$directory/suite/tests" "catalog=$directory/dictionaries"
+  "hunspell=$directory/suite/tests" "catalog=$directory/dictionaries" \
+  "random=$directory/random"
 
 FERROLEX_HUNSPELL_SUITE="$directory/suite/tests" \
   FERROLEX_LUCENE_PARITY="$directory/results" \

@@ -10,13 +10,15 @@ this repository. The complete comparison needs Java and downloads.
 just parity en_US de_DE hu_HU ar
 ```
 
-This needs Java 25, Git, and network access. Without locales, all dictionaries of the
-[catalog](dictionary-fetching.md) are compared, which takes much longer. The command
-runs `scripts/check-hunspell-compatibility.sh`, which
+This needs Java 25, Python 3, Git, and network access. Without locales, all dictionaries
+of the [catalog](dictionary-fetching.md) are compared, which takes much longer. The
+command runs `scripts/check-hunspell-compatibility.sh`, which
 
 1. downloads the test suite of Hunspell and the dictionaries,
-2. lets Lucene write down what it does with them (`reference/lucene/run.sh`), and
-3. runs the tests of `ferrolex-hunspell` with the results.
+2. generates 100 small dictionaries with random directives
+   (`reference/lucene/random-dictionaries.py`),
+3. lets Lucene write down what it does with them (`reference/lucene/run.sh`), and
+4. runs the tests of `ferrolex-hunspell` with the results.
 
 A difference fails the test and is printed with the dictionary, the word, and both
 answers.
@@ -41,6 +43,18 @@ the same in every run. For these words, the test compares
 In addition, there are tests for the conversion of malformed UTF-8 and for the conditions
 of affix rules with several hundred thousand combinations.
 
+The random dictionaries combine directives that no real dictionary uses together. The same
+seed always gives the same dictionaries. Others are compared with
+
+```sh
+python3 reference/lucene/random-dictionaries.py target/random/dictionaries 300 2
+reference/lucene/run.sh target/random/results "random=$PWD/target/random/dictionaries"
+FERROLEX_LUCENE_PARITY="$PWD/target/random/results" \
+  cargo test --release -p ferrolex-hunspell --lib parity
+```
+
+where 300 is the number of dictionaries and 2 the seed.
+
 `FERROLEX_LUCENE_SAMPLE` sets the number of dictionary entries and misspelled words for
 each dictionary, by default `1500 300`. Words on which Lucene spends more than five
 seconds are skipped, and the output says how many.
@@ -61,7 +75,6 @@ FERROLEX_LUCENE_PARITY="$PWD/target/compatibility/results" \
   cargo test --release -p ferrolex-hunspell --lib parity -- --nocapture
 ```
 
-
 ## Comparing with Hunspell
 
 `reference/hunspell/compare.sh` compiles Hunspell and prints the table in
@@ -73,8 +86,9 @@ reference/hunspell/compare.sh target/compatibility/results/catalog
 
 ## In CI
 
-The *Hunspell compatibility gate* compares four dictionaries with a small sample on every
-change to the code. All dictionaries are compared once a week and before every release.
+The *Hunspell compatibility gate* compares four dictionaries and the random ones with a
+small sample on every change to the code. All dictionaries are compared once a week and
+before every release.
 
 ## Third-party files
 
