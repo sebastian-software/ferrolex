@@ -26,7 +26,7 @@ use crate::affix_condition::AffixKind;
 use crate::affix_trie::AffixNode;
 use crate::chars::is_upper;
 use crate::dictionary::Dictionary;
-use crate::flags::Flag;
+use crate::flags::SpecialFlag;
 use crate::hunspell::{Checked, Hunspell, find};
 use crate::priority_queue::PriorityQueue;
 use crate::suggestible_entry_cache::SuggestibleEntryCache;
@@ -274,11 +274,10 @@ impl<'s> GeneratingSuggester<'s> {
     fn has_compatible_flags(&self, entry_id: u32, affix: u32) -> bool {
         let dictionary = self.dictionary;
         let affix = dictionary.affix(affix);
-        let has_flag = |flag: Flag| dictionary.has_flag(u32::from(affix.append), flag);
         dictionary.has_flag(entry_id, affix.flag)
-            && !has_flag(dictionary.need_affix)
-            && !has_flag(dictionary.circumfix)
-            && !has_flag(dictionary.only_in_compound)
+            && !affix.special_flags.contains(SpecialFlag::NeedAffix)
+            && !affix.special_flags.contains(SpecialFlag::Circumfix)
+            && !affix.special_flags.contains(SpecialFlag::OnlyInCompound)
     }
 
     fn accepts_stem(&self, affix: u32, stem: &[char]) -> bool {

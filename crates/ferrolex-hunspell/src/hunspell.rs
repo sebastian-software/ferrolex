@@ -21,8 +21,9 @@
 //! Spell checking of words.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::ops::ControlFlow;
+
+use rustc_hash::FxHashMap;
 
 use crate::chars::is_upper;
 use crate::check_compound_pattern::CheckCompoundPattern;
@@ -101,7 +102,7 @@ pub(crate) struct FoundPart {
 
 /// Caches the expensive searches for the first part of a compound. The suggestion
 /// algorithm issues many of them, often with the same text.
-type CompoundCache = RefCell<HashMap<Vec<char>, Option<Root>>>;
+type CompoundCache = RefCell<FxHashMap<Vec<char>, Option<Root>>>;
 
 /// The parts found so far in a word with COMPOUNDFLAG/BEGIN/MIDDLE/END compounding.
 struct CompoundPart<'p> {
@@ -472,6 +473,9 @@ impl<'d> Hunspell<'d> {
             None => WordContext::CompoundBegin,
             Some(_) => WordContext::CompoundMiddle,
         };
+        if !self.dictionary.has_compound_replacements {
+            return Ok(false);
+        }
         for pattern in &self.dictionary.check_compound_patterns {
             let Some(expanded) = pattern.expand_replacement(text, &text[start..], length) else {
                 continue;

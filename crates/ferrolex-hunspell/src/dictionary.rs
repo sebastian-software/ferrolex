@@ -27,7 +27,7 @@ use crate::check_compound_pattern::CheckCompoundPattern;
 use crate::compound_rule::CompoundRule;
 use crate::conv_table::ConvTable;
 use crate::flag_enumerator::FlagLookup;
-use crate::flags::{FLAG_UNSET, Flag, FlagParsing};
+use crate::flags::{FLAG_UNSET, Flag, FlagParsing, SpecialFlag, SpecialFlags};
 use crate::rep_entry::RepEntry;
 use crate::word_storage::{Forms, WordStorage};
 
@@ -43,6 +43,8 @@ pub(crate) struct Affix {
     pub(crate) is_cross_product: bool,
     /// Id of the flags in the continuation class.
     pub(crate) append: u16,
+    /// Which special flags the continuation class contains.
+    pub(crate) special_flags: SpecialFlags,
 }
 
 /// Possible word breaks according to `BREAK` directives.
@@ -125,6 +127,8 @@ pub(crate) struct Dictionary {
     pub(crate) compound_max: usize,
     pub(crate) compound_rules: Option<Vec<CompoundRule>>,
     pub(crate) check_compound_patterns: Vec<CheckCompoundPattern>,
+    /// Whether any of the patterns replaces characters.
+    pub(crate) has_compound_replacements: bool,
     /// Ignored characters in dictionary, affixes, and input.
     pub(crate) ignore: Option<Vec<char>>,
     pub(crate) try_chars: Vec<char>,
@@ -149,7 +153,7 @@ pub(crate) struct Dictionary {
 
 impl Dictionary {
     pub(crate) fn lookup_word(&self, word: &[char]) -> Option<Forms<'_>> {
-        self.words.lookup(word)
+        self.words.lookup(word.into())
     }
 
     /// The step in which Lucene goes through the homonyms when it enumerates words.
@@ -194,6 +198,29 @@ impl Dictionary {
 
     pub(crate) fn is_flag_appended_by_affix(&self, affix: Option<u32>, flag: Flag) -> bool {
         affix.is_some_and(|affix| self.has_flag(u32::from(self.affix(affix).append), flag))
+    }
+
+    /// The flag that the affix file has declared for a special purpose.
+    fn special_flag(&self, flag: SpecialFlag) -> Flag {
+        match flag {
+            SpecialFlag::Circumfix => self.circumfix,
+            SpecialFlag::CompoundForbid => self.compound_forbid,
+            SpecialFlag::CompoundPermit => self.compound_permit,
+            SpecialFlag::NeedAffix => self.need_affix,
+            SpecialFlag::OnlyInCompound => self.only_in_compound,
+        }
+    }
+
+    /// Notes the special flags of all affixes. The loader calls this once, when all
+    /// directives are known.
+    pub(crate) fn update_special_flags(&mut self) {
+        let mut affixes = std::mem::take(&mut self.affixes);
+        for affix in &mut affixes {
+            affix.special_flags = SpecialFlags::matching(|flag| {
+                self.has_flag(u32::from(affix.append), self.special_flag(flag))
+            });
+        }
+        self.affixes = affixes;
     }
 
     pub(crate) fn is_second_stage(&self, kind: AffixKind, flag: Flag) -> bool {

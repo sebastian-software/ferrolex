@@ -164,11 +164,12 @@ impl<'d> WordFormGenerator<'d> {
             true,
             Affixes::default(),
             &mut |candidate| {
-                if self.is_forbidden_word(candidate.word) {
+                let word = candidate.word.to_word();
+                if self.is_forbidden_word(&word) {
                     found_forbidden = true;
                     return ControlFlow::Break(());
                 }
-                found_stem |= *candidate.word == *derived.stem;
+                found_stem |= *word == *derived.stem;
                 if found_stem {
                     ControlFlow::Break(())
                 } else {
@@ -407,7 +408,7 @@ impl<'g, 'd> WordCompressor<'g, 'd> {
                     .flatten()
                     .map(|affix| generator.dictionary.affix(affix).flag)
                     .collect();
-                    candidates.push((candidate.word.into(), flags));
+                    candidates.push((candidate.word.to_word().into(), flags));
                     ControlFlow::Continue(())
                 },
             );

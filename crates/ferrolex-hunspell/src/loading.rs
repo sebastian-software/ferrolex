@@ -35,7 +35,7 @@ use crate::dictionary::{
 };
 use crate::error::{ImportError, SourceFile};
 use crate::flag_enumerator::FlagEnumerator;
-use crate::flags::{FLAG_UNSET, Flag, FlagParsing, HIDDEN_FLAG};
+use crate::flags::{FLAG_UNSET, Flag, FlagParsing, HIDDEN_FLAG, SpecialFlags};
 use crate::pattern::PatternError;
 use crate::rep_entry::RepEntry;
 use crate::word_case::WordCase;
@@ -695,6 +695,7 @@ impl Loader {
             condition,
             is_cross_product,
             append,
+            special_flags: SpecialFlags::default(),
         });
         let rules = match kind {
             AffixKind::Prefix => &mut self.prefixes,
@@ -956,7 +957,7 @@ impl Loader {
         morph_data: Vec<String>,
     ) -> Dictionary {
         let directives = self.directives;
-        Dictionary {
+        let mut dictionary = Dictionary {
             prefixes: AffixTrie::new(&self.prefixes.by_text),
             suffixes: AffixTrie::new(&self.suffixes.by_text),
             breaks: directives.breaks,
@@ -994,6 +995,10 @@ impl Loader {
             compound_min: directives.compound_min,
             compound_max: directives.compound_max,
             compound_rules: directives.compound_rules,
+            has_compound_replacements: directives
+                .check_compound_patterns
+                .iter()
+                .any(CheckCompoundPattern::has_replacement),
             check_compound_patterns: directives.check_compound_patterns,
             ignore: directives.ignore,
             try_chars: directives.try_chars,
@@ -1011,7 +1016,9 @@ impl Loader {
             full_strip: directives.full_strip,
             language: directives.language,
             alternate_casing: directives.alternate_casing,
-        }
+        };
+        dictionary.update_special_flags();
+        dictionary
     }
 }
 

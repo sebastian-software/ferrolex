@@ -35,6 +35,47 @@ pub(crate) const DEFAULT_FLAGS: Flag = 65510;
 /// calls it `ONLYUPCASEFLAG`.
 pub(crate) const HIDDEN_FLAG: Flag = 65511;
 
+/// The flags in the continuation class of an affix that are checked whenever the affix
+/// is removed from a word.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SpecialFlag {
+    Circumfix,
+    CompoundForbid,
+    CompoundPermit,
+    NeedAffix,
+    OnlyInCompound,
+}
+
+impl SpecialFlag {
+    const ALL: [Self; 5] = [
+        Self::Circumfix,
+        Self::CompoundForbid,
+        Self::CompoundPermit,
+        Self::NeedAffix,
+        Self::OnlyInCompound,
+    ];
+}
+
+/// A set of [`SpecialFlag`]s.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SpecialFlags(u8);
+
+impl SpecialFlags {
+    /// The special flags for which the function returns `true`.
+    pub(crate) fn matching(is_contained: impl Fn(SpecialFlag) -> bool) -> Self {
+        Self(
+            SpecialFlag::ALL
+                .into_iter()
+                .filter(|&flag| is_contained(flag))
+                .fold(0, |set, flag| set | 1 << flag as u8),
+        )
+    }
+
+    pub(crate) fn contains(self, flag: SpecialFlag) -> bool {
+        self.0 & 1 << flag as u8 != 0
+    }
+}
+
 /// How the `FLAG` directive says flags are written.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum FlagParsing {

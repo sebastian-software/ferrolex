@@ -19,6 +19,8 @@
 
 //! Memory-efficient storage of the dictionary entries.
 
+use std::borrow::Cow;
+
 use crate::flag_enumerator::FlagEnumerator;
 use crate::flags::{Flag, HIDDEN_FLAG};
 
@@ -68,6 +70,46 @@ pub(crate) struct WordStorage {
     word_data: Box<[u8]>,
 }
 
+/// A word in two parts, so that affixes can be exchanged without copying the word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Joined<'w> {
+    pub(crate) first: &'w [char],
+    pub(crate) second: &'w [char],
+}
+
+impl<'w> Joined<'w> {
+    fn chars(self) -> impl DoubleEndedIterator<Item = char> + 'w {
+        self.first.iter().chain(self.second).copied()
+    }
+
+    fn split_last(self) -> Option<(char, Self)> {
+        let Self { first, second } = self;
+        match second.split_last() {
+            Some((&last, second)) => Some((last, Self { first, second })),
+            None => first
+                .split_last()
+                .map(|(&last, first)| (last, Self { first, second })),
+        }
+    }
+
+    /// The word in one piece.
+    pub(crate) fn to_word(self) -> Cow<'w, [char]> {
+        match (self.first, self.second) {
+            (word, []) | ([], word) => Cow::Borrowed(word),
+            (first, second) => Cow::Owned([first, second].concat()),
+        }
+    }
+}
+
+impl<'w> From<&'w [char]> for Joined<'w> {
+    fn from(word: &'w [char]) -> Self {
+        Self {
+            first: word,
+            second: &[],
+        }
+    }
+}
+
 /// The homonyms of a dictionary word.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Forms<'d> {
@@ -109,12 +151,13 @@ pub(crate) struct Entry<'e> {
 }
 
 impl WordStorage {
-    pub(crate) fn lookup(&self, word: &[char]) -> Option<Forms<'_>> {
-        let (&last_char, prefix) = word.split_last()?;
-        let entry_code = self.hash_table[bucket(word, self.hash_table.len())];
+    pub(crate) fn lookup(&self, word: Joined<'_>) -> Option<Forms<'_>> {
+        let entry_code = self.hash_table[bucket(word.chars(), self.hash_table.len())];
         if entry_code == 0 {
             return None;
         }
+        let (last_char, prefix) = word.split_last()?;
+        let length = word.first.len() + word.second.len();
         let mut position = entry_code & OFFSET_MASK;
         let mut mask = entry_code >> OFFSET_BITS;
         loop {
@@ -122,7 +165,7 @@ impl WordStorage {
             let c = reader.read();
             let previous = position - reader.read();
             let is_last = mask & COLLISION_MASK == 0;
-            let might_match = c == u32::from(last_char) && has_length(mask, word.len());
+            let might_match = c == u32::from(last_char) && has_length(mask, length);
             if !is_last {
                 mask = u32::from(reader.byte());
                 position -= reader.read();
@@ -219,8 +262,8 @@ impl WordStorage {
         }
     }
 
-    fn is_same_text(&self, text: &[char], mut position: u32) -> bool {
-        for &expected in text.iter().rev() {
+    fn is_same_text(&self, text: Joined<'_>, mut position: u32) -> bool {
+        for expected in text.chars().rev() {
             if position == 0 {
                 return false;
             }
@@ -283,8 +326,8 @@ fn has_length_in_range(mask: u32, min_length: usize, max_length: usize) -> bool 
 }
 
 /// The index of a word in the hash table, based on Java's string hash.
-fn bucket(word: &[char], table_length: usize) -> usize {
-    let hash = word.iter().fold(0_i32, |hash, &c| {
+fn bucket(word: impl Iterator<Item = char>, table_length: usize) -> usize {
+    let hash = word.fold(0_i32, |hash, c| {
         hash.wrapping_mul(31).wrapping_add_unsigned(u32::from(c))
     });
     // Java's remainder has the sign of the hash, which Lucene then drops.
@@ -406,7 +449,7 @@ impl<'f> Builder<'f> {
         }
 
         let position = self.position()?;
-        let bucket = bucket(&entry, self.hash_table.len());
+        let bucket = bucket(entry.iter().copied(), self.hash_table.len());
         let previous_code = self.hash_table[bucket];
         let mask = if previous_code == 0 {
             0

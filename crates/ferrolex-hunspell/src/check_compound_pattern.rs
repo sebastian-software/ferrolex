@@ -116,6 +116,10 @@ impl CheckCompoundPattern {
         Some(expanded)
     }
 
+    pub(crate) fn has_replacement(&self) -> bool {
+        self.replacement.is_some()
+    }
+
     pub(crate) fn end_length(&self) -> usize {
         self.end.chars.len()
     }

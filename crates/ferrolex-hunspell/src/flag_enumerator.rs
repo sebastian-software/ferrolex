@@ -19,7 +19,7 @@
 
 //! Deduplicated storage of flag sets.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use crate::flags::{FLAG_UNSET, Flag};
 
@@ -27,14 +27,14 @@ use crate::flags::{FLAG_UNSET, Flag};
 /// one array.
 pub(crate) struct FlagEnumerator {
     data: Vec<u16>,
-    indices: HashMap<Box<[Flag]>, u32>,
+    indices: FxHashMap<Box<[Flag]>, u32>,
 }
 
 impl FlagEnumerator {
     pub(crate) fn new() -> Self {
         let mut enumerator = Self {
             data: Vec::new(),
-            indices: HashMap::new(),
+            indices: FxHashMap::default(),
         };
         // No flags have the id 0.
         enumerator.insert(Vec::new(), 0);

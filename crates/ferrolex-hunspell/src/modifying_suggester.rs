@@ -19,7 +19,7 @@
 
 //! Suggestions from small modifications of the misspelled word.
 
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 use crate::chars::{is_upper, to_upper, to_upper_string};
 use crate::fragment_checker::FragmentChecker;
@@ -37,7 +37,7 @@ pub(crate) struct ModifyingSuggester<'s> {
     word_case: WordCase,
     fragment_checker: &'s dyn FragmentChecker,
     proceed_past_rep: bool,
-    tried: HashSet<Vec<char>>,
+    tried: FxHashSet<Vec<char>>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -63,7 +63,7 @@ impl<'s> ModifyingSuggester<'s> {
             word_case,
             fragment_checker,
             proceed_past_rep,
-            tried: HashSet::new(),
+            tried: FxHashSet::default(),
         }
     }
 
