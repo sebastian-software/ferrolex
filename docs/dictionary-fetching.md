@@ -57,7 +57,6 @@ ferrolex.
 | `tr_TR` | Turkish | [tr_TR.zip](https://assets.ferrolex.dev/dictionaries/tr_TR/747751aa5ed3d8e5/tr_TR.zip), 14.6&nbsp;MB | `MPL-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/tr_TR/LICENSE) |
 | `ar` | Arabic | [ar.zip](https://assets.ferrolex.dev/dictionaries/ar/2ea0c6d2decd07bd/ar.zip), 1.6&nbsp;MB | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ar/COPYING.txt) |
 | `uk_UA` | Ukrainian | [uk_UA.zip](https://assets.ferrolex.dev/dictionaries/uk_UA/2baa4b1e70e0f8d4/uk_UA.zip), 1.6&nbsp;MB | `MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/uk_UA/README_uk_UA.txt) |
-| `sv_SE` | Swedish | [sv_SE.zip](https://assets.ferrolex.dev/dictionaries/sv_SE/104cad720b7388e9/sv_SE.zip), 760&nbsp;KB | `LGPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/sv_SE/LICENSE_sv_SE.txt) |
 | `id_ID` | Indonesian | [id_ID.zip](https://assets.ferrolex.dev/dictionaries/id_ID/04520ad8252f4ab6/id_ID.zip), 205&nbsp;KB | `LGPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/id/LICENSE-dict) |
 | `hi_IN` | Hindi | [hi_IN.zip](https://assets.ferrolex.dev/dictionaries/hi_IN/7cfe70a328b77143/hi_IN.zip), 1.3&nbsp;MB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/hi_IN/COPYING) |
 | `bn_BD` | Bengali | [bn_BD.zip](https://assets.ferrolex.dev/dictionaries/bn_BD/b28638372bed1714/bn_BD.zip), 441&nbsp;KB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/bn_BD/COPYING) |
@@ -91,10 +90,11 @@ is slightly malformed. `install` takes care of that; other commands need `--tole
 
 The catalog covers the 20 languages that
 [most websites use](https://w3techs.com/technologies/overview/content_language), except for
-Chinese and Japanese: ferrolex cannot split texts without spaces into words.
+Chinese, Japanese, and Swedish. These languages are missing:
 
-These languages are missing for other reasons:
-
+- Chinese and Japanese: ferrolex cannot split texts without spaces into words.
+- Swedish: the dictionary of the collection works, but its license asks whoever passes it on
+  to offer the source files as well, and we did not find them.
 - Danish: checking works, but three of four searches for suggestions reach the time limit
   before they find anything.
 - Telugu: the dictionary rejects more than half of the words in correct texts.

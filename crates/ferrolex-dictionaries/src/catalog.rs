@@ -223,7 +223,7 @@ impl LibreOfficeDictionary {
 /// digests. Use [`find_locale`] and [`LibreOfficeDictionary::manifest`] before
 /// downloading. Chinese and Japanese are not included, because finding the words
 /// in texts without spaces is a separate capability.
-pub const LIBREOFFICE_CATALOG: [LibreOfficeDictionary; 24] = [
+pub const LIBREOFFICE_CATALOG: [LibreOfficeDictionary; 23] = [
     LibreOfficeDictionary {
         locale: "en_US",
         aff_path: "en/en_US.aff",
@@ -404,19 +404,6 @@ pub const LIBREOFFICE_CATALOG: [LibreOfficeDictionary; 24] = [
         aff_sha256: "2219dd15e9802adebc45722c60943b1472640260491af38dd3e43b07e75585e6",
         dic_sha256: "2e5a9e67be63bdb089b3459addb5d71113319d13768e277bcae20f3cc1ad5a93",
         archive: archives::UK_UA,
-        sources: &[],
-    },
-    LibreOfficeDictionary {
-        locale: "sv_SE",
-        aff_path: "sv_SE/dictionaries/sv_SE.aff",
-        dic_path: "sv_SE/dictionaries/sv_SE.dic",
-        license_notice_path: "sv_SE/LICENSE_sv_SE.txt",
-        license_spdx_expression: "LGPL-3.0-only",
-        license_label: "Locale-specific notice in LibreOffice/sv_SE/LICENSE_sv_SE.txt",
-        requires_tolerant_import: false,
-        aff_sha256: "b721c9d44bee912feb182b601a1bc2ae3e7dffef660f4130cf2751867488a9dd",
-        dic_sha256: "384a2126eff333f5f6f9790ae892554546f53948d2988c600397cb5ad6ce66e8",
-        archive: archives::SV_SE,
         sources: &[],
     },
     LibreOfficeDictionary {
