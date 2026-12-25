@@ -51,8 +51,9 @@ same everywhere, for example in tests.
 Suggestions have at most two edits: missing, additional, wrong, or swapped characters.
 They are ordered by the number of edits, then by frequency if the
 [compiled word list](binary-format.md#frequency-word-lists) has frequencies, and then
-alphabetically. The comparison ignores case, and suggestions follow the capitalization
-of the misspelled word.
+alphabetically. The comparison ignores case. A suggestion follows the capitalization of
+the misspelled word if the list has it in that form: `Wrod` gives `Word` only if `Word` is
+in the list, and otherwise `word`.
 
 Up to eight words are returned unless `max_results` is set. The time limit does not
 apply, because the search takes a predictable time.

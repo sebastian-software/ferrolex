@@ -21,7 +21,7 @@ pub(crate) struct SimilarWord {
 /// Finds the words that are at most two edits away from a misspelled word.
 ///
 /// They are unique and sorted by distance, then by frequency, then alphabetically.
-/// Their case follows the misspelled word.
+/// Their case follows the misspelled word if the source has them in that case.
 pub(crate) fn similar_words(source: &dyn CandidateSource, misspelled: &str) -> Vec<SimilarWord> {
     let mut query = Vec::new();
     if misspelled.is_empty() || !lowercase_into(misspelled, &mut query) {
@@ -36,8 +36,8 @@ pub(crate) fn similar_words(source: &dyn CandidateSource, misspelled: &str) -> V
             && let Some(distance) = edit_distance.within_maximum(&query, &candidate_chars)
         {
             let mut word = case.apply(candidate);
-            // "Nato" has to become "NATO" if the list has no "Nato".
-            if case == Case::Title && word != candidate && !source.contains_candidate(&word) {
+            // "Nato" has to become "NATO" if the list has no "Nato": it is not correct.
+            if word != candidate && !source.contains_candidate(&word) {
                 candidate.clone_into(&mut word);
             }
             if word != misspelled {
@@ -212,13 +212,14 @@ mod tests {
     fn suggestions_have_the_case_of_the_misspelled_word() {
         assert_eq!(find(&["word"], "wrod"), ["word"]);
         assert_eq!(find(&["Word", "word"], "Wrod"), ["Word"]);
-        assert_eq!(find(&["straße", "word"], "WROD"), ["WORD"]);
+        assert_eq!(find(&["WORD", "word"], "WROD"), ["WORD"]);
     }
 
     #[test]
-    fn stored_case_is_kept_if_the_list_has_no_title_case_word() {
+    fn stored_case_is_kept_if_the_list_has_no_word_in_the_other_case() {
         assert_eq!(find(&["NATO", "iPhone"], "Nato"), ["NATO"]);
         assert_eq!(find(&["NATO", "iPhone"], "Iphone"), ["iPhone"]);
+        assert_eq!(find(&["hello"], "HELLOO"), ["hello"]);
     }
 
     #[test]
