@@ -35,12 +35,14 @@
     "postbuild": "node scripts/normalize-loader.mjs",
     "postbuild:debug": "node scripts/normalize-loader.mjs",
     "prepack": "node scripts/normalize-loader.mjs && node scripts/prepare-package.mjs",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:types": "tsc --project test"
   },
   "devDependencies": {
     "@napi-rs/cli": "3.9.0",
     "oxfmt": "^0.70.0",
-    "oxlint": "^1.85.0"
+    "oxlint": "^1.85.0",
+    "typescript": "^6.0.3"
   },
   "optionalDependencies": {
     "@ferrolex/node-darwin-arm64": "0.4.0",
@@ -53,6 +55,7 @@
   },
   "napi": {
     "binaryName": "ferrolex_node",
+    "constEnum": false,
     "packageName": "@ferrolex/node",
     "targets": [
       "aarch64-apple-darwin",

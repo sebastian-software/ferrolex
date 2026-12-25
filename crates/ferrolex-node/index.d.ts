@@ -93,25 +93,21 @@ export interface HunspellOptions {
 }
 
 /** Unicode normalization applied to word-list, query, and user-word input. */
-export declare const enum NormalizationMode {
-  /** Compare UTF-8 strings exactly as supplied. */
-  Exact = 'exact',
-  /** Canonically normalize Unicode text according to NFC. */
-  Nfc = 'nfc',
-  /** Compatibility-normalize Unicode text according to NFKC. */
-  Nfkc = 'nfkc'
-}
+export type NormalizationMode = /** Compare UTF-8 strings exactly as supplied. */
+'exact'|
+/** Canonically normalize Unicode text according to NFC. */
+'nfc'|
+/** Compatibility-normalize Unicode text according to NFKC. */
+'nfkc';
 
 /** Whether a search for suggestions considered everything. */
-export declare const enum SuggestionCompleteness {
-  /** The search came to its end. */
-  Complete = 'complete',
-  /**
-   * The search stopped at the time limit. There may be more or better
-   * suggestions.
-   */
-  TimeLimitReached = 'timeLimitReached'
-}
+export type SuggestionCompleteness = /** The search came to its end. */
+'complete'|
+/**
+ * The search stopped at the time limit. There may be more or better
+ * suggestions.
+ */
+'timeLimitReached';
 
 /** Limits for the search for suggestions. */
 export interface SuggestionOptions {
