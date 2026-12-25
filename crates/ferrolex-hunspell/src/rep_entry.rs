@@ -19,11 +19,15 @@
 
 //! Replacement rules of the `REP` directive.
 
+use crate::char_set::CharSet;
+
 /// A typical spelling mistake and its correction.
 #[derive(Debug)]
 pub(crate) struct RepEntry {
     pattern: Box<[char]>,
     replacement: Box<[char]>,
+    /// The characters of the pattern.
+    chars: CharSet,
     must_start: bool,
     must_end: bool,
 }
@@ -40,6 +44,7 @@ impl RepEntry {
                 .chars()
                 .map(|c| if c == '_' { ' ' } else { c })
                 .collect(),
+            chars: CharSet::of(pattern.chars()),
             must_start,
             must_end,
         }
@@ -47,6 +52,11 @@ impl RepEntry {
 
     pub(crate) fn is_middle(&self) -> bool {
         !self.must_start && !self.must_end
+    }
+
+    /// Whether the rule might apply to a word with these characters.
+    pub(crate) fn might_match(&self, word: CharSet) -> bool {
+        word.might_contain_all(self.chars)
     }
 
     /// All words that result from applying the rule once.

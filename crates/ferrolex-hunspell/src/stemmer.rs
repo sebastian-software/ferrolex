@@ -429,6 +429,9 @@ impl<'d> Stemmer<'d> {
                 node = next;
                 stem_hash = stem_hash.without_last(c);
             }
+            if needs_permit && !trie.leads_to(node, SpecialFlag::CompoundPermit) {
+                break;
+            }
             let Some(group) = trie.group(node) else {
                 continue;
             };

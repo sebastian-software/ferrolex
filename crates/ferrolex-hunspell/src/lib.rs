@@ -31,6 +31,7 @@ use ferrolex_core::{
 mod affix_condition;
 mod affix_trie;
 mod char_data;
+mod char_set;
 mod chars;
 mod charset_data;
 mod check_compound_pattern;

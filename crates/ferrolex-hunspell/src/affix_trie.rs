@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::dictionary::Affix;
-use crate::flags::SpecialFlags;
+use crate::flags::{SpecialFlag, SpecialFlags};
 
 /// Maps affix texts to affix ids. Lucene uses a finite-state transducer for this.
 #[derive(Debug, Default)]
@@ -25,6 +25,8 @@ struct Node {
     first_strip: u32,
     strip_count: u32,
     special_flags: SpecialFlags,
+    /// The special flags that any affix from here on has.
+    later_special_flags: SpecialFlags,
     has_second_stage: bool,
 }
 
@@ -105,6 +107,15 @@ impl AffixTrie {
             node.first_strip = to_u32(first_strip);
             node.strip_count = to_u32(self.strips.len()) - node.first_strip;
         }
+        // The targets of a node come after it.
+        for index in (0..self.nodes.len()).rev() {
+            let node = self.nodes[index];
+            let edges = node.first_edge as usize..(node.first_edge + node.edge_count) as usize;
+            self.nodes[index].later_special_flags = self.targets[edges]
+                .iter()
+                .map(|&target| self.nodes[target as usize].later_special_flags)
+                .fold(node.special_flags, SpecialFlags::union);
+        }
     }
 
     /// The node after reading one more character.
@@ -113,6 +124,13 @@ impl AffixTrie {
         let edges = node.first_edge as usize..(node.first_edge + node.edge_count) as usize;
         let edge = self.labels[edges.clone()].binary_search(&c).ok()?;
         Some(AffixNode(self.targets[edges.start + edge]))
+    }
+
+    /// Whether there is an affix with the flag at this node or after it.
+    pub(crate) fn leads_to(&self, node: AffixNode, flag: SpecialFlag) -> bool {
+        self.nodes
+            .get(node.0 as usize)
+            .is_some_and(|node| node.later_special_flags.contains(flag))
     }
 
     /// The affixes whose text ends at this node, with their summary.

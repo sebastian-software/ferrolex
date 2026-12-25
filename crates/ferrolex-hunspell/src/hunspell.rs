@@ -25,6 +25,7 @@ use std::ops::ControlFlow;
 
 use rustc_hash::FxHashMap;
 
+use crate::char_set::CharSet;
 use crate::chars::is_upper;
 use crate::check_compound_pattern::CheckCompoundPattern;
 use crate::compound_rule::PartFlags;
@@ -573,8 +574,9 @@ impl<'d> Hunspell<'d> {
         word: &[char],
         original_case: Option<WordCase>,
     ) -> Checked<bool> {
+        let chars = CharSet::of(word.iter().copied());
         for entry in &self.dictionary.rep_table {
-            if !entry.is_middle() {
+            if !entry.is_middle() || !entry.might_match(chars) {
                 continue;
             }
             for suggestion in entry.substitute(word) {

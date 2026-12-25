@@ -21,6 +21,7 @@
 
 use rustc_hash::FxHashSet;
 
+use crate::char_set::CharSet;
 use crate::chars::{is_upper, to_upper, to_upper_string};
 use crate::fragment_checker::FragmentChecker;
 use crate::hunspell::{Checked, Hunspell};
@@ -194,7 +195,9 @@ impl<'s> ModifyingSuggester<'s> {
     fn try_rep(&mut self, word: &[char]) -> Checked<GradedSuggestions> {
         let mut has_best = false;
         let before = self.result.len();
-        for entry in &self.speller.dictionary.rep_table {
+        let chars = CharSet::of(word.iter().copied());
+        let entries = self.speller.dictionary.rep_table.iter();
+        for entry in entries.filter(|entry| entry.might_match(chars)) {
             for candidate in entry.substitute(word) {
                 let candidate = trim(&candidate).to_vec();
                 if self.try_suggestion(&candidate)? {

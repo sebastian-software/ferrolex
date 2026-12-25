@@ -19,24 +19,11 @@
 
 //! Fast comparison of many words with one word.
 
+use crate::char_set::CharSet;
 use crate::generating_suggester::ngram_score;
 
 const N: usize = 3;
 const SLOTS: usize = 256;
-
-/// A set with one of 64 bits for every character of a word.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CharSet(u64);
-
-impl CharSet {
-    pub(crate) fn of(word: impl Iterator<Item = char>) -> Self {
-        Self(word.fold(0, |set, c| set | 1 << char_bit(c)))
-    }
-}
-
-fn char_bit(c: char) -> u32 {
-    u32::from(c) % u64::BITS
-}
 
 /// Computes the same score as a non-weighted [`ngram_score`] with trigrams, but
 /// faster. Lucene uses an automaton for this.
@@ -51,7 +38,7 @@ pub(crate) struct TrigramScorer<'w> {
     table: Option<Box<[(char, u128); SLOTS]>>,
     chars: CharSet,
     /// The positions of the characters for each bit in a [`CharSet`].
-    positions: [u128; u64::BITS as usize],
+    positions: [u128; CharSet::BITS],
 }
 
 impl<'w> TrigramScorer<'w> {
@@ -65,9 +52,9 @@ impl<'w> TrigramScorer<'w> {
             }
             table
         });
-        let mut positions = [0; u64::BITS as usize];
+        let mut positions = [0; CharSet::BITS];
         for (position, &c) in word.iter().enumerate().take(u128::BITS as usize) {
-            positions[char_bit(c) as usize] |= 1 << position;
+            positions[CharSet::bit_of(c)] |= 1 << position;
         }
         Self {
             word,
@@ -84,12 +71,10 @@ impl<'w> TrigramScorer<'w> {
             return i32::MAX;
         }
         // The positions in the first word with characters that the other one may have.
-        let mut covered = 0_u128;
-        let mut shared = self.chars.0 & other.0;
-        while shared != 0 {
-            covered |= self.positions[shared.trailing_zeros() as usize];
-            shared &= shared - 1;
-        }
+        let covered = self
+            .chars
+            .shared_bits(other)
+            .fold(0, |covered, bit| covered | self.positions[bit]);
         let pairs = covered & covered << 1;
         let triples = pairs & covered << 2;
         let limit = covered.count_ones()

@@ -21,9 +21,9 @@
 
 use std::convert::Infallible;
 
+use crate::char_set::CharSet;
 use crate::chars::is_upper;
 use crate::dictionary::Dictionary;
-use crate::trigram_scorer::CharSet;
 use crate::word_case::WordCase;
 use crate::word_storage::Forms;
 
