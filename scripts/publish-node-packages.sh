@@ -21,7 +21,7 @@ cd "$(dirname "$0")/../crates/ferrolex-node"
 npm run create-npm-dirs
 npm run artifacts
 
-packages=$(node -p 'Object.keys(require("./package.json").optionalDependencies).join("\n")')
+packages=$(node -p 'Object.keys(require("./npm/root/package.json").optionalDependencies).join("\n")')
 directories=()
 for package in $packages; do
   platform=${package#@ferrolex/node-}
@@ -30,7 +30,7 @@ for package in $packages; do
   directories+=("./npm/$platform")
 done
 
-for directory in "${directories[@]}" .; do
+for directory in "${directories[@]}" ./npm/root; do
   if $is_dry_run; then
     npm pack --dry-run "$directory"
     continue

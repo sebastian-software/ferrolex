@@ -2,5 +2,3 @@ artifacts/
 node_modules/
 npm/
 *.node
-LICENSE
-NOTICE

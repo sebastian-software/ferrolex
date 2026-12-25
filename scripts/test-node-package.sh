@@ -33,10 +33,9 @@ npm run create-npm-dirs
 mkdir -p "$work/packages" "$work/consumer"
 cp "ferrolex_node.$suffix.node" "npm/$platform_directory/"
 
-root_archive=$(npm pack --pack-destination "$work/packages" | tail -n 1)
+root_archive=$(npm pack ./npm/root --pack-destination "$work/packages" | tail -n 1)
 platform_archive=$(
-  npm pack "./npm/$platform_directory" --ignore-scripts --pack-destination "$work/packages" |
-    tail -n 1
+  npm pack "./npm/$platform_directory" --pack-destination "$work/packages" | tail -n 1
 )
 
 cd "$work/consumer"
