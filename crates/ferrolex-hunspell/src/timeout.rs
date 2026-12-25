@@ -23,8 +23,9 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-/// The time is only checked once in so many calls.
-const CALLS_PER_CHECK: u32 = 100;
+/// How much work is done before the clock is read, because reading it takes time. One
+/// unit of work is about what it takes to compare two characters.
+const WORK_PER_CHECK: usize = 10_000;
 
 /// A computation was stopped because it took too long.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,7 +34,8 @@ pub(crate) struct Stopped;
 /// Stops a computation after a deadline.
 pub(crate) struct TimeLimit {
     deadline: Option<Instant>,
-    remaining_calls: Cell<u32>,
+    /// Stays at 0 after the deadline.
+    work_before_check: Cell<usize>,
 }
 
 impl TimeLimit {
@@ -41,33 +43,35 @@ impl TimeLimit {
         Self {
             // A limit beyond the range of the clock is no limit.
             deadline: limit.and_then(|limit| Instant::now().checked_add(limit)),
-            remaining_calls: Cell::new(CALLS_PER_CHECK),
+            work_before_check: Cell::new(WORK_PER_CHECK),
         }
     }
 
-    /// A limit that is reached at the given number of calls.
+    /// A limit that is reached after the given amount of work.
     #[cfg(test)]
-    pub(crate) fn after_calls(calls: u32) -> Self {
+    pub(crate) fn after_work(work: usize) -> Self {
         Self {
-            remaining_calls: Cell::new(calls),
+            work_before_check: Cell::new(work),
             ..Self::new(Some(Duration::ZERO))
         }
     }
 
-    /// Has to be called regularly during long computations.
-    pub(crate) fn check(&self) -> Result<(), Stopped> {
+    /// Has to be called regularly during long computations, before the given amount of
+    /// work.
+    pub(crate) fn spend(&self, work: usize) -> Result<(), Stopped> {
         let Some(deadline) = self.deadline else {
             return Ok(());
         };
-        let remaining = self.remaining_calls.get() - 1;
-        if remaining > 0 {
-            self.remaining_calls.set(remaining);
+        let left = self.work_before_check.get();
+        if work < left {
+            self.work_before_check.set(left - work);
             return Ok(());
         }
-        self.remaining_calls.set(CALLS_PER_CHECK);
         if Instant::now() > deadline {
+            self.work_before_check.set(0);
             return Err(Stopped);
         }
+        self.work_before_check.set(WORK_PER_CHECK);
         Ok(())
     }
 }

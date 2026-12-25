@@ -28,7 +28,7 @@ use rustc_hash::FxHashMap;
 use crate::char_set::CharSet;
 use crate::chars::is_upper;
 use crate::check_compound_pattern::CheckCompoundPattern;
-use crate::compound_rule::PartFlags;
+use crate::compound_rule::{CompoundRule, PartFlags};
 use crate::dictionary::Dictionary;
 use crate::flag_enumerator::FlagSetId;
 use crate::flags::HIDDEN_FLAG;
@@ -47,6 +47,9 @@ const MAX_COMPOUND_RULE_PARTS: usize = 100;
 /// Compounds with more parts and words with more nested breaks are not accepted.
 /// Java reports a stack overflow for absurdly long words, but Rust would abort.
 const MAX_DEPTH: usize = 256;
+
+/// The least amount of work for looking up a word, see [`TimeLimit::spend`].
+const LOOKUP_WORK: usize = 200;
 
 /// The dictionary entry a word or a part of it was found with.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -173,7 +176,7 @@ impl<'d> Hunspell<'d> {
     pub(crate) fn for_suggestions(dictionary: &'d Dictionary, time_limit: &'d TimeLimit) -> Self {
         Self {
             dictionary,
-            stemmer: Stemmer::new(dictionary),
+            stemmer: Stemmer::new(dictionary).with_time_limit(time_limit),
             time_limit: Some(time_limit),
             suggesting: Some(RefCell::default()),
             break_depth: Cell::new(0),
@@ -181,13 +184,14 @@ impl<'d> Hunspell<'d> {
         }
     }
 
-    pub(crate) fn check_time(&self) -> Checked<()> {
-        self.time_limit.map_or(Ok(()), TimeLimit::check)
+    /// Notes that some work will be done, see [`TimeLimit::spend`].
+    pub(crate) fn spend(&self, work: usize) -> Checked<()> {
+        self.time_limit.map_or(Ok(()), |limit| limit.spend(work))
     }
 
     /// Whether the word's spelling is considered correct.
     pub(crate) fn spell(&self, word: &[char]) -> Checked<bool> {
-        self.check_time()?;
+        self.spend(LOOKUP_WORK)?;
         if word.is_empty() {
             return Ok(true);
         }
@@ -362,7 +366,7 @@ impl<'d> Hunspell<'d> {
         original_case: Option<WordCase>,
         context: WordContext,
     ) -> Checked<Option<Root>> {
-        self.check_time()?;
+        self.spend(LOOKUP_WORK)?;
         let original_case = match context {
             WordContext::CompoundMiddle | WordContext::CompoundEnd => None,
             _ => original_case,
@@ -381,6 +385,8 @@ impl<'d> Hunspell<'d> {
             }
             ControlFlow::Break(())
         });
+        // The search may have been stopped.
+        self.spend(0)?;
         Ok(result)
     }
 
@@ -561,6 +567,7 @@ impl<'d> Hunspell<'d> {
         original_case: Option<WordCase>,
     ) -> Checked<bool> {
         let dictionary = self.dictionary;
+        self.spend(dictionary.directives.check_compound_patterns.len())?;
         let tail = &part.text[part.start..];
         let prohibits = |pattern: &CheckCompoundPattern| {
             pattern.prohibits_compounding(dictionary, tail, part.length, &part.root, next)
@@ -593,6 +600,7 @@ impl<'d> Hunspell<'d> {
         original_case: Option<WordCase>,
     ) -> Checked<bool> {
         let chars = CharSet::of(word.iter().copied());
+        self.spend(self.dictionary.directives.rep_table.len())?;
         for entry in &self.dictionary.directives.rep_table {
             if !entry.is_middle() || !entry.might_match(chars) {
                 continue;
@@ -640,7 +648,7 @@ impl<'d> Hunspell<'d> {
         if parts.len() >= MAX_COMPOUND_RULE_PARTS {
             return Ok(false);
         }
-        self.check_time()?;
+        self.spend(LOOKUP_WORK)?;
         let compound_min = self.dictionary.directives.compound_min;
         let limit = (word.len() + 1).saturating_sub(compound_min);
         for length in compound_min..limit {
@@ -649,8 +657,12 @@ impl<'d> Hunspell<'d> {
                 continue;
             };
             parts.push(PartFlags::Forms(forms));
+            if self.time_limit.is_some() {
+                let rules = self.dictionary.directives.compound_rules.iter().flatten();
+                self.spend(parts.len() * rules.map(CompoundRule::len).sum::<usize>())?;
+            }
             if self.may_have_compound_rule(parts)
-                && (self.check_last_compound_part(rest, parts)
+                && (self.check_last_compound_part(rest, parts)?
                     || self.check_compound_rules(rest, parts)?)
             {
                 self.prepend_to_finding(first, forms);
@@ -699,7 +711,7 @@ impl<'d> Hunspell<'d> {
         &'w self,
         word: &[char],
         parts: &mut Vec<PartFlags<'w>>,
-    ) -> bool {
+    ) -> Checked<bool> {
         let last = parts.len();
         parts.push(PartFlags::Entry(FlagSetId::EMPTY));
         let found = self
@@ -727,11 +739,14 @@ impl<'d> Hunspell<'d> {
                 }
             });
         parts.pop();
-        found.is_break()
+        // The search may have been stopped.
+        self.spend(0)?;
+        Ok(found.is_break())
     }
 
     fn try_breaks(&self, word: &[char]) -> Checked<bool> {
         let breaks = &self.dictionary.directives.breaks;
+        self.spend(breaks.len())?;
         for text in &breaks.starting {
             if word.len() > text.len()
                 && word.starts_with(text)

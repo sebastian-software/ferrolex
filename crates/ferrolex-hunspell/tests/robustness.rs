@@ -311,3 +311,100 @@ fn nested_repetitions_in_conditions() {
     let dictionary = load(&affix, &format!("1\n{stem}/A\n"));
     assert!(dictionary.contains(&format!("{stem}x")));
 }
+
+#[test]
+fn deeply_nested_and_long_conditions() {
+    // Every group can have as many repetitions as groups are left.
+    let nested = (1..50).fold("a".to_owned(), |inner, stars| {
+        format!("({inner}){}", "*".repeat(stars))
+    });
+    for condition in [nested.as_str(), &"a*".repeat(3000), &".".repeat(3000)] {
+        for strip in ["0", "a", &repeated(200)] {
+            let affix = format!("SFX A Y 1\nSFX A {strip} x [a]{condition}\n");
+            let entry = repeated(4000);
+            if let Ok(dictionary) = import(affix.as_bytes(), format!("1\n{entry}/A\n").as_bytes()) {
+                use_with(&dictionary, &format!("{entry}x"));
+            }
+        }
+    }
+}
+
+/// Lines for a rule with many affixes.
+fn affixes(kind: &str, flag: char, count: u32, line: impl Fn(char) -> String) -> String {
+    // Different flags prevent that the lines are the same.
+    let lines = ('\u{4e00}'..)
+        .take(count as usize)
+        .map(|other_flag| format!("{kind} {flag} {}\n", line(other_flag)));
+    format!("{kind} {flag} Y {count}\n") + &lines.collect::<String>()
+}
+
+#[test]
+fn the_time_limit_stops_the_search_for_affixes() {
+    let two_suffixes = affixes("SFX", 'A', 4000, |flag| format!("0 a/B{flag} ."))
+        + &affixes("SFX", 'B', 4000, |flag| format!("0 a/{flag} ."));
+    let cross_product = affixes("SFX", 'A', 4000, |flag| format!("0 aaa/{flag} ."))
+        + &affixes("PFX", 'B', 4000, |flag| format!("0 bbb/{flag} ."));
+    for (affix, words, misspelled) in [
+        (two_suffixes, "1\ncd/C\n", "cdaax"),
+        (cross_product, "1\ncde/AB\n", "bbbcdxaaa"),
+    ] {
+        let dictionary = load(&format!("SET UTF-8\nFLAG UTF-8\n{affix}"), words);
+        let suggestions = dictionary.suggest_within(misspelled, Some(Duration::from_millis(5)));
+        assert_eq!(suggestions.completeness, Completeness::TimeLimitReached);
+    }
+}
+
+#[test]
+fn the_time_limit_stops_long_lists_of_related_characters() {
+    let dictionary = load(
+        &format!("MAP 1\nMAP {}\n", "ab".repeat(2000)),
+        "1\nbbbbbbbbbbbbc\n",
+    );
+    let limit = Some(Duration::from_millis(5));
+    let suggestions = dictionary.suggest_within("aaaaaaaaaaaaaaaaac", limit);
+    assert_eq!(suggestions.completeness, Completeness::TimeLimitReached);
+}
+
+#[test]
+fn compound_rules_with_many_repetitions() {
+    for (rule, length) in [("C*".repeat(50), 60), ("C?".repeat(20_000), 20)] {
+        let affix = format!("COMPOUNDMIN 1\nCOMPOUNDRULE 1\nCOMPOUNDRULE {rule}D\n");
+        let dictionary = load(&affix, "2\na/C\nb/D\n");
+        assert!(dictionary.contains(&(repeated(length) + "b")));
+        assert!(!dictionary.contains(&repeated(length)));
+    }
+}
+
+#[test]
+fn affixes_that_share_an_alias_with_many_flags() {
+    let flags: String = "A".chars().chain(('\u{4e00}'..).take(20_000)).collect();
+    let suffixes = affixes("SFX", 'A', 20_000, |_| "0 b/1 .".to_owned());
+    let affix = format!("SET UTF-8\nFLAG UTF-8\nAF 1\nAF {flags}\n{suffixes}");
+    assert!(load(&affix, "1\na/1\n").contains("ab"));
+}
+
+#[test]
+fn replacements_make_words_only_a_little_longer() {
+    for (length, is_found) in [(257, true), (258, false)] {
+        let long = "b".repeat(length);
+        for affix in [
+            format!("REP 1\nREP a {long}\nMAXNGRAMSUGS 0\n"),
+            format!("MAP 1\nMAP a({long})\nMAXNGRAMSUGS 0\n"),
+        ] {
+            let suggestions = load(&affix, &format!("1\n{long}c\n")).suggest_within("ac", None);
+            assert_eq!(!suggestions.words.is_empty(), is_found);
+        }
+    }
+}
+
+#[test]
+fn many_pronunciations() {
+    // Every pronunciation would keep a copy of the long word.
+    let entry = repeated(50_000) + &" ph:b".repeat(10_000);
+    let _ = load("", &format!("1\n{entry}\n"));
+
+    // Every entry would get all pronunciations of the alias.
+    let affix = format!("AM 1\nAM {}\n", "ph:b ".repeat(10_000));
+    let words = "a\t1\n".repeat(10_000);
+    assert!(import(affix.as_bytes(), format!("1\n{words}").as_bytes()).is_err());
+}

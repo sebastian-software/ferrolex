@@ -36,7 +36,7 @@ fn partial_result_after_the_time_limit() {
     assert_eq!(complete.words, ["apach"]);
     assert!(!complete.is_stopped);
 
-    let limit = TimeLimit::after_calls(400);
+    let limit = TimeLimit::after_work(80_000);
     let partial = Suggester::new(&dictionary).suggest_within(&word, &limit);
     assert_eq!(partial.words, ["apach"]);
     assert!(partial.is_stopped);

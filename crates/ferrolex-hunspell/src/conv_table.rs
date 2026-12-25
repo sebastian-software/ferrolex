@@ -21,10 +21,7 @@
 
 use std::collections::BTreeMap;
 
-/// How many characters longer a text can become. Real dictionaries replace
-/// characters by a few others. Without a limit, a hostile dictionary could fill the
-/// memory, because words can be converted again after they have been modified.
-pub(crate) const MAX_GROWTH: usize = 256;
+use crate::MAX_GROWTH;
 
 /// Replaces the longest matching key at every position.
 #[derive(Debug)]

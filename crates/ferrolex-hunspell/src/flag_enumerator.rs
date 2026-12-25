@@ -74,6 +74,14 @@ impl FlagEnumerator {
     }
 }
 
+/// In small sets, a linear search is faster than a binary one.
+const MAX_LINEAR_SEARCH: usize = 32;
+
+#[cold]
+fn find_in_large_set(flags: &[Flag], flag: Flag) -> bool {
+    flag != 0 && flags.binary_search(&flag).is_ok()
+}
+
 /// Answers which flags a flag set contains.
 #[derive(Debug)]
 pub(crate) struct FlagLookup {
@@ -83,9 +91,12 @@ pub(crate) struct FlagLookup {
 impl FlagLookup {
     /// Whether a flag set contains a flag. Lucene never finds the flag 0.
     pub(crate) fn has_flag(&self, id: FlagSetId, flag: Flag) -> bool {
+        let flags = self.flags(id);
+        if flags.len() > MAX_LINEAR_SEARCH {
+            return find_in_large_set(flags, flag);
+        }
         flag != 0
-            && self
-                .flags(id)
+            && flags
                 .iter()
                 .take_while(|&&candidate| candidate <= flag)
                 .any(|&candidate| candidate == flag)

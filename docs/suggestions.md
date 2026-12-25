@@ -43,6 +43,9 @@ returns what it has found so far. `completeness` then is `TimeLimitReached` inst
 `SuggestOptions::time_limit` sets another limit, and `None` turns it off. Without a limit,
 single words can take minutes with the French or Portuguese dictionary.
 
+The first suggestion for a dictionary builds an index, which is not part of the limit. This
+takes up to a tenth of a second for the dictionaries of the catalog.
+
 The limit also depends on the speed of the machine. Turn it off if results must be the
 same everywhere, for example in tests.
 

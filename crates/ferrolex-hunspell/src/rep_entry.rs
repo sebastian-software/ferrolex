@@ -19,6 +19,7 @@
 
 //! Replacement rules of the `REP` directive.
 
+use crate::MAX_GROWTH;
 use crate::char_set::CharSet;
 
 /// A typical spelling mistake and its correction.
@@ -61,6 +62,9 @@ impl RepEntry {
 
     /// All words that result from applying the rule once.
     pub(crate) fn substitute(&self, word: &[char]) -> Vec<Vec<char>> {
+        if self.replacement.len() > self.pattern.len() + MAX_GROWTH {
+            return Vec::new();
+        }
         let replace_at = |position: usize| {
             let mut result = word[..position].to_vec();
             result.extend_from_slice(&self.replacement);

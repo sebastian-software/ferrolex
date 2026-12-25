@@ -20,10 +20,10 @@
 
 //! Conditions of affix rules.
 
-use crate::pattern::{CharClass, Pattern, PatternError, parse_java, parse_lucene};
+use crate::pattern::{CharClass, MAX_TEXT_LENGTH, Pattern, PatternError, parse_java, parse_lucene};
 
 /// Whether an affix stands before or after the stem.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum AffixKind {
     /// A text that is added at the start of a word.
     Prefix,
@@ -81,6 +81,15 @@ impl AffixCondition {
                 pattern,
                 length,
             } => outer_part(stem, *kind, *length).is_some_and(|part| pattern.matches(part)),
+        }
+    }
+
+    /// How much work the check is if it is not trivial, for a
+    /// [`TimeLimit`](crate::timeout::TimeLimit).
+    pub(crate) fn work(&self) -> usize {
+        match self {
+            Self::Pattern { .. } => 1000,
+            _ => 0,
         }
     }
 
@@ -165,6 +174,7 @@ impl AffixCondition {
             },
             // A sequence of a different length never matches.
             Some(_) => Self::AlwaysFalse,
+            None if stem_length > MAX_TEXT_LENGTH => return Err(CompileError::too_long()),
             None => Self::Pattern {
                 kind,
                 pattern,
@@ -179,9 +189,18 @@ enum CompileError {
     Pattern(PatternError),
 }
 
+impl CompileError {
+    fn too_long() -> Self {
+        Self::Pattern(PatternError("too long".to_owned()))
+    }
+}
+
 /// Checks the part of the condition that covers the strip text. An invalid pattern
 /// matches nothing.
 fn check_strip(pattern: &str, strip: &[char]) -> Result<(), CompileError> {
+    if strip.len() > MAX_TEXT_LENGTH {
+        return Err(CompileError::too_long());
+    }
     match parse_java(pattern) {
         Ok(pattern) if pattern.matches(strip) => Ok(()),
         _ => Err(CompileError::StripNeverMatches),

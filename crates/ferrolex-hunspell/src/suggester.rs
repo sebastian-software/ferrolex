@@ -147,7 +147,7 @@ impl<'d> Suggester<'d> {
         remaining_splits: usize,
     ) -> Checked<()> {
         let dictionary = self.dictionary;
-        time_limit.check()?;
+        time_limit.spend(1)?;
         if word.len() >= MAX_WORD_LENGTH {
             return Ok(());
         }

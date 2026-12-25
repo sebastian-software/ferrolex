@@ -100,40 +100,61 @@ impl CompoundRule {
         })
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.elements.len()
+    }
+
     /// Whether the parts can be the beginning of a word that follows the rule.
     pub(crate) fn may_match(&self, dictionary: &Dictionary, parts: &[PartFlags<'_>]) -> bool {
-        matches(dictionary, &self.elements, parts, false)
+        self.matches(dictionary, parts, false)
     }
 
     /// Whether the parts follow the rule.
     pub(crate) fn fully_matches(&self, dictionary: &Dictionary, parts: &[PartFlags<'_>]) -> bool {
-        matches(dictionary, &self.elements, parts, true)
+        self.matches(dictionary, parts, true)
     }
-}
 
-fn matches(
-    dictionary: &Dictionary,
-    elements: &[(Flag, Repetition)],
-    parts: &[PartFlags<'_>],
-    fully: bool,
-) -> bool {
-    let Some((&(flag, repetition), elements)) = elements.split_first() else {
-        return parts.is_empty();
-    };
-    if parts.is_empty() && !fully {
-        return true;
+    /// Lucene tries all repetitions one after the other, which can take forever.
+    fn matches(&self, dictionary: &Dictionary, parts: &[PartFlags<'_>], fully: bool) -> bool {
+        // Most rules have no repetitions.
+        let (mut elements, mut parts) = (&*self.elements, parts);
+        while let Some((&(flag, Repetition::One), other_elements)) = elements.split_first() {
+            let Some((part, other_parts)) = parts.split_first() else {
+                return !fully;
+            };
+            if !part.has_flag(dictionary, flag) {
+                return false;
+            }
+            (elements, parts) = (other_elements, other_parts);
+        }
+
+        debug_assert!(parts.len() < u128::BITS as usize);
+        let all: u128 = 1 << parts.len();
+        // Bit `n` is set if the elements so far can stand for the first `n` parts.
+        let mut counts: u128 = 1;
+        for &(flag, repetition) in elements {
+            if counts == 0 || !fully && counts & all != 0 {
+                break;
+            }
+            let mut next = match repetition {
+                Repetition::One => 0,
+                Repetition::AtMostOne | Repetition::Any => counts,
+            };
+            // The numbers of parts after which another part can follow.
+            let mut open = counts & (all - 1);
+            while open != 0 {
+                let index = open.trailing_zeros() as usize;
+                open &= open - 1;
+                if parts[index].has_flag(dictionary, flag) {
+                    let after = 1 << (index + 1);
+                    next |= after;
+                    if repetition == Repetition::Any {
+                        open |= after & (all - 1);
+                    }
+                }
+            }
+            counts = next;
+        }
+        counts & all != 0
     }
-    let max_count = match repetition {
-        Repetition::One | Repetition::AtMostOne => 1,
-        Repetition::Any => parts.len(),
-    };
-    let count = parts
-        .iter()
-        .take(max_count)
-        .take_while(|part| part.has_flag(dictionary, flag))
-        .count();
-    let min_count = usize::from(repetition == Repetition::One);
-    (min_count..=count)
-        .rev()
-        .any(|count| matches(dictionary, elements, &parts[count..], fully))
 }

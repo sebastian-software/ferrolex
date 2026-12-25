@@ -20,12 +20,14 @@
 //! Reading of dictionary files.
 
 use std::collections::hash_map::Entry;
+use std::ptr;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::lines::Lines;
-use super::{Loaded, Loader, TOO_LONG};
-use crate::chars::{is_letter, is_whitespace, parse_int, strip, to_chars, trim};
+use super::{Loaded, Loader, MAX_PRONUNCIATION_ALIASES_SIZE, TOO_LONG};
+use crate::MAX_GROWTH;
+use crate::chars::{is_letter, is_whitespace, strip, to_chars, trim};
 use crate::dictionary::Dictionary;
 use crate::error::{ImportError, SourceFile};
 use crate::flags::{Flag, HIDDEN_FLAG};
@@ -39,6 +41,9 @@ const FLAG_SEPARATOR: char = '\u{1f}';
 const MORPH_SEPARATOR: char = '\u{1e}';
 /// [`HIDDEN_FLAG`] as it appears in an escaped entry.
 const HIDDEN_FLAG_CHAR: char = '\u{ffe7}';
+
+/// The beginning of morphological data that tells how a word is pronounced.
+const PRONUNCIATION: &str = "ph:";
 
 /// The normalized lines of dictionary files, one after another in the same text.
 #[derive(Default)]
@@ -122,6 +127,8 @@ impl Loader {
     pub(super) fn collect_entries(&mut self, text: &str, entries: &mut Entries) -> Loaded<()> {
         entries.text.reserve(text.len() + text.len() / 4);
         let mut word = Vec::new();
+        // Many entries can share an alias with much data.
+        let mut without_custom_data = FxHashSet::default();
         let mut lines = Lines::new(text);
         // The first line is the number of entries (approximately, sometimes).
         lines.next();
@@ -136,11 +143,15 @@ impl Loader {
             if !self.has_custom_morph_data
                 && let Some((_, data)) = entries.text[start..].split_once(MORPH_SEPARATOR)
                 && !data.is_empty()
+                && !without_custom_data.contains(data)
             {
-                let fields = self.split_morph_data(data).map_err(|message| {
+                let resolved = self.resolve_morph_alias(data).map_err(|message| {
                     ImportError::new(SourceFile::Dictionary, Some(lines.number), message)
                 })?;
-                self.has_custom_morph_data = fields.iter().any(|field| !field.starts_with("ph:"));
+                let is_custom =
+                    morph_fields(resolved).any(|field| !field.starts_with(PRONUNCIATION));
+                self.has_custom_morph_data = is_custom;
+                without_custom_data.insert(data.to_owned());
             }
             self.collect_normalized_entry(entries, start, &mut word)
                 .map_err(|message| {
@@ -287,53 +298,55 @@ impl Loader {
         if let Some(&id) = known.ids_by_source.get(data) {
             return Ok(id);
         }
-        let mut fields = Vec::new();
-        let mut has_pronunciation = false;
-        for field in self.split_morph_data(data)? {
-            match field.strip_prefix("ph:") {
-                Some(pronunciation) => {
-                    has_pronunciation = true;
-                    self.add_phonetic_replacements(word, pronunciation);
-                }
-                None => fields.push(field),
-            }
-        }
+        let resolved = self.resolve_morph_alias(data)?;
+        let (pronunciations, mut fields): (Vec<&str>, Vec<&str>) =
+            morph_fields(resolved).partition(|field| field.starts_with(PRONUNCIATION));
         fields.sort_unstable();
         let id = known.add(fields.join(" "));
-        if !has_pronunciation {
+        if pronunciations.is_empty() {
             known.ids_by_source.insert(data, id);
+            return Ok(id);
         }
+        let mut replacements = Vec::new();
+        for field in pronunciations {
+            let pronunciation = &field[PRONUNCIATION.len()..];
+            self.add_phonetic_replacements(word, pronunciation, &mut replacements);
+        }
+        if !ptr::eq(resolved, data) {
+            self.pronunciation_aliases_size += resolved.len();
+            if self.pronunciation_aliases_size > MAX_PRONUNCIATION_ALIASES_SIZE {
+                return Err("Too many aliases with pronunciations".to_owned());
+            }
+        }
+        self.directives.rep_table.append(&mut replacements);
         Ok(id)
     }
 
-    fn split_morph_data(&self, data: &str) -> Result<Vec<String>, String> {
-        let mut data = data;
-        // First see if it is an alias.
-        if !self.morph_aliases.is_empty()
-            && let Some(id) = parse_int(trim(data))
-        {
-            data = self.morph_aliases.get_by_id(id)?;
+    /// Returns the text that the morphological data of an entry stands for.
+    fn resolve_morph_alias<'t>(&'t self, data: &'t str) -> Result<&'t str, String> {
+        if self.morph_aliases.is_empty() {
+            return Ok(data);
         }
-        Ok(data
-            .split(is_whitespace)
-            .filter(|field| {
-                let mut chars = field.chars();
-                chars.next().is_some_and(is_letter)
-                    && chars.next().is_some_and(is_letter)
-                    && chars.next() == Some(':')
-                    && chars.next().is_some()
-            })
-            .map(str::to_owned)
-            .collect())
+        self.morph_aliases.find(trim(data)).unwrap_or(Ok(data))
     }
 
     /// Adds replacements for a pronunciation, for example "pretty ph:prity
     /// ph:priti->pretti" to suggest both prity->pretty and pritier->prettiest.
-    fn add_phonetic_replacements(&mut self, word: &str, pronunciation: &str) {
+    fn add_phonetic_replacements(
+        &self,
+        word: &str,
+        pronunciation: &str,
+        replacements: &mut Vec<RepEntry>,
+    ) {
         let (pattern, replacement) = match pronunciation.split_once("->") {
             Some((pattern, replacement)) if !pattern.is_empty() => (pattern, replacement),
             _ => (pronunciation, word),
         };
+        // Such a rule is never used. A long word can have many pronunciations.
+        let max_length = pattern.chars().count() + MAX_GROWTH + 1;
+        if replacement.chars().nth(max_length).is_some() {
+            return;
+        }
         let mut pattern = to_chars(pattern);
         let mut replacement = to_chars(replacement);
         // When the ph: field ends with *, strip the last character of pattern and
@@ -361,15 +374,26 @@ impl Loader {
             if self.directives.has_language(&["de", "hu"]) {
                 let lower = casing.to_lower_case(&replacement);
                 let entry = RepEntry::new(&text(&pattern), &text(&lower));
-                self.directives.rep_table.push(entry);
+                replacements.push(entry);
             }
             let title = casing.to_title_case(&pattern);
             let entry = RepEntry::new(&text(&title), &text(&replacement));
-            self.directives.rep_table.push(entry);
+            replacements.push(entry);
         }
         let entry = RepEntry::new(&text(&pattern), &text(&replacement));
-        self.directives.rep_table.push(entry);
+        replacements.push(entry);
     }
+}
+
+/// The valid parts of morphological data.
+fn morph_fields(data: &str) -> impl Iterator<Item = &str> {
+    data.split(is_whitespace).filter(|field| {
+        let mut chars = field.chars();
+        chars.next().is_some_and(is_letter)
+            && chars.next().is_some_and(is_letter)
+            && chars.next() == Some(':')
+            && chars.next().is_some()
+    })
 }
 
 /// Resolves escapes, marks the boundaries between word, flags, and morphological data,

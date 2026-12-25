@@ -19,6 +19,7 @@
 
 //! Patterns of the `CHECKCOMPOUNDPATTERN` directive.
 
+use crate::MAX_GROWTH;
 use crate::chars::split_by_space;
 use crate::dictionary::Dictionary;
 use crate::flags::{Flag, FlagParsing};
@@ -105,7 +106,9 @@ impl CheckCompoundPattern {
         break_position: usize,
     ) -> Option<Vec<char>> {
         let replacement = self.replacement.as_deref()?;
-        if !chars_match(word, break_position, replacement) {
+        if !chars_match(word, break_position, replacement)
+            || self.end.chars.len() + self.begin.chars.len() > replacement.len() + MAX_GROWTH
+        {
             return None;
         }
         let word_start = outer.len() - word.len();

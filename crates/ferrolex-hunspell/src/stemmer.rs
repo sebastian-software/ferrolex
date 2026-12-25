@@ -29,6 +29,7 @@ use crate::chars::{is_lower, to_upper};
 use crate::dictionary::{AffixId, Dictionary};
 use crate::flag_enumerator::FlagSetId;
 use crate::flags::{Flag, SpecialFlag};
+use crate::timeout::{Stopped, TimeLimit};
 use crate::word_case::WordCase;
 use crate::word_context::WordContext;
 use crate::word_storage::{Forms, Joined, WordHash};
@@ -121,11 +122,30 @@ pub(crate) type VariantProcessor<'p, B> =
 #[derive(Clone, Copy)]
 pub(crate) struct Stemmer<'d> {
     dictionary: &'d Dictionary,
+    time_limit: Option<&'d TimeLimit>,
 }
 
 impl<'d> Stemmer<'d> {
     pub(crate) fn new(dictionary: &'d Dictionary) -> Self {
-        Self { dictionary }
+        Self {
+            dictionary,
+            time_limit: None,
+        }
+    }
+
+    /// Every search ends early when the time is over. The caller has to check that.
+    pub(crate) fn with_time_limit(self, time_limit: &'d TimeLimit) -> Self {
+        Self {
+            time_limit: Some(time_limit),
+            ..self
+        }
+    }
+
+    fn spend(self, work: usize) -> ControlFlow<()> {
+        match self.time_limit.map(|limit| limit.spend(work)) {
+            Some(Err(Stopped)) => ControlFlow::Break(()),
+            _ => ControlFlow::Continue(()),
+        }
     }
 
     /// Finds the stems of a word, including those of its case variants.
@@ -361,6 +381,7 @@ impl<'d> Stemmer<'d> {
     ) -> ControlFlow<()> {
         let hash = word.hash();
         let word = word.to_word();
+        self.spend(word.len())?;
         if do_prefix {
             self.remove_prefix(&word, search, affixes, processor)?;
         }
@@ -388,6 +409,7 @@ impl<'d> Stemmer<'d> {
             let Some(group) = trie.group(node) else {
                 continue;
             };
+            self.spend(group.affixes.len())?;
             let stem = &word[length..];
             let stem_hash = WordHash::of(stem);
             let lookup = LastLookup::default();
@@ -458,6 +480,7 @@ impl<'d> Stemmer<'d> {
             {
                 continue;
             }
+            self.spend(group.affixes.len())?;
             let stem = &word[..length];
             let lookup = LastLookup::default();
             for &suffix in group.affixes {
@@ -501,10 +524,9 @@ impl<'d> Stemmer<'d> {
         }
         let affix = self.dictionary.affix(affix);
         !(stem.is_empty() && self.dictionary.strip(affix).is_empty())
-            && self
-                .dictionary
-                .condition(affix)
-                .is_none_or(|condition| condition.accepts_stem(stem))
+            && self.dictionary.condition(affix).is_none_or(|condition| {
+                self.spend(condition.work()).is_continue() && condition.accepts_stem(stem)
+            })
     }
 
     fn is_affix_compatible(

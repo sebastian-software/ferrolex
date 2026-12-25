@@ -86,6 +86,11 @@ use hunspell::Hunspell;
 use stemmer::Stemmer;
 use suggester::{Suggester, SuggesterCache};
 
+/// How many characters longer a word can become when a part of it is replaced. Real
+/// dictionaries replace characters by a few others. Without a limit, a hostile
+/// dictionary could fill the memory, because words are replaced again and again.
+const MAX_GROWTH: usize = 256;
+
 /// Loads a Hunspell dictionary from the contents of its affix file and its
 /// dictionary file.
 ///

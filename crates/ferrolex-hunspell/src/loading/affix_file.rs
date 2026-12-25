@@ -31,7 +31,8 @@ use crate::conv_table::ConvTable;
 use crate::dictionary::{Affix, AffixId};
 use crate::directives::Breaks;
 use crate::error::ImportError;
-use crate::flags::{FlagParsing, SpecialFlags};
+use crate::flag_enumerator::FlagSetId;
+use crate::flags::{Flag, FlagParsing, SpecialFlags};
 use crate::pattern::PatternError;
 use crate::rep_entry::RepEntry;
 use crate::word_case::Casing;
@@ -64,11 +65,19 @@ impl Aliases {
     }
 
     pub(super) fn get(&self, number: &str) -> Result<&str, String> {
-        let id = parse_int(number).ok_or_else(|| format!("Alias number expected: {number}"))?;
-        self.get_by_id(id)
+        self.find(number)
+            .unwrap_or_else(|| Err(format!("Alias number expected: {number}")))
     }
 
-    pub(super) fn get_by_id(&self, id: i32) -> Result<&str, String> {
+    /// The alias with a number, or `None` if the text is not a number.
+    pub(super) fn find(&self, number: &str) -> Option<Result<&str, String>> {
+        // Java also accepts the digits of other scripts. An alias would then have so many
+        // different numbers that a hostile file could keep the loader busy.
+        let id = parse_int(number).filter(|_| number.is_ascii())?;
+        Some(self.get_by_id(id))
+    }
+
+    fn get_by_id(&self, id: i32) -> Result<&str, String> {
         usize::try_from(id)
             .ok()
             .and_then(|id| self.values.get(id.checked_sub(1)?))
@@ -272,6 +281,32 @@ impl Loader {
         Ok(())
     }
 
+    /// The flags after the text of an affix.
+    fn continuation_class(&mut self, kind: AffixKind, flags: &str) -> Result<FlagSetId, String> {
+        let flag_parsing = self.directives.flag_parsing;
+        if self.aliases.is_empty() {
+            return self.add_continuation_class(kind, flag_parsing.parse_flags(flags)?);
+        }
+        // Many affixes can share an alias with many flags.
+        let key = (kind, flag_parsing, flags.to_owned());
+        if let Some(&known) = self.continuation_classes.get(&key) {
+            return Ok(known);
+        }
+        let flags = flag_parsing.parse_flags(self.aliases.get(flags)?)?;
+        let id = self.add_continuation_class(kind, flags)?;
+        self.continuation_classes.insert(key, id);
+        Ok(id)
+    }
+
+    fn add_continuation_class(
+        &mut self,
+        kind: AffixKind,
+        flags: Vec<Flag>,
+    ) -> Result<FlagSetId, String> {
+        self.rules_mut(kind).continuation_flags.extend(&flags);
+        self.flags.add(flags)
+    }
+
     fn parse_affix_rule(
         &mut self,
         arguments: &[&str],
@@ -284,22 +319,13 @@ impl Loader {
         let strip = without_zero(arguments[2]);
         // First parse the continuation classes out of the affix.
         let (text, append) = match arguments[3].rsplit_once('/') {
-            Some((text, flags)) => {
-                let flags = if self.aliases.is_empty() {
-                    flags
-                } else {
-                    self.aliases.get(flags)?
-                };
-                (text, flag_parsing.parse_flags(flags)?)
-            }
-            None => (arguments[3], Vec::new()),
+            Some((text, flags)) => (text, self.continuation_class(kind, flags)?),
+            None => (arguments[3], FlagSetId::EMPTY),
         };
-        self.rules_mut(kind).continuation_flags.extend(&append);
 
         let condition = arguments.get(4).copied().unwrap_or(".");
         let condition = self.condition_id(kind, strip, condition)?;
         let strip = self.strip_id(strip)?;
-        let append = self.flags.add(append)?;
         if to_java_short(append.0 as usize).is_none() {
             return Err("Too many unique append flags".to_owned());
         }

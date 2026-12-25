@@ -143,6 +143,8 @@ the comparison of case off altogether.
 
 Loading never executes anything and never allocates memory for a declared count, only
 for data that is there. Memory and time are therefore proportional to the size of the
-files. `ICONV` can add up to 256 characters to every entry. Applications that accept
-dictionaries from others should limit the size of the files.
+files. Real dictionaries need a few times their size, but `ICONV` can add up to 256
+characters to every entry, and `ph:` fields can keep that many for every field.
+Applications that accept dictionaries from others should limit the size of the files.
+
 Checking a word has no time limit. Hostile dictionaries can make it slow.

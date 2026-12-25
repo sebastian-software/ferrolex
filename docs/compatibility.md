@@ -87,6 +87,12 @@ include these languages.
 - `ICONV` and `OCONV` can make a word at most 256 characters longer. Beyond that, a word is
   not in the dictionary, a suggestion stays as it was before `OCONV`, and a dictionary with
   such an entry cannot be loaded. In Lucene, some tables fill the memory or the stack.
+- The same limit of 256 additional characters applies to the replacements in `REP`, `MAP`,
+  and `CHECKCOMPOUNDPATTERN`, and to those from `ph:` fields. Longer ones are ignored.
+- If entries share `AM` aliases with `ph:` fields, every entry gets its own rules. A
+  dictionary cannot be loaded if its entries refer to more than one megabyte of such
+  aliases. The Hungarian dictionary needs a tenth of that.
+- The numbers of aliases have ASCII digits. Lucene accepts the digits of all scripts.
 - For suggestions, a word is split at its dashes at most three times in a row. This only
   matters if `ICONV` adds dashes to the parts, for which Lucene can exceed the stack.
 - Compounds have at most 258 parts, where Lucene can exceed the stack.
@@ -94,6 +100,10 @@ include these languages.
   regular expressions, including groups and look-arounds. Lucene passes it to Java, which
   also knows flags like `(?i)`, classes like `\p{L}`, and back references. ferrolex ignores
   rules with these. Hunspell does not have them, and no dictionary in the catalog uses them.
+- If an affix condition has brackets or other special characters, the text that the rule
+  removes can have at most 127 characters. With groups, repetitions, or alternatives, the
+  condition can also cover at most 127 characters of the remaining word. Otherwise, the
+  dictionary cannot be loaded.
 - With `COMPLEXPREFIXES`, the search for more prefixes ends after 256 of them. If prefixes
   do not make a word shorter, Lucene searches until it exceeds the stack.
 

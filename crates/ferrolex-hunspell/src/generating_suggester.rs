@@ -41,6 +41,11 @@ const MAX_WORDS: usize = 100;
 const MAX_GUESSES: usize = 200;
 const MAX_ROOT_LENGTH_DIFF: usize = 4;
 
+/// The work of comparing the word with an entry, and of trying one affix, see
+/// [`TimeLimit::spend`](crate::timeout::TimeLimit::spend).
+const SCORING_WORK: usize = 20;
+const AFFIX_WORK: usize = 10;
+
 /// Traverses the entire dictionary and applies affix rules to check if those yield
 /// correct suggestions similar enough to the given misspelled word.
 pub(crate) struct GeneratingSuggester<'s> {
@@ -144,7 +149,7 @@ impl<'s> GeneratingSuggester<'s> {
         previous: &Suggestions,
     ) -> Checked<Vec<Vec<char>>> {
         let roots = self.find_similar_dictionary_entries(word, original_case)?;
-        let expanded = self.expand_roots(word, &roots);
+        let expanded = self.expand_roots(word, &roots)?;
         let by_similarity = self.rank_by_similarity(word, expanded);
         self.most_relevant_suggestions(by_similarity, previous)
     }
@@ -171,7 +176,6 @@ impl<'s> GeneratingSuggester<'s> {
                 if best.are_better_than(score, root) {
                     return Ok(());
                 }
-                self.speller.check_time()?;
                 // With morphological data, Lucene looks at every second homonym only.
                 for form in forms.iter().step_by(form_step) {
                     best.push(WeightedRoot {
@@ -196,6 +200,7 @@ impl<'s> GeneratingSuggester<'s> {
                 {
                     return Ok(());
                 }
+                self.speller.spend(SCORING_WORK)?;
                 let root = entry.root.iter().copied();
                 let score = if entry.is_lower_case {
                     scorer.score(root)
@@ -214,6 +219,7 @@ impl<'s> GeneratingSuggester<'s> {
                     {
                         return Ok(());
                     }
+                    self.speller.spend(SCORING_WORK)?;
                     let lower = entry.root.iter().map(|&c| dictionary.case_fold(c));
                     consider(&mut best, entry.root, scorer.score(lower), entry.forms)
                 })?;
@@ -221,11 +227,11 @@ impl<'s> GeneratingSuggester<'s> {
         Ok(best.into_sorted())
     }
 
-    fn expand_roots(&self, misspelled: &[char], roots: &[WeightedRoot]) -> Vec<Weighted> {
+    fn expand_roots(&self, misspelled: &[char], roots: &[WeightedRoot]) -> Checked<Vec<Weighted>> {
         let threshold = calculate_threshold(misspelled);
         let mut expanded = BTreeSet::new();
         for root in roots {
-            for guess in self.expand_root(&root.weighted.word, root.flag_set, misspelled) {
+            for guess in self.expand_root(&root.weighted.word, root.flag_set, misspelled)? {
                 let lower = self.dictionary.to_lower_case(&guess);
                 let score = any_mismatch_ngram(misspelled.len(), misspelled, &lower, false)
                     + to_i32(common_prefix(misspelled, &guess));
@@ -234,18 +240,19 @@ impl<'s> GeneratingSuggester<'s> {
                 }
             }
         }
-        expanded.into_iter().take(MAX_GUESSES).collect()
+        Ok(expanded.into_iter().take(MAX_GUESSES).collect())
     }
 
-    /// Applies the affixes to a root that also occur in the misspelled word.
+    /// Applies the affixes to a root that also occur in the misspelled word. Only the
+    /// first [`MAX_WORDS`] results are needed.
     fn expand_root(
         &self,
         root: &[char],
         flag_set: FlagSetId,
         misspelled: &[char],
-    ) -> Vec<Vec<char>> {
+    ) -> Checked<Vec<Vec<char>>> {
         let dictionary = self.dictionary;
-        let mut cross_products = Vec::new();
+        let mut cross_products = OrderedWords::default();
         let mut result = OrderedWords::default();
         if !dictionary.has_flag(flag_set, dictionary.directives.need_affix) {
             result.add(root.to_vec());
@@ -262,10 +269,10 @@ impl<'s> GeneratingSuggester<'s> {
             let suffix_text = &misspelled[misspelled.len() - suffix_length..];
             let with_suffix = [stem, suffix_text].concat();
             if dictionary.affix(suffix).is_cross_product {
-                cross_products.push(with_suffix.clone());
+                cross_products.add(with_suffix.clone());
             }
             result.add(with_suffix);
-        });
+        })?;
 
         // Cross-product prefixes.
         self.process_affixes(AffixKind::Prefix, misspelled, |prefix_length, prefix| {
@@ -273,14 +280,14 @@ impl<'s> GeneratingSuggester<'s> {
             if !dictionary.has_flag(flag_set, affix.flag) || !affix.is_cross_product {
                 return;
             }
-            for suffixed in &cross_products {
+            for suffixed in &cross_products.words {
                 if let Some(stem) = suffixed.get(self.strip_length(prefix)..)
                     && self.accepts_stem(prefix, stem)
                 {
                     result.add([&misspelled[..prefix_length], stem].concat());
                 }
             }
-        });
+        })?;
 
         // Pure prefixes.
         self.process_affixes(AffixKind::Prefix, misspelled, |prefix_length, prefix| {
@@ -290,10 +297,8 @@ impl<'s> GeneratingSuggester<'s> {
             {
                 result.add([&misspelled[..prefix_length], stem].concat());
             }
-        });
-
-        result.words.truncate(MAX_WORDS);
-        result.words
+        })?;
+        Ok(result.words)
     }
 
     /// Calls the processor for all affixes at the start or end of the word.
@@ -302,7 +307,7 @@ impl<'s> GeneratingSuggester<'s> {
         kind: AffixKind,
         word: &[char],
         mut processor: impl FnMut(usize, AffixId),
-    ) {
+    ) -> Checked<()> {
         let trie = self.dictionary.affix_trie(kind);
         let mut node = AffixNode::ROOT;
         for length in 0..=word.len() {
@@ -312,14 +317,16 @@ impl<'s> GeneratingSuggester<'s> {
                     AffixKind::Suffix => word[word.len() - length],
                 };
                 let Some(next) = trie.next(node, c) else {
-                    return;
+                    break;
                 };
                 node = next;
             }
             for &affix in trie.affixes(node) {
+                self.speller.spend(AFFIX_WORK)?;
                 processor(length, affix);
             }
         }
+        Ok(())
     }
 
     fn has_compatible_flags(&self, flag_set: FlagSetId, affix: AffixId) -> bool {
@@ -405,7 +412,7 @@ impl<'s> GeneratingSuggester<'s> {
     }
 }
 
-/// Words in insertion order without duplicates.
+/// The first [`MAX_WORDS`] different words in insertion order.
 #[derive(Default)]
 struct OrderedWords {
     words: Vec<Vec<char>>,
@@ -413,7 +420,7 @@ struct OrderedWords {
 
 impl OrderedWords {
     fn add(&mut self, word: Vec<char>) {
-        if !self.words.contains(&word) {
+        if self.words.len() < MAX_WORDS && !self.words.contains(&word) {
             self.words.push(word);
         }
     }

@@ -78,7 +78,7 @@ impl SpecialFlags {
 }
 
 /// How the `FLAG` directive says flags are written.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub(crate) enum FlagParsing {
     /// Every UTF-16 code unit is a flag.
     #[default]

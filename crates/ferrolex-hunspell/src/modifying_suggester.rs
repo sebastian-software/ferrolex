@@ -21,6 +21,7 @@
 
 use rustc_hash::FxHashSet;
 
+use crate::MAX_GROWTH;
 use crate::char_set::CharSet;
 use crate::chars::{is_upper, to_upper, to_upper_string};
 use crate::fragment_checker::FragmentChecker;
@@ -31,6 +32,10 @@ use crate::word_beginnings::WordBeginnings;
 use crate::word_case::WordCase;
 
 const MAX_CHAR_DISTANCE: usize = 4;
+
+/// The work of trying one replacement of the `MAP` directive, see
+/// [`TimeLimit::spend`](crate::timeout::TimeLimit::spend).
+const MAP_WORK: usize = 5;
 
 /// Modifies the given misspelled word in various ways to get correct suggestions.
 pub(crate) struct ModifyingSuggester<'s> {
@@ -197,6 +202,7 @@ impl<'s> ModifyingSuggester<'s> {
         let before = self.result.len();
         let chars = CharSet::of(word.iter().copied());
         let entries = self.speller.dictionary.directives.rep_table.iter();
+        self.speller.spend(entries.len())?;
         for entry in entries.filter(|entry| entry.might_match(chars)) {
             for candidate in entry.substitute(word) {
                 let candidate = trim(&candidate).to_vec();
@@ -235,20 +241,23 @@ impl<'s> ModifyingSuggester<'s> {
         accumulated: &mut Vec<char>,
         offset: usize,
     ) -> Checked<()> {
-        self.speller.check_time()?;
+        self.speller.spend(1)?;
         if offset == word.len() {
             self.try_suggestion(accumulated)?;
             return Ok(());
         }
         let length = accumulated.len();
         for entries in &self.speller.dictionary.directives.map_table {
+            self.speller.spend(entries.len())?;
             for entry in entries {
                 // An empty entry would be replaced again and again.
                 if entry.is_empty() || !word[offset..].starts_with(entry) {
                     continue;
                 }
+                let max_length = offset + entry.len() + MAX_GROWTH;
                 for replacement in entries {
-                    if entry == replacement {
+                    self.speller.spend(MAP_WORK)?;
+                    if entry == replacement || length + replacement.len() > max_length {
                         continue;
                     }
                     accumulated.extend_from_slice(replacement);

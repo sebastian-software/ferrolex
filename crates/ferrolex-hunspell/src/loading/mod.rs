@@ -26,10 +26,12 @@ mod lines;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use rustc_hash::FxHashMap;
+
 use self::affix_file::Aliases;
 use self::entries::Entries;
 use self::lines::{Lines, first_word};
-use crate::affix_condition::{ALWAYS_TRUE_KEY, AffixCondition};
+use crate::affix_condition::{ALWAYS_TRUE_KEY, AffixCondition, AffixKind};
 use crate::affix_trie::AffixTrie;
 use crate::chars::is_blank;
 use crate::check_compound_pattern::CheckCompoundPattern;
@@ -37,7 +39,7 @@ use crate::decoding::Charset;
 use crate::dictionary::{Affix, AffixId, Dictionary, InputCleaning};
 use crate::directives::Directives;
 use crate::error::{ImportError, SourceFile};
-use crate::flag_enumerator::FlagEnumerator;
+use crate::flag_enumerator::{FlagEnumerator, FlagSetId};
 use crate::flags::{Flag, FlagParsing};
 use crate::word_storage::WordStorage;
 
@@ -46,8 +48,12 @@ use crate::word_storage::WordStorage;
 const MAX_PROLOGUE_SCAN_WINDOW: usize = 30 * 1024;
 const BOM_UTF8: &[u8] = b"\xef\xbb\xbf";
 
-/// The error for entries and affixes that exceed [`crate::conv_table::MAX_GROWTH`].
+/// The error for entries and affixes that exceed [`crate::MAX_GROWTH`].
 const TOO_LONG: &str = "'ICONV' makes the text too long";
+
+/// How many bytes of aliases with pronunciations the entries can refer to. Every
+/// reference adds rules for its word, so that a small hostile file could fill the memory.
+const MAX_PRONUNCIATION_ALIASES_SIZE: usize = 1_000_000;
 
 /// Options for loading a Hunspell dictionary.
 ///
@@ -94,10 +100,14 @@ struct Loader {
     charset: Charset,
     aliases: Aliases,
     morph_aliases: Aliases,
+    /// The known flags of affixes that are written as an alias.
+    continuation_classes: FxHashMap<(AffixKind, FlagParsing, String), FlagSetId>,
     condition_ids: HashMap<String, u16>,
     strip_ids: HashMap<String, u16>,
     flags: FlagEnumerator,
     has_custom_morph_data: bool,
+    /// How many bytes of aliases with pronunciations the entries refer to.
+    pronunciation_aliases_size: usize,
     prefixes: AffixRules,
     suffixes: AffixRules,
     conditions: Vec<AffixCondition>,
@@ -126,10 +136,12 @@ pub(crate) fn load(
         charset,
         aliases: Aliases::default(),
         morph_aliases: Aliases::default(),
+        continuation_classes: FxHashMap::default(),
         condition_ids: HashMap::from([(ALWAYS_TRUE_KEY.to_owned(), 0)]),
         strip_ids: HashMap::from([(String::new(), 0)]),
         flags: FlagEnumerator::new(),
         has_custom_morph_data: false,
+        pronunciation_aliases_size: 0,
         prefixes: AffixRules::default(),
         suffixes: AffixRules::default(),
         conditions: vec![AffixCondition::AlwaysTrue],

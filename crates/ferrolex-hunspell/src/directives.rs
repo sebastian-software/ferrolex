@@ -48,7 +48,11 @@ impl Default for Breaks {
 
 impl Breaks {
     pub(crate) fn is_empty(&self) -> bool {
-        self.starting.is_empty() && self.ending.is_empty() && self.middle.is_empty()
+        self.len() == 0
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.starting.len() + self.ending.len() + self.middle.len()
     }
 }
 
