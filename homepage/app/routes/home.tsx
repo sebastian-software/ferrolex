@@ -60,7 +60,8 @@ const installation = {
         takes three commands and no change to your code.
       </p>
       <p>
-        To use it from your own tool, add the <code>ferrolex</code> crate instead.
+        To use it from your own tool, add the <code>ferrolex</code> crate or the{" "}
+        <code>@ferrolex/node</code> package instead.
       </p>
     </>
   ),
@@ -76,6 +77,12 @@ const installation = {
       label: "Rust",
       command: "cargo add ferrolex",
       note: `Requires Rust ${rustVersion}+.`,
+    },
+    {
+      value: "node",
+      label: "Node.js",
+      command: "npm install @ferrolex/node",
+      note: "Requires Node.js 22.13+. Ready-built for Linux, Windows and macOS on Apple silicon.",
     },
   ],
   after: (
@@ -118,7 +125,7 @@ export default function HomePage() {
         photo: opening,
         figures,
         instrumentLabel: opening.alt,
-        kicker: `Ferrolex ${releaseLine}, ${ferrolex.status} · Rust and CLI`,
+        kicker: `Ferrolex ${releaseLine}, ${ferrolex.status} · Rust, Node.js and CLI`,
         title: displayName(ferrolex),
         subtitle: "Spell checking with Hunspell dictionaries, in pure Rust.",
         pitch: <Pitch />,

@@ -75,5 +75,23 @@ Ferrolex checks words, not documents. Your application knows where the text is, 
 example in Markdown or in a form, and passes the words on. The
 [decision record](../../docs/adr/0009-language-aware-source-analysis.md) explains why.
 
-A package for Node.js exists but is not published to npm yet. Its
-[documentation](../../docs/bindings.md) shows how it will work.
+## Use the Node.js package
+
+```sh
+npm install @ferrolex/node
+```
+
+```js
+const { SpellChecker } = require("@ferrolex/node");
+
+const checker = SpellChecker.fromHunspell(
+  "dictionaries/en_US/en_US.aff",
+  "dictionaries/en_US/en_US.dic",
+);
+
+checker.check("recieve"); // false
+checker.suggest("recieve").suggestions[0]; // "receive"
+```
+
+The [package documentation](../../docs/bindings.md) lists the supported platforms and all
+functions.
