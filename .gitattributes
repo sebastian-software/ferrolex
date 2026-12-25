@@ -1,0 +1,4 @@
+# Keep repository text deterministic across Unix and Windows checkouts.
+* text=auto eol=lf
+# Lucene's test dictionaries contain other line endings and encodings on purpose.
+crates/ferrolex-hunspell/fixtures/lucene/** -text

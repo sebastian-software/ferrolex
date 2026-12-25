@@ -1,0 +1,31 @@
+[package]
+name = "ferrolex-core"
+version = "0.4.0"
+description = "Core dictionary interfaces for ferrolex"
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/ferrolex-core"
+keywords = ["spell-checking", "dictionary", "lexicon", "unicode", "ferramenta"]
+categories.workspace = true
+readme = "README.md"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "lookup"
+harness = false
+
+[dependencies]
+unicode-normalization.workspace = true

@@ -1,0 +1,33 @@
+[package]
+name = "ferrolex-compiler"
+version = "0.4.0"
+description = "Compiled word lists for ferrolex"
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/ferrolex-compiler"
+keywords = ["spell-checking", "dictionary", "compiled-format", "storage", "ferramenta"]
+categories.workspace = true
+readme = "README.md"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+ferrolex-core.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+ferrolex-suggest.workspace = true
+fst.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "dictionary"
+harness = false

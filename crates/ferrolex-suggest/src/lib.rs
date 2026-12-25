@@ -1,0 +1,231 @@
+//! Spelling suggestions from every kind of ferrolex dictionary.
+//!
+//! Dictionaries with rules of their own, such as Hunspell dictionaries, find
+//! suggestions themselves. For word lists and user dictionaries, this crate looks
+//! for similar words. If there are both, it combines the results.
+//!
+//! ```
+//! use ferrolex_core::WordList;
+//! use ferrolex_suggest::{SuggestOptions, Suggester};
+//!
+//! let dictionary = WordList::new(["ferrolex"])?;
+//! let suggester = Suggester::new(&dictionary, SuggestOptions::default());
+//! assert_eq!(suggester.suggest("ferolex").words, ["ferrolex"]);
+//! # Ok::<(), ferrolex_core::WordListError>(())
+//! ```
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod similar_words;
+
+use std::collections::HashSet;
+use std::time::Duration;
+
+use ferrolex_core::{DEFAULT_SUGGESTION_TIME_LIMIT, Dictionary, Suggestions};
+
+use similar_words::{SimilarWord, similar_words};
+
+/// The number of suggestions from word lists when the caller sets no maximum.
+const DEFAULT_SIMILAR_WORDS: usize = 8;
+
+/// How many suggestions to look for and for how long.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SuggestOptions {
+    /// The maximum number of suggestions.
+    ///
+    /// Without a maximum, all suggestions of Hunspell dictionaries are returned, and
+    /// up to eight words from word lists.
+    pub max_results: Option<usize>,
+    /// The time after which the search in Hunspell dictionaries stops. It then
+    /// returns what it has found so far. Without a limit, a few words can take
+    /// seconds.
+    ///
+    /// Word lists are always searched completely.
+    pub time_limit: Option<Duration>,
+}
+
+impl Default for SuggestOptions {
+    fn default() -> Self {
+        Self {
+            max_results: None,
+            time_limit: Some(DEFAULT_SUGGESTION_TIME_LIMIT),
+        }
+    }
+}
+
+/// Finds suggestions for misspelled words in a dictionary.
+pub struct Suggester<'dictionary, D: ?Sized> {
+    dictionary: &'dictionary D,
+    options: SuggestOptions,
+}
+
+impl<'dictionary, D: Dictionary + ?Sized> Suggester<'dictionary, D> {
+    /// Creates a suggester for a dictionary.
+    #[must_use]
+    pub const fn new(dictionary: &'dictionary D, options: SuggestOptions) -> Self {
+        Self {
+            dictionary,
+            options,
+        }
+    }
+
+    /// Finds suggestions for a misspelled word, the best one first.
+    ///
+    /// Words from word lists that are only one edit away come first, then the
+    /// suggestions of Hunspell dictionaries in their own order, then the remaining
+    /// words from word lists.
+    #[must_use]
+    pub fn suggest(&self, word: &str) -> Suggestions {
+        let max_results = self.options.max_results.unwrap_or(usize::MAX);
+        if max_results == 0 {
+            return Suggestions::default();
+        }
+        let mut similar = self
+            .dictionary
+            .as_candidate_source()
+            .map(|source| similar_words(source, word))
+            .unwrap_or_default();
+        similar.truncate(self.options.max_results.unwrap_or(DEFAULT_SIMILAR_WORDS));
+        // They are sorted by distance.
+        let distant = similar.split_off(similar.partition_point(|word| word.distance <= 1));
+
+        // Enough good words make the slower search unnecessary.
+        let suggestions = if similar.len() < max_results
+            && let Some(source) = self.dictionary.as_suggestion_source()
+        {
+            source.suggest_within(word, self.options.time_limit)
+        } else {
+            Suggestions::default()
+        };
+        let into_words = |words: Vec<SimilarWord>| words.into_iter().map(|similar| similar.word);
+        let words = into_words(similar)
+            .chain(suggestions.words)
+            .chain(into_words(distant));
+        Suggestions::new(
+            unique(words).take(max_results).collect(),
+            suggestions.completeness,
+        )
+    }
+}
+
+fn unique(words: impl Iterator<Item = String>) -> impl Iterator<Item = String> {
+    let mut seen = HashSet::new();
+    words.filter(move |word| seen.insert(word.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{SuggestOptions, Suggester};
+    use ferrolex_core::{
+        Checker, Completeness, Dictionary, Normalization, SuggestionSource, Suggestions,
+        UserDictionary, WordList,
+    };
+
+    /// Suggests the same words for everything.
+    struct Hunspell(&'static [&'static str]);
+
+    impl Dictionary for Hunspell {
+        fn contains(&self, _word: &str) -> bool {
+            false
+        }
+
+        fn as_suggestion_source(&self) -> Option<&dyn SuggestionSource> {
+            Some(self)
+        }
+    }
+
+    impl SuggestionSource for Hunspell {
+        fn suggest_within(&self, _word: &str, time_limit: Option<Duration>) -> Suggestions {
+            let completeness = if time_limit == Some(Duration::ZERO) {
+                Completeness::TimeLimitReached
+            } else {
+                Completeness::Complete
+            };
+            Suggestions::new(
+                self.0.iter().map(ToString::to_string).collect(),
+                completeness,
+            )
+        }
+    }
+
+    fn at_most(max_results: usize) -> SuggestOptions {
+        SuggestOptions {
+            max_results: Some(max_results),
+            ..SuggestOptions::default()
+        }
+    }
+
+    fn word_list(words: &[&str]) -> WordList {
+        WordList::new(words).expect("valid words")
+    }
+
+    #[test]
+    fn the_list_of_a_hunspell_dictionary_is_not_changed() {
+        let words = &["i", "h", "g", "f", "e", "d", "c", "b", "a"];
+        let suggestions = Suggester::new(&Hunspell(words), SuggestOptions::default()).suggest("x");
+        assert_eq!(suggestions.words, words);
+        let suggestions = Suggester::new(&Hunspell(words), at_most(2)).suggest("x");
+        assert_eq!(suggestions.words, ["i", "h"]);
+    }
+
+    #[test]
+    fn hunspell_suggestions_come_between_near_and_distant_words() {
+        let checker = Checker::builder()
+            .dictionary(Hunspell(&["bird", "wird", "world"]))
+            .dictionary(word_list(&["ward", "word", "wort"]))
+            .build();
+
+        let suggestions = Suggester::new(&checker, SuggestOptions::default()).suggest("wrod");
+        assert_eq!(
+            suggestions.words,
+            ["word", "bird", "wird", "world", "ward", "wort"]
+        );
+        let suggestions = Suggester::new(&checker, at_most(5)).suggest("wrod");
+        assert_eq!(suggestions.words, ["word", "bird", "wird", "world", "ward"]);
+        let suggestions = Suggester::new(&checker, at_most(1)).suggest("wrod");
+        assert_eq!(suggestions.words, ["word"]);
+        let suggestions = Suggester::new(&checker, at_most(0)).suggest("wrod");
+        assert!(suggestions.words.is_empty());
+    }
+
+    #[test]
+    fn duplicates_are_left_out() {
+        let checker = Checker::builder()
+            .dictionary(Hunspell(&["ward", "word", "wort"]))
+            .dictionary(word_list(&["ward", "word"]))
+            .build();
+        let suggestions = Suggester::new(&checker, SuggestOptions::default()).suggest("wrod");
+        assert_eq!(suggestions.words, ["word", "ward", "wort"]);
+    }
+
+    #[test]
+    fn a_stopped_search_is_reported() {
+        let options = SuggestOptions {
+            time_limit: Some(Duration::ZERO),
+            ..SuggestOptions::default()
+        };
+        let suggestions = Suggester::new(&Hunspell(&["word"]), options).suggest("wrod");
+        assert_eq!(suggestions.words, ["word"]);
+        assert_eq!(suggestions.completeness, Completeness::TimeLimitReached);
+    }
+
+    #[test]
+    fn word_lists_contribute_eight_words_unless_more_are_requested() {
+        let words = word_list(&["aa", "ab", "ac", "ad", "ae", "af", "ag", "ah", "ai", "aj"]);
+        let suggestions = Suggester::new(&words, SuggestOptions::default()).suggest("ax");
+        assert_eq!(suggestions.words.len(), 8);
+        let suggestions = Suggester::new(&words, at_most(20)).suggest("ax");
+        assert_eq!(suggestions.words.len(), 10);
+    }
+
+    #[test]
+    fn user_dictionaries_provide_suggestions() {
+        let dictionary = UserDictionary::new(Normalization::Exact);
+        dictionary.insert("ferrolex").expect("valid word");
+        let suggestions = Suggester::new(&dictionary, SuggestOptions::default()).suggest("ferolex");
+        assert_eq!(suggestions.words, ["ferrolex"]);
+    }
+}

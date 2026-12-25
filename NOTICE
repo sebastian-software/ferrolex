@@ -1,0 +1,26 @@
+ferrolex
+Copyright 2026 Sebastian Software GmbH and contributors
+
+This product includes software developed at
+The Apache Software Foundation (http://www.apache.org/).
+
+The Hunspell engine in crates/ferrolex-hunspell is a Rust port of the
+org.apache.lucene.analysis.hunspell package of Apache Lucene 10.6.1:
+
+  Apache Lucene
+  Copyright 2001-2025 The Apache Software Foundation
+  Licensed under the Apache License, Version 2.0
+  https://github.com/apache/lucene
+
+The code was translated from Java to Rust and changed in the process. Each
+ported file says so in its header. The tests and test dictionaries of the
+package were ported as well.
+
+Apache Lucene implements the dictionary format and parts of the suggestion
+logic of Hunspell, which in turn is based on MySpell:
+
+  Hunspell, Copyright (C) 2002-2022 Németh László
+  https://github.com/hunspell/hunspell
+
+  MySpell, Copyright 2002 Kevin B. Hendricks, Stratford, Ontario, Canada,
+  and contributors
