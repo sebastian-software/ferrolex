@@ -62,6 +62,8 @@ reference/measure.sh target/compatibility/results/catalog
   [Suggestions](suggestions.md) for how to change that.
 - **Texts**: on the same machine, `ferrolex check` reads an English text of 4.8 MB with
   600,000 words in 0.2 seconds, including the time to load the dictionary.
+- **Node.js**: a call of `check` takes about half a microsecond for English words, so
+  there is no need to pass several words at once.
 
 ## Benchmarks
 

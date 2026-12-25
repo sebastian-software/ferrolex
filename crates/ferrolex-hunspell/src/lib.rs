@@ -78,6 +78,7 @@ pub use error::{ImportError, SourceFile};
 pub use explanation::{AcceptedPiece, AppliedAffix, Derivation, Explanation, Rejection};
 pub use loading::ImportOptions;
 
+use chars::to_chars;
 use dictionary::Dictionary;
 use hunspell::Hunspell;
 use stemmer::Stemmer;
@@ -180,10 +181,6 @@ impl HunspellDictionary {
     pub fn word_characters(&self) -> &str {
         &self.dictionary.directives.word_chars
     }
-}
-
-fn to_chars(word: &str) -> Vec<char> {
-    word.chars().collect()
 }
 
 impl fmt::Debug for HunspellDictionary {

@@ -167,8 +167,7 @@ impl<'d> Stemmer<'d> {
         word_case: WordCase,
         processor: &mut VariantProcessor<'_, B>,
     ) -> ControlFlow<B> {
-        let mut base = Cow::Borrowed(word);
-        if word_case == WordCase::Upper {
+        let mut lower = if word_case == WordCase::Upper {
             let title = self.fold_title(word);
             if let Some(apostrophe) = capitalize_after_apostrophe(&title) {
                 processor(&apostrophe, Some(word_case))?;
@@ -177,12 +176,13 @@ impl<'d> Stemmer<'d> {
             if self.dictionary.directives.check_sharp_s {
                 vary_sharp_s(&title, processor)?;
             }
-            base = Cow::Owned(title);
-        }
+            title
+        } else {
+            word.to_vec()
+        };
         if self.dictionary.is_dot_i_case_change_disallowed(word) {
             return ControlFlow::Continue(());
         }
-        let mut lower = base.into_owned();
         lower[0] = self.dictionary.case_fold(lower[0]);
         processor(&lower, Some(word_case))?;
         if word_case == WordCase::Upper && self.dictionary.directives.check_sharp_s {
