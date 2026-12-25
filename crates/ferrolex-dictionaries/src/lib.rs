@@ -66,12 +66,13 @@ mod catalog;
 mod fetch;
 mod install;
 mod manifest;
+mod sources;
 #[cfg(test)]
 mod tests;
 
 pub use catalog::{
-    DictionaryArchive, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, LibreOfficeDictionary,
-    find_locale,
+    DictionaryArchive, DictionarySource, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION,
+    LibreOfficeDictionary, find_locale,
 };
 pub use fetch::{FetchError, Fetcher, UreqFetcher};
 pub use install::{DictionaryInstaller, InstalledDictionary};

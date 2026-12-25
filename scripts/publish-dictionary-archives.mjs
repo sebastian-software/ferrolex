@@ -1,10 +1,10 @@
-// Puts the dictionary archives on the download server and checks what is there.
+// Puts the dictionaries and their sources on the download server and checks what is there.
 //
 //   node scripts/publish-dictionary-archives.mjs missing <list>
 //   node scripts/publish-dictionary-archives.mjs upload <list> <directory>
 //   node scripts/publish-dictionary-archives.mjs verify <list>
 //
-// <list> is the output of `dictionary_archives list`, and <directory> has the archives
+// <list> is the output of `dictionary_archives list`, and <directory> has the files
 // from `dictionary_archives build`. See docs/dictionary-fetching.md#as-a-zip-archive.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -22,17 +22,22 @@ export function parseList(text) {
     .map((line) => {
       const [locale, sha256, bytes, url] = line.split("\t");
       const address = URL.canParse(url) ? new URL(url) : null;
+      const name = address?.pathname.split("/").at(-1);
       if (
         !/^[A-Za-z]+(?:_[A-Z]+)?$/.test(locale) ||
         !/^[0-9a-f]{64}$/.test(sha256) ||
         !/^[1-9][0-9]*$/.test(bytes) ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:zip|tar\.gz|tar\.bz2|tar\.xz)$/.test(name) ||
         // Nothing but the protocol, the server, and exactly this path.
-        address?.protocol !== "https:" ||
-        url !== `${address.origin}/dictionaries/${locale}/${sha256.slice(0, 16)}/${locale}.zip`
+        address.protocol !== "https:" ||
+        url !== `${address.origin}/dictionaries/${locale}/${sha256.slice(0, 16)}/${name}`
       )
         throw new Error(`Invalid archive: ${line}`);
-      return { locale, sha256, bytes: Number(bytes), url };
+      return { name, sha256, bytes: Number(bytes), url };
     });
+  // The files are next to each other in the directory for the upload.
+  if (new Set(archives.map(({ name }) => name)).size !== archives.length)
+    throw new Error("Two archives have the same name");
   return archives;
 }
 
@@ -72,7 +77,8 @@ export async function findMissing(archives, fetchImpl = fetch) {
 
 /**
  * Uploads the archives that are not in the storage yet. A file that is there is only
- * compared and never replaced, so the upload can be repeated at any time.
+ * compared and never replaced, so the upload can be repeated at any time. The sources come
+ * first, and the first error ends the upload. So no dictionary is there without its sources.
  */
 export async function upload(archives, readArchive, { hostname, zone, accessKey }, fetchImpl = fetch) {
   if (
@@ -83,7 +89,11 @@ export async function upload(archives, readArchive, { hostname, zone, accessKey 
     throw new Error("Set BUNNY_STORAGE_HOSTNAME, BUNNY_STORAGE_ZONE, and BUNNY_STORAGE_ACCESS_KEY");
   const headers = { AccessKey: accessKey };
   const uploaded = [];
-  for (const archive of archives) {
+  const isDictionary = ({ name }) => name.endsWith(".zip");
+  for (const archive of [
+    ...archives.filter((archive) => !isDictionary(archive)),
+    ...archives.filter(isDictionary),
+  ]) {
     const target = `https://${hostname}/${zone}${new URL(archive.url).pathname}`;
     const stored = async () => {
       const response = await fetchImpl(target, { headers, ...limits() });
@@ -97,12 +107,12 @@ export async function upload(archives, readArchive, { hostname, zone, accessKey 
     const existing = await stored();
     if (existing) {
       if (!matches(archive, existing))
-        throw new Error(`The storage has another file for ${archive.locale}`);
+        throw new Error(`The storage has another file for ${archive.name}`);
       continue;
     }
     const content = await readArchive(archive);
     if (!matches(archive, content))
-      throw new Error(`The archive of ${archive.locale} does not match the list`);
+      throw new Error(`${archive.name} does not match the list`);
     const response = await fetchImpl(target, {
       method: "PUT",
       headers: {
@@ -117,7 +127,7 @@ export async function upload(archives, readArchive, { hostname, zone, accessKey 
     if (!response.ok) throw new Error(`Storage upload failed: HTTP ${response.status}`);
     const written = await stored();
     if (!written || !matches(archive, written))
-      throw new Error(`The storage did not keep the archive of ${archive.locale}`);
+      throw new Error(`The storage did not keep ${archive.name}`);
     uploaded.push(archive);
   }
   return uploaded;
@@ -128,9 +138,9 @@ async function main([command, list, directory]) {
     throw new Error("usage: missing <list> | upload <list> <directory> | verify <list>");
   const archives = parseList(await readFile(list, "utf8"));
   if (command === "missing") {
-    for (const { locale } of await findMissing(archives)) console.log(locale);
+    for (const { name } of await findMissing(archives)) console.log(name);
   } else if (command === "upload") {
-    const file = ({ locale }) => path.join(directory, `${locale}.zip`);
+    const file = ({ name }) => path.join(directory, name);
     const built = archives.filter((archive) => existsSync(file(archive)));
     const uploaded = await upload(built, (archive) => readFile(file(archive)), {
       hostname: process.env.BUNNY_STORAGE_HOSTNAME,
@@ -146,7 +156,7 @@ async function main([command, list, directory]) {
       missing = await findMissing(missing);
     }
     if (missing.length > 0)
-      throw new Error(`Not available: ${missing.map(({ locale }) => locale).join(", ")}`);
+      throw new Error(`Not available: ${missing.map(({ name }) => name).join(", ")}`);
     console.log(`All ${archives.length} archives are available.`);
   }
 }

@@ -3,7 +3,9 @@
 use std::fmt::Write as _;
 use std::fs;
 
-use ferrolex::{LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, LibreOfficeDictionary};
+use ferrolex::{
+    DictionarySource, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, LibreOfficeDictionary,
+};
 
 /// "1.2 MB", or "212 KB" for less than a megabyte, without a line break.
 fn size(bytes: u64) -> String {
@@ -33,6 +35,17 @@ fn row_end(source: LibreOfficeDictionary) -> String {
     )
 }
 
+/// The start of the list entry for an archive with source files.
+fn source_entry(dictionary: LibreOfficeDictionary, source: DictionarySource) -> String {
+    format!(
+        "- `{}`: [{}]({}), {}",
+        dictionary.locale(),
+        source.file_name(),
+        source.url(),
+        size(source.bytes()),
+    )
+}
+
 #[test]
 fn the_documented_catalog_is_the_catalog() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/dictionary-fetching.md");
@@ -52,9 +65,23 @@ fn the_documented_catalog_is_the_catalog() {
             writeln!(wrong, "{start}<language> {end}").expect("writing to a string works");
         }
     }
+    let sources: Vec<String> = LIBREOFFICE_CATALOG
+        .into_iter()
+        .flat_map(|dictionary| {
+            let entry = move |source: &DictionarySource| source_entry(dictionary, *source);
+            dictionary.sources().iter().map(entry)
+        })
+        .collect();
+    for entry in &sources {
+        if !page.lines().any(|line| line.starts_with(entry)) {
+            writeln!(wrong, "{entry}").expect("writing to a string works");
+        }
+    }
     assert!(
         wrong.is_empty(),
         "these rows are missing in {path}:\n{wrong}"
     );
     assert_eq!(rows.len(), LIBREOFFICE_CATALOG.len());
+    let entries = page.lines().filter(|line| line.starts_with("- `"));
+    assert_eq!(entries.count(), sources.len());
 }
