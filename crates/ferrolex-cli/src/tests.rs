@@ -318,6 +318,49 @@ fn add_word_keeps_permissions_and_links() {
     assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
 }
 
+#[cfg(unix)]
+#[test]
+fn add_word_creates_the_file_behind_a_link() {
+    use std::os::unix::fs::symlink;
+
+    let directory = temporary_directory();
+    let shared = directory.path.join("shared");
+    fs::create_dir(&shared).expect("the directory is writable");
+    symlink("words.txt", shared.join("current.txt")).expect("links are supported");
+    let link = directory.path.join("words.txt");
+    symlink("shared/current.txt", &link).expect("links are supported");
+
+    add_word("first", &link).expect("the word is valid");
+    add_word("second", &link).expect("the word is valid");
+
+    assert!(link.is_symlink());
+    assert!(shared.join("current.txt").is_symlink());
+    assert_eq!(
+        fs::read_to_string(shared.join("words.txt")).expect("dictionary is readable"),
+        "first\nsecond\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn add_word_reports_links_that_lead_nowhere() {
+    use std::os::unix::fs::symlink;
+
+    let directory = temporary_directory();
+    let circle = directory.path.join("circle.txt");
+    symlink("circle.txt", &circle).expect("links are supported");
+    let missing = directory.path.join("missing.txt");
+    symlink("missing/words.txt", &missing).expect("links are supported");
+
+    for link in [&circle, &missing] {
+        assert!(matches!(
+            add_word("first", link),
+            Err(CliError::WriteUserDictionary { .. })
+        ));
+        assert!(link.is_symlink());
+    }
+}
+
 #[test]
 fn accepts_help_after_the_check_command() {
     let command = parse_arguments(["ferrolex", "check", "--help"].map(str::to_owned))

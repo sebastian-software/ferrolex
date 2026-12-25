@@ -15,6 +15,9 @@ use crate::output::{RunOutcome, print_line};
 
 pub(crate) const STALE_TEMPORARY_FILE_AGE: Duration = Duration::from_hours(1);
 
+/// More links in a row are probably a circle.
+const MAX_LINKS: usize = 40;
+
 static TEMPORARY_FILE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn global_user_dictionary_path() -> Result<PathBuf, CliError> {
@@ -50,7 +53,7 @@ pub(crate) fn add_word(word: &str, path: &Path) -> Result<RunOutcome, CliError> 
     let parent = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(write_error(path))?;
     // Replacing a link would separate the dictionary from the file it stands for.
-    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let target = follow_links(path).map_err(write_error(path))?;
     let _lock = lock(&target)?;
     let mut text = match fs::read_to_string(&target) {
         Ok(text) => text,
@@ -80,6 +83,19 @@ pub(crate) fn add_word(word: &str, path: &Path) -> Result<RunOutcome, CliError> 
         path.display()
     ))?;
     Ok(RunOutcome::Success)
+}
+
+/// The file that a link stands for, even if it does not exist yet.
+fn follow_links(path: &Path) -> io::Result<PathBuf> {
+    let mut target = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        if !target.is_symlink() {
+            return Ok(target);
+        }
+        let link = fs::read_link(&target)?;
+        target = target.parent().unwrap_or(Path::new("")).join(link);
+    }
+    Err(io::Error::other("too many levels of symbolic links"))
 }
 
 /// Replaces a file completely or not at all. The new file has the same permissions.
