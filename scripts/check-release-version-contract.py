@@ -45,15 +45,6 @@ def main() -> int:
     if release_config.get("release-type") != "rust":
         errors.append("release-please must use the rust release strategy")
 
-    node_platform_packages = {
-        "@ferrolex/node-darwin-arm64",
-        "@ferrolex/node-linux-arm64-gnu",
-        "@ferrolex/node-linux-arm64-musl",
-        "@ferrolex/node-linux-x64-gnu",
-        "@ferrolex/node-linux-x64-musl",
-        "@ferrolex/node-win32-arm64-msvc",
-        "@ferrolex/node-win32-x64-msvc",
-    }
     expected_release_paths = {
         ("crates/ferrolex-node/package.json", "$.version"),
         ("crates/ferrolex-node/package-lock.json", "$.version"),
@@ -62,17 +53,6 @@ def main() -> int:
             "$['packages']['']['version']",
         ),
     }
-    expected_release_paths.update(
-        ("crates/ferrolex-node/package.json", f"$['optionalDependencies']['{name}']")
-        for name in node_platform_packages
-    )
-    expected_release_paths.update(
-        (
-            "crates/ferrolex-node/package-lock.json",
-            f"$['packages']['']['optionalDependencies']['{name}']",
-        )
-        for name in node_platform_packages
-    )
     configured_release_paths = {
         (entry.get("path"), entry.get("jsonpath"))
         for entry in configured_packages.get(".", {}).get("extra-files", [])
@@ -121,18 +101,13 @@ def main() -> int:
     if locked_root.get("version") != root_version:
         errors.append("the Node.js lockfile root package version is out of sync")
 
-    node_targets = node_platform_packages
-    optional_dependencies = node_package.get("optionalDependencies", {})
-    if set(optional_dependencies) != node_targets:
+    # npm has the platform packages only after a release. As dependencies here, they would
+    # not match the lockfile any more from then on, and `npm ci` would fail.
+    if "optionalDependencies" in node_package:
         errors.append(
-            "@ferrolex/node optionalDependencies must exactly match the supported "
-            "prebuilt packages"
+            "the platform packages belong to the staged @ferrolex/node package only, see "
+            "crates/ferrolex-node/scripts/prepare-package.mjs"
         )
-    for name, version in optional_dependencies.items():
-        if version != root_version:
-            errors.append(
-                f"{name} is pinned to {version}, expected workspace version {root_version}"
-            )
 
     node_loader = (ROOT / "crates/ferrolex-node/index.js").read_text(encoding="utf-8")
     if "const packageVersion = require('./package.json').version" not in node_loader:

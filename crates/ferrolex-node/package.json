@@ -1,6 +1,7 @@
 {
   "name": "@ferrolex/node",
   "version": "0.5.0",
+  "private": true,
   "description": "Native Node.js bindings for the ferrolex spell-checking engine",
   "homepage": "https://ferrolex.dev/",
   "bugs": "https://github.com/sebastian-software/ferrolex/issues",
@@ -34,7 +35,6 @@
     "lint": "oxlint",
     "postbuild": "node scripts/normalize-loader.mjs",
     "postbuild:debug": "node scripts/normalize-loader.mjs",
-    "prepack": "node scripts/normalize-loader.mjs && node scripts/prepare-package.mjs",
     "test": "node --test test/*.test.js",
     "test:types": "tsc --project test"
   },
@@ -43,15 +43,6 @@
     "oxfmt": "^0.70.0",
     "oxlint": "^1.85.0",
     "typescript": "^6.0.3"
-  },
-  "optionalDependencies": {
-    "@ferrolex/node-darwin-arm64": "0.5.0",
-    "@ferrolex/node-linux-arm64-gnu": "0.5.0",
-    "@ferrolex/node-linux-arm64-musl": "0.5.0",
-    "@ferrolex/node-linux-x64-gnu": "0.5.0",
-    "@ferrolex/node-linux-x64-musl": "0.5.0",
-    "@ferrolex/node-win32-arm64-msvc": "0.5.0",
-    "@ferrolex/node-win32-x64-msvc": "0.5.0"
   },
   "napi": {
     "binaryName": "ferrolex_node",
