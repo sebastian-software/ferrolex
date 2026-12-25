@@ -49,6 +49,6 @@ node -e '
   const { SpellChecker, dictionaryCatalog } = require("@ferrolex/node")
   const checker = new SpellChecker("ferrolex\nFerris")
   if (!checker.check("ferrolex") || checker.check("ferolex")) process.exit(1)
-  if (checker.suggest("ferolex").suggestions[0].word !== "ferrolex") process.exit(1)
+  if (checker.suggest("ferolex").suggestions[0] !== "ferrolex") process.exit(1)
   if (!dictionaryCatalog().some(({ locale }) => locale === "en_US")) process.exit(1)
 '
