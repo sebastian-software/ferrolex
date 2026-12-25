@@ -8,8 +8,8 @@ installation, the command line, and the Rust API.
 - [Command-line workflow](command-line-workflow.md): exit statuses and output
   formats.
 - [Node.js package](bindings.md): API, supported platforms, and releases.
-- [Dictionary fetching](dictionary-fetching.md): the reviewed catalog, its licenses,
-  and the local cache.
+- [Dictionary fetching](dictionary-fetching.md): the reviewed catalog with downloads and
+  licenses, and the local cache.
 - [Source-code analysis](source-code-analysis.md): how `ferrolex analyze` finds words
   in source files.
 

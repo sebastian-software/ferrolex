@@ -1,4 +1,4 @@
-# ADR-0007: Verified upstream sources and local dictionary caches
+# ADR-0007: Reviewed dictionaries, own archives, and local caches
 
 - Status: accepted
 - Date: 2026-08-10
@@ -12,21 +12,34 @@ Users still need a low-friction way to obtain dictionaries, and dictionary licen
 (often GPL/LGPL/MPL or custom) must remain explicit and separate from the Apache-2.0
 license of the engine.
 
+Until 0.5.0, ferrolex only downloaded files from the LibreOffice repository on GitHub.
+That repository is not made for downloads: its server repeatedly failed during releases. It
+also offers no single file per language that a person could download and unpack.
+
 ## Decision
 
-Dictionaries are not redistributed by ferrolex. The optional `ferrolex
-dictionary fetch <locale>` command downloads the reviewed upstream `.aff` and
-`.dic` files directly into a caller-selected local cache. Every catalog entry
-pins an immutable upstream revision, paths, source-byte SHA-256 digests,
-SPDX license expression, and the upstream license notice.
+No package of ferrolex contains a dictionary. A reviewed catalog describes the dictionaries
+that ferrolex offers. Every entry pins an immutable upstream revision, paths, SHA-256
+digests of the source bytes, an SPDX license expression, and the license notice.
 
-The installer verifies bytes before its cache write. It never downloads during
-normal checking, compilation, tests, or CI; it follows no redirects and
-performs no background updates. `dictionary install` additionally loads the dictionary
-once to make sure that it works.
+We offer every dictionary of the catalog as a ZIP archive on our own server,
+`assets.ferrolex.dev`, for everyone who wants to download it by hand. An archive contains
+the unchanged `.aff` and `.dic` files, the notices of the authors, the texts of all licenses
+that the expression names, and the origin. For generated dictionaries, it names the project
+that has the source files.
+
+Archives are immutable. Their address contains a part of their digest, the catalog pins
+size and digest, and nothing on the server is replaced or deleted, because released
+versions refer to it.
+
+`ferrolex dictionary fetch <locale>` downloads the upstream files into a cache that the
+caller chooses. The installer verifies bytes before its cache write. It never downloads
+during normal checking, compilation, tests, or CI; it follows no redirects and performs no
+background updates. `dictionary install` additionally loads the dictionary once to make sure
+that it works.
 
 A product that redistributes a dictionary must retain and comply with that locale's
-recorded license notice.
+recorded license notice. This also applies to our archives.
 
 ## Considered options
 
@@ -40,40 +53,46 @@ friction directly against the project's goals.
 Convenient for Rust users, but mixes dictionary licenses into the crate
 graph and fights crates.io size limits permanently.
 
-### Direct verified upstream sources with a local cache (chosen)
+### Only verified upstream sources (chosen first, extended since)
 
-Keeps the engine license-clean without adding a second release pipeline or
-redistributing third-party content. The explicit cache and immutable catalog
-make source provenance inspectable while leaving each consuming product in
-control of its local data and distribution obligations.
+Keeps the engine license-clean without redistributing third-party content. It makes every
+download depend on a server that we do not control, and it offers nothing for manual
+downloads.
 
-### Companion repository with released artifacts (deferred)
+### Own archives in addition to upstream sources (chosen)
 
-Would improve offline bootstrap for products that need a curated artifact
-channel, but would also make ferrolex responsible for hosting, release
-operations, artifact provenance, and redistribution review. No such product
-requirement exists yet.
+Adds a build, an upload, and the duties of redistribution. In return, there is one file per
+language with everything that its license asks for, and the origin stays verifiable because
+the files in the archive have the pinned upstream digests.
+
+### Precompiled dictionaries (rejected)
+
+They would load faster, but tie each file to one version of ferrolex. The archives also work
+with other programs.
 
 ## Consequences
 
+- We redistribute third-party content under its own licenses. Adding or updating a locale
+  requires a review of its source revision, digests, license identity, and all notices that
+  belong into the archive.
 - The catalog is a reviewed source manifest, not a claim that all LibreOffice
   dictionaries share one license.
 - Each install is an explicit network action and needs a caller-supplied cache
   location; normal runtime behavior remains offline and deterministic.
-- Adding or updating a locale requires review of its immutable source revision,
-  digests, license identity, and license notice.
+- Old archives stay on the server, so its storage only grows. All archives of the first
+  catalog together have 33 MB.
 
 ## Validation and review triggers
 
-- Reopen when a consuming product needs ferrolex-maintained precompiled
-  artifacts, offline bootstrap from a shared channel, or a release cadence
-  independent of the CLI. That review must decide whether a companion
-  repository, registry, or CDN can carry the required per-locale provenance and
-  license evidence.
+- A test compares the documented catalog with the one in the code. CI builds new archives
+  and compares them with the pinned digests before they are uploaded.
+- Reopen when a consuming product needs precompiled artifacts or a release cadence
+  independent of the CLI.
 
 ## References
 
 - [Dictionary fetching](../dictionary-fetching.md)
+- [Dictionary archives](../../CONTRIBUTING.md#dictionary-archives)
 - [Compatibility](../compatibility.md)
 - [Dictionary distribution epic](https://github.com/sebastian-software/ferrolex/issues/12)
 - [Compatibility delivery epic](https://github.com/sebastian-software/ferrolex/issues/80)

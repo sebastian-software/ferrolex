@@ -46,6 +46,16 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
         );
         assert_eq!(manifest.aff().sha256_hex().len(), 64);
         assert_eq!(manifest.dic().sha256_hex().len(), 64);
+        let archive = dictionary.archive();
+        assert_eq!(archive.sha256().len(), 64);
+        assert!(archive.bytes() > 0);
+        assert_eq!(
+            archive.url(),
+            format!(
+                "https://assets.ferrolex.dev/dictionaries/{locale}/{}/{locale}.zip",
+                &archive.sha256()[..16]
+            )
+        );
     }
     assert!(find_locale("en_GB").is_none());
     assert!(
@@ -73,7 +83,7 @@ fn catalog_exposes_reviewed_spdx_expressions_for_each_locale() {
     for (locale, expected) in [
         ("en_US", "GPL-2.0-only"),
         ("de_DE", "GPL-2.0-only OR GPL-3.0-only"),
-        ("hu_HU", "MPL-2.0-or-later OR LGPL-3.0-or-later"),
+        ("hu_HU", "MPL-2.0 OR LGPL-3.0-or-later"),
         ("es_ES", "GPL-3.0-or-later OR LGPL-3.0-or-later OR MPL-1.1"),
         ("fr_FR", "MPL-2.0"),
         ("it_IT", "GPL-3.0-only"),

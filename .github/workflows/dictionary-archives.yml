@@ -1,0 +1,61 @@
+name: Dictionary archives
+
+on:
+  pull_request:
+    paths:
+      - "crates/ferrolex-dictionaries/**"
+      - "scripts/*dictionary-archives.mjs"
+      - ".github/workflows/dictionary-archives.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/ferrolex-dictionaries/**"
+      - "scripts/*dictionary-archives.mjs"
+      - ".github/workflows/dictionary-archives.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dictionary-archives-${{ github.ref }}
+
+jobs:
+  archives:
+    name: Build and publish archives
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test the upload script
+        run: node --test scripts/test-publish-dictionary-archives.mjs
+      - name: Find the archives that are not on the server
+        run: |
+          mkdir -p target/archives
+          cargo run --locked --release -p ferrolex-dictionaries --example dictionary_archives -- list > target/archives/list.tsv
+          node scripts/publish-dictionary-archives.mjs missing target/archives/list.tsv > target/archives/missing.txt
+      - name: Build them and compare them with the catalog
+        run: |
+          mapfile -t locales < target/archives/missing.txt
+          if (( ${#locales[@]} > 0 )); then
+            cargo run --locked --release -p ferrolex-dictionaries --example dictionary_archives -- build target/archives "${locales[@]}"
+          fi
+      - name: Upload them
+        if: github.ref == 'refs/heads/main'
+        env:
+          BUNNY_STORAGE_HOSTNAME: ${{ vars.BUNNY_STORAGE_HOSTNAME }}
+          BUNNY_STORAGE_ZONE: ${{ vars.BUNNY_STORAGE_ZONE }}
+          BUNNY_STORAGE_ACCESS_KEY: ${{ secrets.BUNNY_STORAGE_ACCESS_KEY }}
+        run: node scripts/publish-dictionary-archives.mjs upload target/archives/list.tsv target/archives
+      - name: Check the public addresses
+        if: github.ref == 'refs/heads/main'
+        run: node scripts/publish-dictionary-archives.mjs verify target/archives/list.tsv

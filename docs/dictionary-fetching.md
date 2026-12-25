@@ -1,7 +1,12 @@
 # Dictionary fetching
 
-ferrolex contains no dictionaries. It can download reviewed ones from the collection of
-LibreOffice into a directory that you choose:
+ferrolex contains no dictionaries. You can get reviewed ones from the collection of
+LibreOffice in two ways: with the command line or as a ZIP archive from the
+[catalog](#catalog).
+
+## With the command line
+
+ferrolex downloads a dictionary into a directory that you choose:
 
 ```sh
 ferrolex dictionary list
@@ -15,6 +20,20 @@ license, and the address of the license notice.
 
 Nothing is downloaded implicitly. Checking words, tests, and builds work offline.
 
+## As a ZIP archive
+
+Download an archive from the [catalog](#catalog) and unpack it into the directory for
+your dictionaries. The files are then in the same place as after `install`:
+
+```sh
+unzip pl_PL.zip -d .ferrolex-dictionaries
+ferrolex check --hunspell .ferrolex-dictionaries/pl_PL/pl_PL.aff słowami
+```
+
+An archive contains the `.aff` and the `.dic` file exactly as LibreOffice has them, the
+notices of the authors, the license texts, and a short text about the origin. The files also
+work with Hunspell and other programs that read this format.
+
 ## Catalog
 
 All files come from revision
@@ -22,32 +41,32 @@ All files come from revision
 of LibreOffice/dictionaries. A new revision is a reviewed change in a release of
 ferrolex.
 
-| Locale | Language | Affix file in the collection | License | Notice |
+| Locale | Language | Download | License | Notice |
 | --- | --- | --- | --- | --- |
-| `en_US` | English (US) | `en/en_US.aff` | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/en/license.txt) |
-| `de_DE` | German | `de/de_DE_frami.aff` | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/de/README_de_DE_frami.txt) |
-| `hu_HU` | Hungarian | `hu_HU/hu_HU.aff` | `MPL-2.0-or-later OR LGPL-3.0-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/hu_HU/README_hu_HU.txt) |
-| `es_ES` | Spanish | `es/es_ES.aff` | `GPL-3.0-or-later OR LGPL-3.0-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/es/LICENSE.md) |
-| `fr_FR` | French | `fr_FR/dictionaries/fr.aff` | `MPL-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/fr_FR/dictionaries/README_dict_fr.txt) |
-| `it_IT` | Italian | `it_IT/it_IT.aff` | `GPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/it_IT/README_it_IT.txt) |
-| `pt_BR` | Portuguese (Brazil) | `pt_BR/pt_BR.aff` | `LGPL-3.0-only OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/pt_BR/README_pt_BR.txt) |
-| `pt_PT` | Portuguese (Portugal) | `pt_PT/pt_PT.aff` | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/pt_PT/LICENSES.txt) |
-| `nl_NL` | Dutch | `nl_NL/nl_NL.aff` | `BSD-3-Clause OR CC-BY-3.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/nl_NL/LICENSE.txt) |
-| `pl_PL` | Polish | `pl_PL/pl_PL.aff` | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1 OR Apache-2.0 OR CC-BY-4.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/pl_PL/README_pl_PL.txt) |
-| `ru_RU` | Russian | `ru_RU/ru_RU.aff` | `BSD-3-Clause` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ru_RU/README_ru_RU.txt) |
-| `tr_TR` | Turkish | `tr_TR/tr_TR.aff` | `MPL-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/tr_TR/LICENSE) |
-| `ar` | Arabic | `ar/ar.aff` | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ar/COPYING.txt) |
-| `uk_UA` | Ukrainian | `uk_UA/uk_UA.aff` | `MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/uk_UA/README_uk_UA.txt) |
-| `sv_SE` | Swedish | `sv_SE/dictionaries/sv_SE.aff` | `LGPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/sv_SE/LICENSE_sv_SE.txt) |
-| `id_ID` | Indonesian | `id/id_ID.aff` | `LGPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/id/LICENSE-dict) |
-| `hi_IN` | Hindi | `hi_IN/hi_IN.aff` | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/hi_IN/COPYING) |
-| `bn_BD` | Bengali | `bn_BD/bn_BD.aff` | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/bn_BD/COPYING) |
-| `cs_CZ` | Czech | `cs_CZ/cs_CZ.aff` | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/cs_CZ/README_cs.txt) |
-| `el_GR` | Greek | `el_GR/el_GR.aff` | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/el_GR/README_el_GR.txt) |
-| `fa_IR` | Persian | `fa_IR/fa-IR.aff` | `Apache-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/fa_IR/LICENSE) |
-| `ko_KR` | Korean | `ko_KR/ko_KR.aff` | `GPL-3.0-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ko_KR/README_ko_KR.txt) |
-| `ro_RO` | Romanian | `ro/ro_RO.aff` | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ro/README_EN.txt) |
-| `vi_VN` | Vietnamese | `vi/vi_VN.aff` | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/vi/LICENSES-en.txt) |
+| `en_US` | English (US) | [en_US.zip](https://assets.ferrolex.dev/dictionaries/en_US/f99909eb90892203/en_US.zip), 212&nbsp;KB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/en/license.txt) |
+| `de_DE` | German | [de_DE.zip](https://assets.ferrolex.dev/dictionaries/de_DE/8de67f57595dc13f/de_DE.zip), 1.2&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/de/README_de_DE_frami.txt) |
+| `hu_HU` | Hungarian | [hu_HU.zip](https://assets.ferrolex.dev/dictionaries/hu_HU/8b3d8bb8932439f7/hu_HU.zip), 877&nbsp;KB | `MPL-2.0 OR LGPL-3.0-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/hu_HU/README_hu_HU.txt) |
+| `es_ES` | Spanish | [es_ES.zip](https://assets.ferrolex.dev/dictionaries/es_ES/50b2833feb689cf1/es_ES.zip), 272&nbsp;KB | `GPL-3.0-or-later OR LGPL-3.0-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/es/LICENSE.md) |
+| `fr_FR` | French | [fr_FR.zip](https://assets.ferrolex.dev/dictionaries/fr_FR/c3f2671ddfa19e1f/fr_FR.zip), 348&nbsp;KB | `MPL-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/fr_FR/dictionaries/README_dict_fr.txt) |
+| `it_IT` | Italian | [it_IT.zip](https://assets.ferrolex.dev/dictionaries/it_IT/77954552ba54e4fd/it_IT.zip), 384&nbsp;KB | `GPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/it_IT/README_it_IT.txt) |
+| `pt_BR` | Portuguese (Brazil) | [pt_BR.zip](https://assets.ferrolex.dev/dictionaries/pt_BR/bf22892badf2ab68/pt_BR.zip), 1.4&nbsp;MB | `LGPL-3.0-only OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/pt_BR/README_pt_BR.txt) |
+| `pt_PT` | Portuguese (Portugal) | [pt_PT.zip](https://assets.ferrolex.dev/dictionaries/pt_PT/85c236e62493fa65/pt_PT.zip), 257&nbsp;KB | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/pt_PT/LICENSES.txt) |
+| `nl_NL` | Dutch | [nl_NL.zip](https://assets.ferrolex.dev/dictionaries/nl_NL/59bd90b849c1fe00/nl_NL.zip), 840&nbsp;KB | `BSD-3-Clause OR CC-BY-3.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/nl_NL/LICENSE.txt) |
+| `pl_PL` | Polish | [pl_PL.zip](https://assets.ferrolex.dev/dictionaries/pl_PL/1b4f09d4da36f309/pl_PL.zip), 1.3&nbsp;MB | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1 OR Apache-2.0 OR CC-BY-4.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/pl_PL/README_pl_PL.txt) |
+| `ru_RU` | Russian | [ru_RU.zip](https://assets.ferrolex.dev/dictionaries/ru_RU/05b4c32ae006ed89/ru_RU.zip), 604&nbsp;KB | `BSD-3-Clause` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ru_RU/README_ru_RU.txt) |
+| `tr_TR` | Turkish | [tr_TR.zip](https://assets.ferrolex.dev/dictionaries/tr_TR/747751aa5ed3d8e5/tr_TR.zip), 14.6&nbsp;MB | `MPL-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/tr_TR/LICENSE) |
+| `ar` | Arabic | [ar.zip](https://assets.ferrolex.dev/dictionaries/ar/2ea0c6d2decd07bd/ar.zip), 1.6&nbsp;MB | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ar/COPYING.txt) |
+| `uk_UA` | Ukrainian | [uk_UA.zip](https://assets.ferrolex.dev/dictionaries/uk_UA/5b0fe4f8aa4322ef/uk_UA.zip), 1.6&nbsp;MB | `MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/uk_UA/README_uk_UA.txt) |
+| `sv_SE` | Swedish | [sv_SE.zip](https://assets.ferrolex.dev/dictionaries/sv_SE/2dc9f9885a8617c8/sv_SE.zip), 748&nbsp;KB | `LGPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/sv_SE/LICENSE_sv_SE.txt) |
+| `id_ID` | Indonesian | [id_ID.zip](https://assets.ferrolex.dev/dictionaries/id_ID/984eae2833d2c9b0/id_ID.zip), 193&nbsp;KB | `LGPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/id/LICENSE-dict) |
+| `hi_IN` | Hindi | [hi_IN.zip](https://assets.ferrolex.dev/dictionaries/hi_IN/cdeaf31ccdc98ccb/hi_IN.zip), 1.3&nbsp;MB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/hi_IN/COPYING) |
+| `bn_BD` | Bengali | [bn_BD.zip](https://assets.ferrolex.dev/dictionaries/bn_BD/b28638372bed1714/bn_BD.zip), 441&nbsp;KB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/bn_BD/COPYING) |
+| `cs_CZ` | Czech | [cs_CZ.zip](https://assets.ferrolex.dev/dictionaries/cs_CZ/005f2305d964d834/cs_CZ.zip), 1.0&nbsp;MB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/cs_CZ/README_cs.txt) |
+| `el_GR` | Greek | [el_GR.zip](https://assets.ferrolex.dev/dictionaries/el_GR/98140511694725fb/el_GR.zip), 2.2&nbsp;MB | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/el_GR/README_el_GR.txt) |
+| `fa_IR` | Persian | [fa_IR.zip](https://assets.ferrolex.dev/dictionaries/fa_IR/d0c66b071d735b0f/fa_IR.zip), 373&nbsp;KB | `Apache-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/fa_IR/LICENSE) |
+| `ko_KR` | Korean | [ko_KR.zip](https://assets.ferrolex.dev/dictionaries/ko_KR/a3ec9199292e716b/ko_KR.zip), 868&nbsp;KB | `GPL-3.0-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ko_KR/README_ko_KR.txt) |
+| `ro_RO` | Romanian | [ro_RO.zip](https://assets.ferrolex.dev/dictionaries/ro_RO/f6b34c4f70038a92/ro_RO.zip), 621&nbsp;KB | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ro/README_EN.txt) |
+| `vi_VN` | Vietnamese | [vi_VN.zip](https://assets.ferrolex.dev/dictionaries/vi_VN/081187198c36cb33/vi_VN.zip), 25&nbsp;KB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/vi/LICENSES-en.txt) |
 
 The license expressions were reviewed for the exact files. They are no legal advice.
 `OR` means that you can choose one of the licenses. If you pass a dictionary on, you
@@ -69,6 +88,8 @@ These languages are missing for other reasons:
 
 ## Guarantees
 
+For downloads with the command line and the Rust API:
+
 - Only `https://` addresses at the pinned revision are used, and redirects are refused.
 - Every file must have the SHA-256 checksum from the catalog before it is written.
 - A file that is already in the cache and has the right checksum is used without a
@@ -78,6 +99,13 @@ These languages are missing for other reasons:
 - There are no retries, updates, or usage statistics.
 - Connecting may take 10 seconds, the start of the answer 15 seconds, a file 60 seconds,
   and a request 75 seconds in total. After that, the command fails and names the address.
+
+For the archives:
+
+- An address always gives the same file. A new archive gets a new address, and the old one
+  stays available.
+- The catalog has the SHA-256 checksum of every archive. In Rust, use
+  `find_locale("de_DE")` and `archive()`.
 
 ## Rust API
 

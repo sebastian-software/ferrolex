@@ -125,6 +125,29 @@ This needs Java 25 and network access; see
 An intentional difference from Lucene needs a separate change that explains it and
 updates [Compatibility](docs/compatibility.md).
 
+### Dictionary archives
+
+The [catalog](docs/dictionary-fetching.md#catalog) links to one ZIP archive per
+dictionary. After a change to a dictionary, its license, or its notices, pack the archives
+and write their checksums into the catalog:
+
+```sh
+cargo run --release -p ferrolex-dictionaries --example dictionary_archives -- update target/archives
+cargo test --test dictionary_docs
+```
+
+The test prints the rows that have to change in `docs/dictionary-fetching.md`.
+
+Pull requests build all archives that are not on the server yet and compare them with the
+checksums. After the merge, the
+[workflow](.github/workflows/dictionary-archives.yml) uploads them to Bunny Storage. It
+never replaces or deletes a file, because released versions of ferrolex refer to them. The
+upload needs the repository variables `BUNNY_STORAGE_HOSTNAME` and `BUNNY_STORAGE_ZONE` and
+the secret `BUNNY_STORAGE_ACCESS_KEY`.
+
+An archive is not built again once it is on the server. That way, an update of the
+compression library, which can change the bytes, does not matter.
+
 ### Coverage gate
 
 The `Rust coverage` job in the [CI workflow](.github/workflows/ci.yml) runs the
