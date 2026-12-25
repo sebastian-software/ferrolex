@@ -240,6 +240,20 @@ fn normalizes_nfd_lookup_and_keeps_apostrophes_in_prose_words() {
 }
 
 #[test]
+fn keeps_words_with_joiners_together() {
+    let dictionary = WordList::new(["می\u{200c}شود", "এই"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary).build();
+    let source = "می\u{200c}شود এ\u{200c}ই 👩\u{200d}💻 v1\u{200d} می\u{200c}خواهد";
+
+    let analysis = analyzer.check(&Document::new(source));
+    let findings = analysis.findings();
+
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].word(), "می\u{200c}خواهد");
+    assert_eq!(&source[findings[0].range()], findings[0].word());
+}
+
+#[test]
 fn ignores_default_machine_tokens_and_full_regex_matches() {
     let dictionary = WordList::new(["generated", "token"]).expect("test words are valid");
     let analyzer = Analyzer::builder(&dictionary)

@@ -62,22 +62,34 @@ impl Normalization {
     }
 }
 
-/// Returns whether `dictionary` recognizes `word` exactly or after an NFC
-/// fallback.
+/// Returns whether `dictionary` recognizes `word` exactly, in NFC, or without
+/// its invisible joiners.
 ///
-/// The exact lookup remains the fast path. NFC is attempted only after an
-/// exact miss so callers that need canonical-equivalence behavior can share
-/// one explicit policy without changing the [`Dictionary`] trait contract.
+/// The exact lookup remains the fast path. The others are attempted only after
+/// an exact miss so callers that need this behavior can share one explicit
+/// policy without changing the [`Dictionary`] trait contract.
+///
+/// The zero-width joiner and non-joiner (U+200D, U+200C) can be part of the
+/// spelling, as in Persian. In other languages, many texts have them only to
+/// control how letters connect, and dictionaries list the words without them.
 #[must_use]
 pub fn contains_normalized(dictionary: &dyn Dictionary, word: &str) -> bool {
     if dictionary.contains(word) {
         return true;
     }
-    match Normalization::Nfc.normalize(word) {
-        Cow::Borrowed(_) => false,
-        Cow::Owned(normalized) => dictionary.contains(&normalized),
+    let normalized = Normalization::Nfc.normalize(word);
+    if matches!(normalized, Cow::Owned(_)) && dictionary.contains(&normalized) {
+        return true;
     }
+    if !word.contains(JOINERS) {
+        return false;
+    }
+    let joined: String = normalized.replace(JOINERS, "").nfc().collect();
+    !joined.is_empty() && dictionary.contains(&joined)
 }
+
+/// The zero-width non-joiner and joiner.
+const JOINERS: [char; 2] = ['\u{200c}', '\u{200d}'];
 
 /// A structured error encountered while building or updating a plain-word-list
 /// dictionary.
@@ -407,6 +419,17 @@ mod tests {
 
         assert!(super::contains_normalized(&dictionary, "cafe\u{301}"));
         assert!(!super::contains_normalized(&dictionary, "coffee"));
+    }
+
+    #[test]
+    fn contains_normalized_ignores_joiners_that_the_dictionary_does_not_have() {
+        let dictionary = WordList::new(["می\u{200c}شود", "এই"]).expect("test entries are valid");
+
+        assert!(super::contains_normalized(&dictionary, "می\u{200c}شود"));
+        assert!(super::contains_normalized(&dictionary, "এ\u{200c}ই"));
+        // Persian spells this word with the joiner.
+        assert!(!super::contains_normalized(&dictionary, "میشود"));
+        assert!(!super::contains_normalized(&dictionary, "\u{200d}"));
     }
 
     #[test]

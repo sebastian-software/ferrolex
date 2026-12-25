@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use crate::IdentifierSplitConfig;
 use crate::document::Line;
-use crate::identifier::{is_word_character, segments};
+use crate::identifier::{is_joiner, is_word_character, segments};
 
 /// The classification assigned to a complete source token.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -129,7 +129,10 @@ pub(crate) fn classify(token: &str) -> TokenClass {
         .all(|character| character.is_alphabetic() && character.is_uppercase())
     {
         TokenClass::Acronym
-    } else if token.chars().all(is_word_character) {
+    } else if token
+        .chars()
+        .all(|character| is_word_character(character) || is_joiner(character))
+    {
         TokenClass::NaturalWord
     } else {
         TokenClass::Unknown
