@@ -236,6 +236,34 @@ fn check_accepts_stdin_and_reports_its_source() {
 }
 
 #[test]
+fn check_ends_quietly_when_nobody_reads_the_findings() {
+    let directory = temporary_directory("check-closed-output");
+    fs::write(directory.join("words.txt"), "correct\n").expect("dictionary fixture is written");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ferrolex"))
+        .current_dir(&directory)
+        .args(["check", "--dictionary", "words.txt", "--file", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("CLI binary starts");
+    drop(child.stdout.take());
+    child
+        .stdin
+        .take()
+        .expect("stdin is piped")
+        .write_all(b"mispelt\n")
+        .expect("stdin fixture is written");
+    let output = child.wait_with_output().expect("CLI binary exits");
+
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+
+    fs::remove_dir_all(directory).expect("temporary fixture is removed");
+}
+
+#[test]
 fn check_reuses_one_dictionary_for_multiple_files() {
     let directory = temporary_directory("check-multiple-files");
     fs::write(directory.join("words.txt"), "correct\n").expect("dictionary fixture is written");

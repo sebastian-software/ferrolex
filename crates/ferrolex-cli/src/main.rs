@@ -74,6 +74,10 @@ static TEMPORARY_FILE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 fn main() -> ExitCode {
     match run(env::args()) {
         Ok(outcome) => outcome.exit_code(),
+        // The reader has seen enough, for example `head`: no reason to complain.
+        Err(CliError::WriteOutput(source)) if source.kind() == io::ErrorKind::BrokenPipe => {
+            ExitCode::from(RUNTIME_ERROR_EXIT_CODE)
+        }
         Err(error) => {
             eprintln!("error: {error}");
             if error.is_usage() {

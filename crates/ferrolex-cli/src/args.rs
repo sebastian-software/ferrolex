@@ -783,6 +783,7 @@ pub(crate) enum CliError {
     },
     DictionaryManifest(DictionaryManifestError),
     FetchDictionary(DictionaryFetchError),
+    WriteOutput(io::Error),
 }
 
 impl CliError {
@@ -914,6 +915,9 @@ impl fmt::Display for CliError {
             Self::FetchDictionary(source) => {
                 write!(formatter, "could not fetch dictionary: {source}")
             }
+            Self::WriteOutput(source) => {
+                write!(formatter, "could not write the output: {source}")
+            }
         }
     }
 }
@@ -926,7 +930,8 @@ impl Error for CliError {
             | Self::ReadInput { source, .. }
             | Self::WriteArtifact { source, .. }
             | Self::WriteUserDictionary { source, .. }
-            | Self::ReadProjectConfig { source, .. } => Some(source),
+            | Self::ReadProjectConfig { source, .. }
+            | Self::WriteOutput(source) => Some(source),
             Self::WalkInput(source) => Some(source),
             Self::InvalidGlob { source, .. } => Some(source),
             Self::CompileDictionary(source) => Some(source),

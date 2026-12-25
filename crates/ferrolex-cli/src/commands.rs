@@ -528,17 +528,42 @@ pub(crate) fn check_word(checker: &Checker, word: &str, output_format: OutputFor
     }
 }
 
+/// Writes findings to the standard output. There can be many of them, so they are
+/// collected and written together, at the latest after each file.
+struct Report {
+    output: io::BufWriter<io::StdoutLock<'static>>,
+    format: OutputFormat,
+}
+
+impl Report {
+    fn new(format: OutputFormat) -> Self {
+        Self {
+            output: io::BufWriter::new(io::stdout().lock()),
+            format,
+        }
+    }
+
+    fn write(&mut self, line: impl fmt::Display) -> Result<(), CliError> {
+        writeln!(self.output, "{line}").map_err(CliError::WriteOutput)
+    }
+
+    fn flush(&mut self) -> Result<(), CliError> {
+        self.output.flush().map_err(CliError::WriteOutput)
+    }
+}
+
 pub(crate) fn check_inputs(
     checker: &Checker,
     inputs: &[CheckInput],
     output_format: OutputFormat,
 ) -> Result<RunOutcome, CliError> {
     let mut outcome = RunOutcome::Success;
+    let mut report = Report::new(output_format);
 
     for input in inputs {
         let input_outcome = match input {
-            CheckInput::File(path) => check_file(checker, path, output_format)?,
-            CheckInput::Stdin => check_stdin(checker, output_format)?,
+            CheckInput::File(path) => check_file(checker, path, &mut report)?,
+            CheckInput::Stdin => check_stdin(checker, &mut report)?,
         };
         if input_outcome == RunOutcome::Misspelled {
             outcome = RunOutcome::Misspelled;
@@ -548,22 +573,15 @@ pub(crate) fn check_inputs(
     Ok(outcome)
 }
 
-pub(crate) fn check_file(
-    checker: &Checker,
-    path: &Path,
-    output_format: OutputFormat,
-) -> Result<RunOutcome, CliError> {
+fn check_file(checker: &Checker, path: &Path, report: &mut Report) -> Result<RunOutcome, CliError> {
     let text = fs::read_to_string(path).map_err(|source| CliError::ReadInput {
         path: path.to_path_buf(),
         source,
     })?;
-    Ok(check_source(checker, path, &text, output_format))
+    check_source(checker, path, &text, report)
 }
 
-pub(crate) fn check_stdin(
-    checker: &Checker,
-    output_format: OutputFormat,
-) -> Result<RunOutcome, CliError> {
+fn check_stdin(checker: &Checker, report: &mut Report) -> Result<RunOutcome, CliError> {
     let path = Path::new("-");
     let mut text = String::new();
     io::stdin()
@@ -572,36 +590,45 @@ pub(crate) fn check_stdin(
             path: path.to_path_buf(),
             source,
         })?;
-    Ok(check_source(checker, path, &text, output_format))
+    check_source(checker, path, &text, report)
 }
 
-pub(crate) fn check_source(
+fn check_source(
     checker: &Checker,
     path: &Path,
     text: &str,
-    output_format: OutputFormat,
-) -> RunOutcome {
+    report: &mut Report,
+) -> Result<RunOutcome, CliError> {
     let mut misspelled = false;
 
     let line_index = LineIndex::new(text);
     for issue in check_text(checker, text) {
-        print_finding(
-            "check",
-            output_format,
-            path,
-            text,
-            &line_index,
-            issue.range().start,
-            issue.word(),
-        );
+        let word = issue.word();
+        let (line, column) = line_index.line_and_column(text, issue.range().start);
+        match report.format {
+            OutputFormat::Text => {
+                let path = path.display();
+                report.write(format_args!("{path}:{line}:{column}: misspelled: {word}"))?;
+            }
+            OutputFormat::Json => report.write(json!({
+                "type": "finding",
+                "kind": "spelling",
+                "command": "check",
+                "path": path.display().to_string(),
+                "line": line,
+                "column": column,
+                "word": word,
+            }))?,
+        }
         misspelled = true;
     }
+    report.flush()?;
 
-    if misspelled {
+    Ok(if misspelled {
         RunOutcome::Misspelled
     } else {
         RunOutcome::Success
-    }
+    })
 }
 
 fn load_project_config(command: &AnalyzeCommand) -> Result<Option<ProjectConfig>, CliError> {
@@ -673,6 +700,7 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
         .suggest
         .then(|| AnalysisSuggestionEngine::new(&dictionary));
     let mut has_diagnostic = false;
+    let mut report = Report::new(command.output_format);
     for path in paths {
         let Some(source) = read_analysis_source(&path)? else {
             continue;
@@ -686,26 +714,19 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
         );
         let analysis = analyzer.check(&document);
         for finding in analysis.findings() {
-            print_analysis_finding(
-                command.output_format,
-                &path,
-                &source,
-                &line_index,
-                finding,
-                suggestion_engine.as_mut(),
-            );
+            let position = line_index.line_and_column(&source, finding.range().start);
+            let suggestions = suggestion_engine
+                .as_mut()
+                .map_or_else(Vec::new, |engine| engine.suggestions(finding));
+            report_analysis_finding(&mut report, &path, position, finding, &suggestions)?;
             has_diagnostic = true;
         }
         for diagnostic in analysis.directive_diagnostics() {
-            print_directive_diagnostic(
-                command.output_format,
-                &path,
-                &source,
-                &line_index,
-                diagnostic,
-            );
+            let position = line_index.line_and_column(&source, diagnostic.range().start);
+            report_directive_diagnostic(&mut report, &path, position, diagnostic)?;
             has_diagnostic = true;
         }
+        report.flush()?;
     }
     Ok(if has_diagnostic {
         RunOutcome::Misspelled
@@ -714,21 +735,19 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
     })
 }
 
-pub(crate) fn print_directive_diagnostic(
-    output_format: OutputFormat,
+fn report_directive_diagnostic(
+    report: &mut Report,
     path: &Path,
-    source: &str,
-    line_index: &LineIndex,
+    (line, column): (usize, usize),
     diagnostic: &ferrolex_code::DirectiveDiagnostic,
-) {
-    let (line, column) = line_index.line_and_column(source, diagnostic.range().start);
-    match output_format {
-        OutputFormat::Text => println!(
+) -> Result<(), CliError> {
+    match report.format {
+        OutputFormat::Text => report.write(format_args!(
             "{}:{line}:{column}: malformed directive: {:?}",
             path.display(),
             diagnostic.problem()
-        ),
-        OutputFormat::Json => print_json(json!({
+        )),
+        OutputFormat::Json => report.write(json!({
             "type": "finding",
             "kind": "directive",
             "command": "analyze",
@@ -850,47 +869,35 @@ fn invalid_glob(pattern: &str, source: PatternError) -> CliError {
     }
 }
 
-pub(crate) fn print_analysis_finding(
-    output_format: OutputFormat,
+fn report_analysis_finding(
+    report: &mut Report,
     path: &Path,
-    source: &str,
-    line_index: &LineIndex,
+    (line, column): (usize, usize),
     finding: &ferrolex_code::Finding<'_>,
-    suggestion_engine: Option<&mut AnalysisSuggestionEngine<'_, Checker>>,
-) {
-    let (line, column) = line_index.line_and_column(source, finding.range().start);
-    let suggestions = suggestion_engine.map_or_else(Vec::new, |engine| engine.suggestions(finding));
-
-    match output_format {
+    suggestions: &[String],
+) -> Result<(), CliError> {
+    let word = finding.word();
+    match report.format {
         OutputFormat::Text => {
-            print_finding(
-                "analyze",
-                OutputFormat::Text,
-                path,
-                source,
-                line_index,
-                finding.range().start,
-                finding.word(),
-            );
+            let path = path.display();
+            report.write(format_args!("{path}:{line}:{column}: misspelled: {word}"))?;
             for replacement in suggestions {
-                println!(
-                    "{}:{line}:{column}: suggestion: {replacement}",
-                    path.display()
-                );
+                report.write(format_args!(
+                    "{path}:{line}:{column}: suggestion: {replacement}"
+                ))?;
             }
+            Ok(())
         }
-        OutputFormat::Json => {
-            print_json(json!({
-                "type": "finding",
-                "kind": "spelling",
-                "command": "analyze",
-                "path": path.display().to_string(),
-                "line": line,
-                "column": column,
-                "word": finding.word(),
-                "suggestions": suggestions,
-            }));
-        }
+        OutputFormat::Json => report.write(json!({
+            "type": "finding",
+            "kind": "spelling",
+            "command": "analyze",
+            "path": path.display().to_string(),
+            "line": line,
+            "column": column,
+            "word": word,
+            "suggestions": suggestions,
+        })),
     }
 }
 
@@ -1069,32 +1076,6 @@ pub(crate) fn read_compiled_artifact(path: &Path) -> Result<Vec<u8>, CliError> {
         path: path.to_path_buf(),
         source,
     })
-}
-
-pub(crate) fn print_finding(
-    command: &str,
-    output_format: OutputFormat,
-    path: &Path,
-    source: &str,
-    line_index: &LineIndex,
-    byte_offset: usize,
-    word: &str,
-) {
-    let (line, column) = line_index.line_and_column(source, byte_offset);
-    match output_format {
-        OutputFormat::Text => {
-            println!("{}:{line}:{column}: misspelled: {word}", path.display());
-        }
-        OutputFormat::Json => print_json(json!({
-            "type": "finding",
-            "kind": "spelling",
-            "command": command,
-            "path": path.display().to_string(),
-            "line": line,
-            "column": column,
-            "word": word,
-        })),
-    }
 }
 
 pub(crate) fn print_json(value: impl fmt::Display) {
