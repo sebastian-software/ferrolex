@@ -12,6 +12,8 @@ use std::str::Chars;
 
 use rustc_hash::FxHashMap;
 
+use crate::timeout::{Checked, TimeLimit, spend};
+
 /// Why a pattern could not be parsed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PatternError(pub(crate) String);
@@ -70,6 +72,11 @@ impl CharClass {
         self
     }
 
+    /// How many characters or ranges are listed, at least 1.
+    pub(crate) fn size(&self) -> usize {
+        1 + self.ranges.len() + self.nested.iter().map(Self::size).sum::<usize>()
+    }
+
     pub(crate) fn contains(&self, c: char) -> bool {
         let listed = self
             .ranges
@@ -83,13 +90,14 @@ impl CharClass {
 impl Pattern {
     /// Whether the pattern matches the whole text, which must not be longer than
     /// [`MAX_TEXT_LENGTH`].
-    pub(crate) fn matches(&self, text: &[char]) -> bool {
+    pub(crate) fn matches(&self, text: &[char], time_limit: Option<&TimeLimit>) -> Checked<bool> {
         debug_assert!(text.len() <= MAX_TEXT_LENGTH);
         let mut search = Search {
             text,
+            time_limit,
             reached: FxHashMap::default(),
         };
-        search.step(self, 1) >> text.len() & 1 != 0
+        Ok(search.step(self, 1)? >> text.len() & 1 != 0)
     }
 
     /// The character classes of a pattern that is a plain sequence of characters.
@@ -118,6 +126,10 @@ impl Pattern {
     }
 }
 
+/// The work of finding out where a repetition or a look-around leads if that is known, see
+/// [`TimeLimit::spend`].
+const REACHED_WORK: usize = 5;
+
 /// Longer texts have more positions than fit into [`Positions`].
 pub(crate) const MAX_TEXT_LENGTH: usize = Positions::BITS as usize - 1;
 
@@ -135,6 +147,7 @@ fn each(mut positions: Positions) -> impl Iterator<Item = usize> {
 /// One match of a pattern.
 struct Search<'t> {
     text: &'t [char],
+    time_limit: Option<&'t TimeLimit>,
     /// The positions that a repetition or a look-around reaches from one position.
     /// They are needed several times if such patterns are nested.
     reached: FxHashMap<(*const Pattern, usize), Positions>,
@@ -142,51 +155,61 @@ struct Search<'t> {
 
 impl Search<'_> {
     /// All positions that the pattern reaches from the given ones.
-    fn step(&mut self, pattern: &Pattern, from: Positions) -> Positions {
-        match pattern {
-            Pattern::Class(class) => each(from)
-                .filter(|&start| self.text.get(start).is_some_and(|&c| class.contains(c)))
-                .fold(0, |to, start| to | 1 << (start + 1)),
+    fn step(&mut self, pattern: &Pattern, from: Positions) -> Checked<Positions> {
+        Ok(match pattern {
+            Pattern::Class(class) => {
+                spend(self.time_limit, from.count_ones() as usize * class.size())?;
+                each(from)
+                    .filter(|&start| self.text.get(start).is_some_and(|&c| class.contains(c)))
+                    .fold(0, |to, start| to | 1 << (start + 1))
+            }
             Pattern::Concat(parts) => parts
                 .iter()
-                .fold(from, |positions, part| self.step(part, positions)),
+                .try_fold(from, |positions, part| self.step(part, positions))?,
             Pattern::Union(options) => options
                 .iter()
-                .fold(0, |to, option| to | self.step(option, from)),
+                .try_fold(0, |to, option| Ok(to | self.step(option, from)?))?,
             Pattern::Repeat { .. } | Pattern::Look { .. } => {
-                each(from).fold(0, |to, start| to | self.reached_from(pattern, start))
+                each(from).try_fold(0, |to, start| Ok(to | self.reached_from(pattern, start)?))?
             }
-            Pattern::Possessive { class, min, max } => each(from)
-                .filter_map(|start| {
-                    let length = self.text[start..]
-                        .iter()
-                        .take(max.unwrap_or(usize::MAX))
-                        .take_while(|&&c| class.contains(c))
-                        .count();
-                    (length >= *min).then_some(start + length)
-                })
-                .fold(0, |to, end| to | 1 << end),
+            Pattern::Possessive { class, min, max } => {
+                let work = from.count_ones() as usize * self.text.len() * class.size();
+                spend(self.time_limit, work)?;
+                each(from)
+                    .filter_map(|start| {
+                        let length = self.text[start..]
+                            .iter()
+                            .take(max.unwrap_or(usize::MAX))
+                            .take_while(|&&c| class.contains(c))
+                            .count();
+                        (length >= *min).then_some(start + length)
+                    })
+                    .fold(0, |to, end| to | 1 << end)
+            }
             Pattern::Start => from & 1,
             Pattern::End => from & 1 << self.text.len(),
-        }
+        })
     }
 
-    fn reached_from(&mut self, pattern: &Pattern, start: usize) -> Positions {
+    fn reached_from(&mut self, pattern: &Pattern, start: usize) -> Checked<Positions> {
+        spend(self.time_limit, REACHED_WORK)?;
         let key = (ptr::from_ref(pattern), start);
         if let Some(&reached) = self.reached.get(&key) {
-            return reached;
+            return Ok(reached);
         }
         let reached = match pattern {
-            Pattern::Repeat { pattern, min, max } => self.repeat(pattern, *min, *max, 1 << start),
+            Pattern::Repeat { pattern, min, max } => {
+                self.repeat(pattern, *min, *max, 1 << start)?
+            }
             Pattern::Look {
                 pattern,
                 behind,
                 negative,
-            } if self.is_around(pattern, start, *behind) != *negative => 1 << start,
+            } if self.is_around(pattern, start, *behind)? != *negative => 1 << start,
             _ => 0,
         };
         self.reached.insert(key, reached);
-        reached
+        Ok(reached)
     }
 
     fn repeat(
@@ -195,31 +218,35 @@ impl Search<'_> {
         min: usize,
         max: Option<usize>,
         from: Positions,
-    ) -> Positions {
+    ) -> Checked<Positions> {
         let mut current = from;
-        // Positions never move back, so more rounds than there are positions do not
-        // change anything.
-        for _ in 0..min.min(self.text.len() + 2) {
-            current = self.step(pattern, current);
+        for _ in 0..min {
+            let next = self.step(pattern, current)?;
+            // Positions never move back, so this happens before there are more rounds than
+            // positions.
+            if next == current {
+                break;
+            }
+            current = next;
         }
         let mut reached = current;
         let mut rounds = 0;
         while current != 0 && max.is_none_or(|max| rounds < max - min) {
             // Positions that were reached earlier cannot lead to anything new.
-            current = self.step(pattern, current) & !reached;
+            current = self.step(pattern, current)? & !reached;
             reached |= current;
             rounds += 1;
         }
-        reached
+        Ok(reached)
     }
 
-    fn is_around(&mut self, pattern: &Pattern, position: usize, behind: bool) -> bool {
-        if behind {
+    fn is_around(&mut self, pattern: &Pattern, position: usize, behind: bool) -> Checked<bool> {
+        Ok(if behind {
             let until_here = Positions::MAX >> (MAX_TEXT_LENGTH - position);
-            self.step(pattern, until_here) >> position & 1 != 0
+            self.step(pattern, until_here)? >> position & 1 != 0
         } else {
-            self.step(pattern, 1 << position) != 0
-        }
+            self.step(pattern, 1 << position)? != 0
+        })
     }
 }
 
@@ -674,7 +701,7 @@ mod tests {
 
     fn matches(pattern: Result<Pattern, PatternError>, text: &str) -> bool {
         let text: Vec<char> = text.chars().collect();
-        pattern.unwrap().matches(&text)
+        pattern.unwrap().matches(&text, None).unwrap()
     }
 
     #[test]

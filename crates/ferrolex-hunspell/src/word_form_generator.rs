@@ -223,7 +223,7 @@ impl<'d> WordFormGenerator<'d> {
         if self
             .dictionary
             .condition(affix)
-            .is_some_and(|condition| !condition.accepts_stem(stripped))
+            .is_some_and(|condition| condition.accepts_stem(stripped, None) == Ok(false))
         {
             return None;
         }

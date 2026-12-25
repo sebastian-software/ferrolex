@@ -22,6 +22,7 @@
 use std::collections::BTreeMap;
 
 use crate::MAX_GROWTH;
+use crate::word_storage::common_prefix;
 
 /// Replaces the longest matching key at every position.
 #[derive(Debug)]
@@ -63,35 +64,39 @@ impl ConvTable {
 
     /// Returns nothing if the text would grow by more than [`MAX_GROWTH`].
     pub(crate) fn apply_mappings(&self, text: &[char]) -> Option<Vec<char>> {
+        let max_length = text.len() + MAX_GROWTH;
         let mut result = Vec::with_capacity(text.len());
         let mut position = 0;
         while position < text.len() {
-            if let Some(mapping) = self.longest_match(&text[position..]) {
-                result.extend_from_slice(&mapping.value);
-                position += mapping.key.len();
-            } else {
-                result.push(text[position]);
-                position += 1;
-            }
-            if result.len() > text.len() + MAX_GROWTH {
+            let (added, length) = match self.longest_match(&text[position..]) {
+                Some(mapping) => (&*mapping.value, mapping.key.len()),
+                None => (&text[position..=position], 1),
+            };
+            if result.len() + added.len() > max_length {
                 return None;
             }
+            result.extend_from_slice(added);
+            position += length;
         }
         Some(result)
     }
 
-    fn longest_match(&self, text: &[char]) -> Option<&Mapping> {
-        // All prefixes of the text sort at or before the text itself, the longest
-        // one last.
-        let first = *text.first()?;
-        let end = self
-            .mappings
-            .partition_point(|mapping| *mapping.key <= *text);
-        self.mappings[..end]
-            .iter()
-            .rev()
-            .take_while(|mapping| mapping.key.first() == Some(&first))
-            .find(|mapping| text.starts_with(&mapping.key))
+    fn longest_match(&self, mut text: &[char]) -> Option<&Mapping> {
+        while !text.is_empty() {
+            // All keys that the text starts with sort at or before the text itself, the
+            // longest one last.
+            let end = self
+                .mappings
+                .partition_point(|mapping| *mapping.key <= *text);
+            let last = self.mappings[..end].last()?;
+            let common = common_prefix(&last.key, text);
+            if common == last.key.len() {
+                return Some(last);
+            }
+            // Keys that have more in common with the text would sort after this one.
+            text = &text[..common];
+        }
+        None
     }
 
     /// Whether a key ends with `c`.
@@ -121,6 +126,9 @@ mod tests {
         assert_eq!(convert(&mappings, "abcd"), "xd");
         assert_eq!(convert(&mappings, "abcdeac"), "yb");
         assert_eq!(convert(&mappings, "zcz"), "zz");
+        // "abd" sorts between the longest key and the text.
+        let mappings = [("ab", "x"), ("abce", "y"), ("abd", "z")];
+        assert_eq!(convert(&mappings, "abdabcfabcea"), "zxcfya");
     }
 
     #[test]

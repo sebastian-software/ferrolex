@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rustc_hash::FxHashMap;
 
-use self::affix_file::Aliases;
+use self::affix_file::{AliasIndex, Aliases};
 use self::entries::Entries;
 use self::lines::{Lines, first_word};
 use crate::affix_condition::{ALWAYS_TRUE_KEY, AffixCondition, AffixKind};
@@ -51,9 +51,10 @@ const BOM_UTF8: &[u8] = b"\xef\xbb\xbf";
 /// The error for entries and affixes that exceed [`crate::MAX_GROWTH`].
 const TOO_LONG: &str = "'ICONV' makes the text too long";
 
-/// How many bytes of aliases with pronunciations the entries can refer to. Every
-/// reference adds rules for its word, so that a small hostile file could fill the memory.
-const MAX_PRONUNCIATION_ALIASES_SIZE: usize = 1_000_000;
+/// How much memory the rules from `ph:` fields can need, in characters. Every field adds
+/// rules with a copy of its word, and entries can share the fields of an alias, so that a
+/// small hostile file could fill the memory.
+const MAX_PHONETIC_RULES_SIZE: usize = 10_000_000;
 
 /// Options for loading a Hunspell dictionary.
 ///
@@ -101,13 +102,13 @@ struct Loader {
     aliases: Aliases,
     morph_aliases: Aliases,
     /// The known flags of affixes that are written as an alias.
-    continuation_classes: FxHashMap<(AffixKind, FlagParsing, String), FlagSetId>,
+    continuation_classes: FxHashMap<(AffixKind, FlagParsing, AliasIndex), FlagSetId>,
     condition_ids: HashMap<String, u16>,
     strip_ids: HashMap<String, u16>,
     flags: FlagEnumerator,
     has_custom_morph_data: bool,
-    /// How many bytes of aliases with pronunciations the entries refer to.
-    pronunciation_aliases_size: usize,
+    /// How much memory the rules from `ph:` fields need, in characters.
+    phonetic_rules_size: usize,
     prefixes: AffixRules,
     suffixes: AffixRules,
     conditions: Vec<AffixCondition>,
@@ -141,7 +142,7 @@ pub(crate) fn load(
         strip_ids: HashMap::from([(String::new(), 0)]),
         flags: FlagEnumerator::new(),
         has_custom_morph_data: false,
-        pronunciation_aliases_size: 0,
+        phonetic_rules_size: 0,
         prefixes: AffixRules::default(),
         suffixes: AffixRules::default(),
         conditions: vec![AffixCondition::AlwaysTrue],

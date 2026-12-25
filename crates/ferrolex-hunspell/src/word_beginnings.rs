@@ -1,7 +1,8 @@
 //! Quick rejection of texts that no word starts with.
 
-use crate::affix_trie::{AffixGroup, AffixNode};
+use crate::affix_trie::AffixNode;
 use crate::dictionary::{AffixId, Dictionary};
+use crate::timeout::{Checked, TimeLimit, spend};
 use crate::word_storage::WordHash;
 
 /// Knows how the accepted words can begin, so that the search for corrections can
@@ -54,32 +55,35 @@ impl WordBeginnings {
     }
 
     /// Whether an accepted word can start with the text.
-    pub(crate) fn might_start_with(&self, dictionary: &Dictionary, text: &[char]) -> bool {
-        if self.might_be_stem(text) {
-            return true;
+    pub(crate) fn might_start_with(
+        &self,
+        dictionary: &Dictionary,
+        text: &[char],
+        time_limit: Option<&TimeLimit>,
+    ) -> Checked<bool> {
+        if self.might_be_stem(text, time_limit)? {
+            return Ok(true);
         }
         let trie = &dictionary.prefixes;
         let mut node = AffixNode::ROOT;
         let mut rest = text;
         loop {
-            let has_stem = |group: AffixGroup<'_>| {
-                group.strips.iter().any(|&strip| {
-                    // A suffix can begin within the restored text.
-                    match dictionary.strip_text(strip) {
-                        [] => self.might_be_stem(rest),
-                        strip => self.might_be_stem(&[strip, rest].concat()),
-                    }
-                })
-            };
-            if trie.group(node).is_some_and(has_stem) {
-                return true;
+            for &strip in trie.group(node).map_or(&[][..], |group| group.strips) {
+                // A suffix can begin within the restored text.
+                let might_be_stem = match dictionary.strip_text(strip) {
+                    [] => self.might_be_stem(rest, time_limit)?,
+                    strip => self.might_be_stem(&[strip, rest].concat(), time_limit)?,
+                };
+                if might_be_stem {
+                    return Ok(true);
+                }
             }
             let Some((&c, after)) = rest.split_first() else {
                 // The text is the beginning of a prefix.
-                return true;
+                return Ok(true);
             };
             let Some(next) = trie.next(node, c) else {
-                return false;
+                return Ok(false);
             };
             node = next;
             rest = after;
@@ -88,7 +92,8 @@ impl WordBeginnings {
 
     /// Whether the text can be the beginning of a dictionary entry, followed by the
     /// beginning of a suffix.
-    fn might_be_stem(&self, text: &[char]) -> bool {
+    fn might_be_stem(&self, text: &[char], time_limit: Option<&TimeLimit>) -> Checked<bool> {
+        spend(time_limit, text.len())?;
         let mut hash = WordHash::default();
         let entry_length = text
             .iter()
@@ -98,15 +103,22 @@ impl WordBeginnings {
             })
             .unwrap_or(text.len());
         if entry_length == text.len() {
-            return true;
+            return Ok(true);
         }
-        self.endings(text).any(|(start, suffix)| {
-            start <= entry_length && self.suffixes.might_contain(suffix)
-                || self.outer_suffixes.might_contain(suffix)
-                    && self.endings(&text[..start]).any(|(start, suffix)| {
-                        start <= entry_length && self.suffixes.might_contain(suffix)
-                    })
-        })
+        let is_suffix =
+            |(start, suffix)| start <= entry_length && self.suffixes.might_contain(suffix);
+        for (start, suffix) in self.endings(text) {
+            if is_suffix((start, suffix)) {
+                return Ok(true);
+            }
+            if self.outer_suffixes.might_contain(suffix) {
+                spend(time_limit, start.min(self.max_suffix_length))?;
+                if self.endings(&text[..start]).any(is_suffix) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// The hashes of the last characters of the text, as many as suffixes can have,
@@ -182,12 +194,21 @@ mod tests {
         for word in ["kaufen", "kaufest", "unveraufen", "unveraufest", "ab"] {
             let word: Vec<char> = word.chars().collect();
             for length in 0..=word.len() {
-                assert!(beginnings.might_start_with(&dictionary, &word[..length]));
+                assert!(
+                    beginnings
+                        .might_start_with(&dictionary, &word[..length], None)
+                        .unwrap()
+                );
             }
         }
         for text in ["x", "kx", "ux", "kaufx", "unverkx", "abc"] {
             let text: Vec<char> = text.chars().collect();
-            assert!(!beginnings.might_start_with(&dictionary, &text), "{text:?}");
+            assert!(
+                !beginnings
+                    .might_start_with(&dictionary, &text, None)
+                    .unwrap(),
+                "{text:?}"
+            );
         }
     }
 
@@ -198,10 +219,18 @@ mod tests {
         let beginnings = beginnings.unwrap();
         let word: Vec<char> = "willinkly".chars().collect();
         for length in 0..=word.len() {
-            assert!(beginnings.might_start_with(&dictionary, &word[..length]));
+            assert!(
+                beginnings
+                    .might_start_with(&dictionary, &word[..length], None)
+                    .unwrap()
+            );
         }
         let text: Vec<char> = "willklyi".chars().collect();
-        assert!(!beginnings.might_start_with(&dictionary, &text));
+        assert!(
+            !beginnings
+                .might_start_with(&dictionary, &text, None)
+                .unwrap()
+        );
     }
 
     #[test]
@@ -215,7 +244,8 @@ mod tests {
                 beginnings
                     .as_ref()
                     .unwrap()
-                    .might_start_with(&dictionary, &word[..length])
+                    .might_start_with(&dictionary, &word[..length], None)
+                    .unwrap()
             );
         }
     }

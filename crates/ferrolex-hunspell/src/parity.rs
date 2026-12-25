@@ -137,7 +137,7 @@ fn matches_conditions_like_lucene() {
         report.compare(&subject, &line[3], status);
         if let (Ok(condition), "ok") = (compiled, line[3].as_str()) {
             for case in line[4..].chunks(2) {
-                let accepted = condition.accepts_stem(&to_chars(&case[0]));
+                let accepted = condition.accepts_stem(&to_chars(&case[0]), None).unwrap();
                 let actual = u8::from(accepted).to_string();
                 report.compare(&format!("{subject} on {:?}", case[0]), &case[1], &actual);
             }

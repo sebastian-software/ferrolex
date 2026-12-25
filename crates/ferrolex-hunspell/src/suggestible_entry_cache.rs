@@ -21,11 +21,17 @@
 
 use std::convert::Infallible;
 
+use crate::MAX_GROWTH;
 use crate::char_set::CharSet;
 use crate::chars::is_upper;
 use crate::dictionary::Dictionary;
+use crate::generating_suggester::MAX_ROOT_LENGTH_DIFF;
+use crate::suggester::MAX_WORD_LENGTH;
 use crate::word_case::WordCase;
 use crate::word_storage::Forms;
+
+/// Longer entries are never similar to a word that gets suggestions.
+const MAX_LENGTH: usize = MAX_WORD_LENGTH + MAX_GROWTH + MAX_ROOT_LENGTH_DIFF;
 
 /// A cache for more efficient iteration over the entries of the word storage that
 /// can be used for suggestions. The words are stored in plain contiguous arrays
@@ -67,7 +73,7 @@ impl SuggestibleEntryCache {
         let mut sections: Vec<Section> = Vec::new();
         let Ok(()) = dictionary
             .words
-            .process_words(1, usize::MAX, true, |entry| {
+            .process_words(1, MAX_LENGTH, true, |entry| {
                 let length = entry.root.len();
                 if sections.len() <= length {
                     sections.resize_with(length + 1, Section::default);

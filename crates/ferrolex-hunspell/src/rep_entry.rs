@@ -51,6 +51,12 @@ impl RepEntry {
         }
     }
 
+    /// How much memory the rule needs, measured in characters.
+    pub(crate) fn size(&self) -> usize {
+        let chars = self.pattern.len() + self.replacement.len();
+        chars + size_of::<Self>() / size_of::<char>()
+    }
+
     pub(crate) fn is_middle(&self) -> bool {
         !self.must_start && !self.must_end
     }

@@ -20,12 +20,12 @@
 //! Reading of dictionary files.
 
 use std::collections::hash_map::Entry;
-use std::ptr;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::affix_file::{AliasIndex, Aliases};
 use super::lines::Lines;
-use super::{Loaded, Loader, MAX_PRONUNCIATION_ALIASES_SIZE, TOO_LONG};
+use super::{Loaded, Loader, MAX_PHONETIC_RULES_SIZE, TOO_LONG};
 use crate::MAX_GROWTH;
 use crate::chars::{is_letter, is_whitespace, strip, to_chars, trim};
 use crate::dictionary::Dictionary;
@@ -90,6 +90,44 @@ impl Entries {
     }
 }
 
+/// The flags or the morphological data of an entry. Many entries can share an alias with
+/// much data.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum Source<'e> {
+    Text(&'e str),
+    Alias(AliasIndex),
+}
+
+impl<'e> Source<'e> {
+    fn of_flags(aliases: &Aliases, flags: &'e str) -> Result<Self, String> {
+        let flags = strip(flags);
+        if aliases.is_empty() || flags.is_empty() {
+            return Ok(Self::Text(flags));
+        }
+        aliases.index(flags).map(Self::Alias)
+    }
+
+    fn of_morph_data(aliases: &Aliases, data: &'e str) -> Result<Self, String> {
+        if aliases.is_empty() {
+            return Ok(Self::Text(data));
+        }
+        match aliases.find(trim(data)) {
+            Some(alias) => alias.map(Self::Alias),
+            None => Ok(Self::Text(data)),
+        }
+    }
+
+    fn resolve<'t>(self, aliases: &'t Aliases) -> &'t str
+    where
+        'e: 't,
+    {
+        match self {
+            Self::Text(text) => text,
+            Self::Alias(alias) => aliases.get(alias),
+        }
+    }
+}
+
 /// The distinct morphological data of all entries.
 struct MorphData<'e> {
     /// The first one is empty.
@@ -97,7 +135,7 @@ struct MorphData<'e> {
     ids: FxHashMap<String, u32>,
     /// The ids for data as it is written in an entry, unless the entry also has a
     /// pronunciation, which adds something for every word.
-    ids_by_source: FxHashMap<&'e str, u32>,
+    ids_by_source: FxHashMap<Source<'e>, u32>,
 }
 
 impl Default for MorphData<'_> {
@@ -127,8 +165,7 @@ impl Loader {
     pub(super) fn collect_entries(&mut self, text: &str, entries: &mut Entries) -> Loaded<()> {
         entries.text.reserve(text.len() + text.len() / 4);
         let mut word = Vec::new();
-        // Many entries can share an alias with much data.
-        let mut without_custom_data = FxHashSet::default();
+        let mut aliases_without_custom_data = FxHashSet::default();
         let mut lines = Lines::new(text);
         // The first line is the number of entries (approximately, sometimes).
         lines.next();
@@ -143,15 +180,18 @@ impl Loader {
             if !self.has_custom_morph_data
                 && let Some((_, data)) = entries.text[start..].split_once(MORPH_SEPARATOR)
                 && !data.is_empty()
-                && !without_custom_data.contains(data)
             {
-                let resolved = self.resolve_morph_alias(data).map_err(|message| {
-                    ImportError::new(SourceFile::Dictionary, Some(lines.number), message)
-                })?;
-                let is_custom =
-                    morph_fields(resolved).any(|field| !field.starts_with(PRONUNCIATION));
-                self.has_custom_morph_data = is_custom;
-                without_custom_data.insert(data.to_owned());
+                let source =
+                    Source::of_morph_data(&self.morph_aliases, data).map_err(|message| {
+                        ImportError::new(SourceFile::Dictionary, Some(lines.number), message)
+                    })?;
+                let is_new = match source {
+                    Source::Text(_) => true,
+                    Source::Alias(alias) => aliases_without_custom_data.insert(alias),
+                };
+                self.has_custom_morph_data = is_new
+                    && morph_fields(source.resolve(&self.morph_aliases))
+                        .any(|field| !field.starts_with(PRONUNCIATION));
             }
             self.collect_normalized_entry(entries, start, &mut word)
                 .map_err(|message| {
@@ -219,10 +259,16 @@ impl Loader {
             let (entry, data) = line.split_once(MORPH_SEPARATOR).unwrap_or((line, ""));
             let (word, flags) = match entry.split_once(FLAG_SEPARATOR) {
                 Some((word, flags)) => {
-                    let known = match flag_ids.entry(flags) {
+                    let (is_hidden, flags) = match flags.strip_prefix(HIDDEN_FLAG_CHAR) {
+                        Some(flags) => (true, flags),
+                        None => (false, flags),
+                    };
+                    let source = Source::of_flags(&self.aliases, flags).map_err(error)?;
+                    let known = match flag_ids.entry((is_hidden, source)) {
                         Entry::Occupied(known) => *known.get(),
                         Entry::Vacant(new) => {
-                            *new.insert(self.read_entry_flags(flags).map_err(error)?)
+                            let flags = self.read_entry_flags(is_hidden, source);
+                            *new.insert(flags.map_err(error)?)
                         }
                     };
                     (word, known)
@@ -248,30 +294,22 @@ impl Loader {
         Ok(self.into_dictionary(words, morph_data.texts))
     }
 
-    fn read_entry_flags(&mut self, flags: &str) -> Result<EntryFlags, String> {
-        let flags = self.parse_entry_flags(flags)?;
+    fn read_entry_flags(
+        &mut self,
+        is_hidden: bool,
+        source: Source<'_>,
+    ) -> Result<EntryFlags, String> {
+        let flags = source.resolve(&self.aliases);
+        let mut flags = self.directives.flag_parsing.parse_flags(flags)?;
+        if is_hidden {
+            flags.push(HIDDEN_FLAG);
+        }
         let not_suggested = self.non_suggestible_flags();
         Ok(EntryFlags {
             is_hidden: flags.contains(&HIDDEN_FLAG),
             is_not_suggested: flags.iter().any(|flag| not_suggested.contains(flag)),
             flag_set: self.flags.add(flags)?,
         })
-    }
-
-    fn parse_entry_flags(&self, flags: &str) -> Result<Vec<Flag>, String> {
-        let (is_hidden, flags) = match flags.strip_prefix(HIDDEN_FLAG_CHAR) {
-            Some(flags) => (true, flags),
-            None => (false, flags),
-        };
-        let mut flags = strip(flags);
-        if !self.aliases.is_empty() && !flags.is_empty() {
-            flags = self.aliases.get(flags)?;
-        }
-        let mut flags = self.directives.flag_parsing.parse_flags(flags)?;
-        if is_hidden {
-            flags.push(HIDDEN_FLAG);
-        }
-        Ok(flags)
     }
 
     fn non_suggestible_flags(&self) -> Vec<Flag> {
@@ -295,39 +333,33 @@ impl Loader {
         data: &'e str,
         known: &mut MorphData<'e>,
     ) -> Result<u32, String> {
-        if let Some(&id) = known.ids_by_source.get(data) {
+        let source = Source::of_morph_data(&self.morph_aliases, data)?;
+        if let Some(&id) = known.ids_by_source.get(&source) {
             return Ok(id);
         }
-        let resolved = self.resolve_morph_alias(data)?;
         let (pronunciations, mut fields): (Vec<&str>, Vec<&str>) =
-            morph_fields(resolved).partition(|field| field.starts_with(PRONUNCIATION));
+            morph_fields(source.resolve(&self.morph_aliases))
+                .partition(|field| field.starts_with(PRONUNCIATION));
         fields.sort_unstable();
         let id = known.add(fields.join(" "));
         if pronunciations.is_empty() {
-            known.ids_by_source.insert(data, id);
+            known.ids_by_source.insert(source, id);
             return Ok(id);
         }
+        let is_title = WordCase::of(&to_chars(word)) == WordCase::Title;
         let mut replacements = Vec::new();
         for field in pronunciations {
             let pronunciation = &field[PRONUNCIATION.len()..];
-            self.add_phonetic_replacements(word, pronunciation, &mut replacements);
-        }
-        if !ptr::eq(resolved, data) {
-            self.pronunciation_aliases_size += resolved.len();
-            if self.pronunciation_aliases_size > MAX_PRONUNCIATION_ALIASES_SIZE {
-                return Err("Too many aliases with pronunciations".to_owned());
+            let first = replacements.len();
+            self.add_phonetic_replacements(word, is_title, pronunciation, &mut replacements);
+            let sizes = replacements[first..].iter().map(RepEntry::size);
+            self.phonetic_rules_size += sizes.sum::<usize>();
+            if self.phonetic_rules_size > MAX_PHONETIC_RULES_SIZE {
+                return Err("Too many pronunciations".to_owned());
             }
         }
         self.directives.rep_table.append(&mut replacements);
         Ok(id)
-    }
-
-    /// Returns the text that the morphological data of an entry stands for.
-    fn resolve_morph_alias<'t>(&'t self, data: &'t str) -> Result<&'t str, String> {
-        if self.morph_aliases.is_empty() {
-            return Ok(data);
-        }
-        self.morph_aliases.find(trim(data)).unwrap_or(Ok(data))
     }
 
     /// Adds replacements for a pronunciation, for example "pretty ph:prity
@@ -335,6 +367,7 @@ impl Loader {
     fn add_phonetic_replacements(
         &self,
         word: &str,
+        is_title: bool,
         pronunciation: &str,
         replacements: &mut Vec<RepEntry>,
     ) {
@@ -343,7 +376,7 @@ impl Loader {
             _ => (pronunciation, word),
         };
         // Such a rule is never used. A long word can have many pronunciations.
-        let max_length = pattern.chars().count() + MAX_GROWTH + 1;
+        let max_length = pattern.chars().count() + MAX_GROWTH;
         if replacement.chars().nth(max_length).is_some() {
             return;
         }
@@ -362,9 +395,7 @@ impl Loader {
         // Capitalize lowercase patterns for capitalized words to support good
         // suggestions also for capitalized misspellings. For example, "Wednesday
         // ph:wendsay" results in wendsay -> Wednesday and Wendsay -> Wednesday.
-        if WordCase::of(&to_chars(word)) == WordCase::Title
-            && WordCase::of(&pattern) == WordCase::Lower
-        {
+        if is_title && WordCase::of(&pattern) == WordCase::Lower {
             // Add also the lowercase word in the case of German or Hungarian to
             // support lowercase suggestions lowercased by compound word generation or
             // derivational suffixes, for example by the adjectival suffix "-i" of

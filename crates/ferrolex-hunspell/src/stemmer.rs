@@ -29,7 +29,7 @@ use crate::chars::{is_lower, to_upper};
 use crate::dictionary::{AffixId, Dictionary};
 use crate::flag_enumerator::FlagSetId;
 use crate::flags::{Flag, SpecialFlag};
-use crate::timeout::{Stopped, TimeLimit};
+use crate::timeout::{self, Checked, Stopped, TimeLimit};
 use crate::word_case::WordCase;
 use crate::word_context::WordContext;
 use crate::word_storage::{Forms, Joined, WordHash};
@@ -142,10 +142,7 @@ impl<'d> Stemmer<'d> {
     }
 
     fn spend(self, work: usize) -> ControlFlow<()> {
-        match self.time_limit.map(|limit| limit.spend(work)) {
-            Some(Err(Stopped)) => ControlFlow::Break(()),
-            _ => ControlFlow::Continue(()),
-        }
+        end_if_stopped(timeout::spend(self.time_limit, work))
     }
 
     /// Finds the stems of a word, including those of its case variants.
@@ -251,6 +248,7 @@ impl<'d> Stemmer<'d> {
             .into_iter()
             .flat_map(Forms::iter)
         {
+            self.spend(1)?;
             // We cannot add this form, it is a pseudo stem requiring an affix.
             if dictionary.has_flag(form.flag_set, dictionary.directives.need_affix) {
                 continue;
@@ -321,6 +319,7 @@ impl<'d> Stemmer<'d> {
         let flag = dictionary.affix(stripped.affix).flag;
         let last_affix = Some(stripped.affix);
         for form in forms.iter() {
+            self.spend(1)?;
             if !dictionary.has_flag(form.flag_set, flag)
                 && !dictionary.is_flag_appended_by_affix(inner_prefix.or(outer_prefix), flag)
             {
@@ -425,7 +424,7 @@ impl<'d> Stemmer<'d> {
                     kind: AffixKind::Prefix,
                     lookup: &lookup,
                 };
-                if self.accepts_affix(prefix, AffixKind::Prefix, stem, affixes, search.context) {
+                if self.accepts_affix(prefix, AffixKind::Prefix, stem, affixes, search.context)? {
                     self.apply_affix(&stripped, search, affixes, processor)?;
                 }
             }
@@ -468,6 +467,7 @@ impl<'d> Stemmer<'d> {
             if needs_permit && !group.special_flags.contains(SpecialFlag::CompoundPermit) {
                 continue;
             }
+            self.spend(group.strips.len())?;
             // Most groups lead to no word in the dictionary, which is cheaper to find
             // out than whether the affixes are possible.
             let hash_with = |strip| stem_hash.followed_by(strip);
@@ -501,7 +501,7 @@ impl<'d> Stemmer<'d> {
                 {
                     continue;
                 }
-                if self.accepts_affix(suffix, AffixKind::Suffix, stem, affixes, search.context) {
+                if self.accepts_affix(suffix, AffixKind::Suffix, stem, affixes, search.context)? {
                     self.apply_affix(&stripped, search, affixes, processor)?;
                 }
             }
@@ -518,15 +518,18 @@ impl<'d> Stemmer<'d> {
         stem: &[char],
         affixes: Affixes,
         context: WordContext,
-    ) -> bool {
-        if !self.is_affix_compatible(affix, kind, affixes, context) {
-            return false;
-        }
+    ) -> ControlFlow<(), bool> {
+        let affix_id = affix;
         let affix = self.dictionary.affix(affix);
-        !(stem.is_empty() && self.dictionary.strip(affix).is_empty())
-            && self.dictionary.condition(affix).is_none_or(|condition| {
-                self.spend(condition.work()).is_continue() && condition.accepts_stem(stem)
-            })
+        if !self.is_affix_compatible(affix_id, kind, affixes, context)
+            || stem.is_empty() && self.dictionary.strip(affix).is_empty()
+        {
+            return ControlFlow::Continue(false);
+        }
+        match self.dictionary.condition(affix) {
+            Some(condition) => end_if_stopped(condition.accepts_stem(stem, self.time_limit)),
+            None => ControlFlow::Continue(true),
+        }
     }
 
     fn is_affix_compatible(
@@ -684,6 +687,14 @@ impl<'d> Stemmer<'d> {
                 || has_flag(previous_affix, SpecialFlag::NeedAffix);
         }
         false
+    }
+}
+
+/// Ends a search when the time is over.
+fn end_if_stopped<T>(result: Checked<T>) -> ControlFlow<(), T> {
+    match result {
+        Ok(value) => ControlFlow::Continue(value),
+        Err(Stopped) => ControlFlow::Break(()),
     }
 }
 

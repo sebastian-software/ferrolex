@@ -63,7 +63,7 @@ proptest! {
             }
             for length in 0..=word.len() {
                 prop_assert!(
-                    beginnings.might_start_with(&dictionary, &word[..length]),
+                    beginnings.might_start_with(&dictionary, &word[..length], None).unwrap(),
                     "the first {length} characters of {word:?}"
                 );
             }
