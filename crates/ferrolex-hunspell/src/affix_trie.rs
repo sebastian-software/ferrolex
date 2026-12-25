@@ -2,6 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::dictionary::Affix;
+use crate::flags::SpecialFlags;
+
 /// Maps affix texts to affix ids. Lucene uses a finite-state transducer for this.
 #[derive(Debug, Default)]
 pub(crate) struct AffixTrie {
@@ -10,6 +13,7 @@ pub(crate) struct AffixTrie {
     labels: Vec<char>,
     targets: Vec<u32>,
     affixes: Vec<u32>,
+    strips: Vec<u16>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -18,6 +22,22 @@ struct Node {
     edge_count: u32,
     first_affix: u32,
     affix_count: u32,
+    first_strip: u32,
+    strip_count: u32,
+    special_flags: SpecialFlags,
+    has_second_stage: bool,
+}
+
+/// All affixes with the same text, and what is known about them together.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AffixGroup<'t> {
+    pub(crate) affixes: &'t [u32],
+    /// The distinct strip texts.
+    pub(crate) strips: &'t [u16],
+    /// The special flags that any of the affixes has.
+    pub(crate) special_flags: SpecialFlags,
+    /// Whether any of the affixes has a second stage.
+    pub(crate) has_second_stage: bool,
 }
 
 /// A position in the trie.
@@ -60,9 +80,31 @@ impl AffixTrie {
                 edge_count: to_u32(trie.labels.len()) - first_edge,
                 first_affix,
                 affix_count: to_u32(trie.affixes.len()) - first_affix,
+                ..Node::default()
             };
         }
         trie
+    }
+
+    /// Collects what the affixes with the same text have in common.
+    pub(crate) fn summarize_affixes(&mut self, affixes: &[Affix]) {
+        self.strips.clear();
+        for node in &mut self.nodes {
+            let first_strip = self.strips.len();
+            node.special_flags = SpecialFlags::default();
+            node.has_second_stage = false;
+            let start = node.first_affix as usize;
+            for &affix in &self.affixes[start..start + node.affix_count as usize] {
+                let affix = &affixes[affix as usize];
+                node.special_flags = node.special_flags.union(affix.special_flags);
+                node.has_second_stage |= affix.has_second_stage;
+                if !self.strips[first_strip..].contains(&affix.strip) {
+                    self.strips.push(affix.strip);
+                }
+            }
+            node.first_strip = to_u32(first_strip);
+            node.strip_count = to_u32(self.strips.len()) - node.first_strip;
+        }
     }
 
     /// The node after reading one more character.
@@ -71,6 +113,22 @@ impl AffixTrie {
         let edges = node.first_edge as usize..(node.first_edge + node.edge_count) as usize;
         let edge = self.labels[edges.clone()].binary_search(&c).ok()?;
         Some(AffixNode(self.targets[edges.start + edge]))
+    }
+
+    /// The affixes whose text ends at this node, with their summary.
+    pub(crate) fn group(&self, node: AffixNode) -> Option<AffixGroup<'_>> {
+        let affixes = self.affixes(node);
+        if affixes.is_empty() {
+            return None;
+        }
+        let node = &self.nodes[node.0 as usize];
+        let start = node.first_strip as usize;
+        Some(AffixGroup {
+            affixes,
+            strips: &self.strips[start..start + node.strip_count as usize],
+            special_flags: node.special_flags,
+            has_second_stage: node.has_second_stage,
+        })
     }
 
     /// The affixes whose text ends at this node.

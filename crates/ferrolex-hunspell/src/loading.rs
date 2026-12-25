@@ -696,6 +696,7 @@ impl Loader {
             is_cross_product,
             append,
             special_flags: SpecialFlags::default(),
+            has_second_stage: false,
         });
         let rules = match kind {
             AffixKind::Prefix => &mut self.prefixes,
@@ -973,8 +974,6 @@ impl Loader {
             ignore_case: self.options.ignore_case,
             check_sharp_s: directives.check_sharp_s,
             complex_prefixes: directives.complex_prefixes,
-            second_stage_prefix_flags: self.prefixes.continuation_flags.into_iter().collect(),
-            second_stage_suffix_flags: self.suffixes.continuation_flags.into_iter().collect(),
             circumfix: directives.circumfix,
             keep_case: directives.keep_case,
             force_upper_case: directives.force_upper_case,
@@ -995,10 +994,13 @@ impl Loader {
             compound_min: directives.compound_min,
             compound_max: directives.compound_max,
             compound_rules: directives.compound_rules,
-            has_compound_replacements: directives
+            compound_replacement_starts: directives
                 .check_compound_patterns
                 .iter()
-                .any(CheckCompoundPattern::has_replacement),
+                .filter_map(CheckCompoundPattern::replacement_start)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
             check_compound_patterns: directives.check_compound_patterns,
             ignore: directives.ignore,
             try_chars: directives.try_chars,
@@ -1017,7 +1019,11 @@ impl Loader {
             language: directives.language,
             alternate_casing: directives.alternate_casing,
         };
-        dictionary.update_special_flags();
+        dictionary.summarize_affixes(if dictionary.complex_prefixes {
+            &self.prefixes.continuation_flags
+        } else {
+            &self.suffixes.continuation_flags
+        });
         dictionary
     }
 }

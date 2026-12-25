@@ -20,6 +20,8 @@
 //! In-memory structure for the dictionary (`.dic`) and affix (`.aff`) data of a
 //! Hunspell dictionary.
 
+use std::collections::BTreeSet;
+
 use crate::affix_condition::{AffixCondition, AffixKind};
 use crate::affix_trie::AffixTrie;
 use crate::chars::{to_lower, to_upper};
@@ -29,7 +31,7 @@ use crate::conv_table::ConvTable;
 use crate::flag_enumerator::FlagLookup;
 use crate::flags::{FLAG_UNSET, Flag, FlagParsing, SpecialFlag, SpecialFlags};
 use crate::rep_entry::RepEntry;
-use crate::word_storage::{Forms, WordStorage};
+use crate::word_storage::{Forms, Joined, WordStorage};
 
 /// The data of one affix rule.
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +47,8 @@ pub(crate) struct Affix {
     pub(crate) append: u16,
     /// Which special flags the continuation class contains.
     pub(crate) special_flags: SpecialFlags,
+    /// Whether another affix of the same kind can follow when this one is removed.
+    pub(crate) has_second_stage: bool,
 }
 
 /// Possible word breaks according to `BREAK` directives.
@@ -102,10 +106,6 @@ pub(crate) struct Dictionary {
     pub(crate) ignore_case: bool,
     pub(crate) check_sharp_s: bool,
     pub(crate) complex_prefixes: bool,
-    /// All flags used in affix continuation classes, sorted. If an outer affix's
-    /// flag is not here, there is no need to strip a second affix with it.
-    pub(crate) second_stage_prefix_flags: Vec<Flag>,
-    pub(crate) second_stage_suffix_flags: Vec<Flag>,
     pub(crate) circumfix: Flag,
     pub(crate) keep_case: Flag,
     pub(crate) force_upper_case: Flag,
@@ -127,8 +127,8 @@ pub(crate) struct Dictionary {
     pub(crate) compound_max: usize,
     pub(crate) compound_rules: Option<Vec<CompoundRule>>,
     pub(crate) check_compound_patterns: Vec<CheckCompoundPattern>,
-    /// Whether any of the patterns replaces characters.
-    pub(crate) has_compound_replacements: bool,
+    /// The characters that a replacement in the patterns can start with.
+    pub(crate) compound_replacement_starts: Vec<char>,
     /// Ignored characters in dictionary, affixes, and input.
     pub(crate) ignore: Option<Vec<char>>,
     pub(crate) try_chars: Vec<char>,
@@ -153,7 +153,7 @@ pub(crate) struct Dictionary {
 
 impl Dictionary {
     pub(crate) fn lookup_word(&self, word: &[char]) -> Option<Forms<'_>> {
-        self.words.lookup(word.into())
+        self.words.lookup(Joined::new(word, &[]))
     }
 
     /// The step in which Lucene goes through the homonyms when it enumerates words.
@@ -179,7 +179,11 @@ impl Dictionary {
 
     /// The text that the affix rule removes from the stem.
     pub(crate) fn strip(&self, affix: &Affix) -> &[char] {
-        let strip = usize::from(affix.strip);
+        self.strip_text(affix.strip)
+    }
+
+    pub(crate) fn strip_text(&self, strip: u16) -> &[char] {
+        let strip = usize::from(strip);
         &self.strip_data[self.strip_offsets[strip]..self.strip_offsets[strip + 1]]
     }
 
@@ -211,25 +215,34 @@ impl Dictionary {
         }
     }
 
-    /// Notes the special flags of all affixes. The loader calls this once, when all
-    /// directives are known.
-    pub(crate) fn update_special_flags(&mut self) {
+    /// Notes what the engine needs to know about every affix. The loader calls this
+    /// once, when all directives are known.
+    ///
+    /// If the flag of an outer affix is not among the flags in the continuation
+    /// classes of the same kind, there is no need to remove a second affix.
+    pub(crate) fn summarize_affixes(&mut self, second_stage_flags: &BTreeSet<Flag>) {
         let mut affixes = std::mem::take(&mut self.affixes);
         for affix in &mut affixes {
             affix.special_flags = SpecialFlags::matching(|flag| {
                 self.has_flag(u32::from(affix.append), self.special_flag(flag))
             });
         }
+        // Only one kind of affixes can be nested, depending on COMPLEXPREFIXES.
+        self.affix_trie(if self.complex_prefixes {
+            AffixKind::Prefix
+        } else {
+            AffixKind::Suffix
+        })
+        .for_each(|_, ids| {
+            for &id in ids {
+                let affix = &mut affixes[id as usize];
+                affix.has_second_stage =
+                    affix.is_cross_product && second_stage_flags.contains(&affix.flag);
+            }
+        });
+        self.prefixes.summarize_affixes(&affixes);
+        self.suffixes.summarize_affixes(&affixes);
         self.affixes = affixes;
-    }
-
-    pub(crate) fn is_second_stage(&self, kind: AffixKind, flag: Flag) -> bool {
-        match kind {
-            AffixKind::Prefix => &self.second_stage_prefix_flags,
-            AffixKind::Suffix => &self.second_stage_suffix_flags,
-        }
-        .binary_search(&flag)
-        .is_ok()
     }
 
     pub(crate) fn has_language(&self, codes: &[&str]) -> bool {

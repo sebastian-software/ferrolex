@@ -32,8 +32,7 @@ use crate::dictionary::Dictionary;
 use crate::flag_enumerator::has_flag_in_sorted;
 use crate::flags::{DEFAULT_FLAGS, FLAG_UNSET, Flag};
 use crate::priority_queue::PriorityQueue;
-use crate::stemmer::{Affixes, Stemmer};
-use crate::word_context::WordContext;
+use crate::stemmer::Stemmer;
 
 /// A word form with the affixes that were added to a dictionary entry.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -158,13 +157,10 @@ impl<'d> WordFormGenerator<'d> {
         }
         let mut found_stem = false;
         let mut found_forbidden = false;
-        let _ = self.stemmer.remove_affixes(
-            &derived.word,
-            WordContext::SimpleWord,
-            true,
-            Affixes::default(),
-            &mut |candidate| {
-                let word = candidate.word.to_word();
+        let _ = self
+            .stemmer
+            .find_candidates(&derived.word, &mut |candidate| {
+                let word = candidate.word();
                 if self.is_forbidden_word(&word) {
                     found_forbidden = true;
                     return ControlFlow::Break(());
@@ -175,8 +171,7 @@ impl<'d> WordFormGenerator<'d> {
                 } else {
                     ControlFlow::Continue(())
                 }
-            },
-        );
+            });
         found_stem && !found_forbidden
     }
 
@@ -391,27 +386,21 @@ impl<'g, 'd> WordCompressor<'g, 'd> {
                 .entry(word[..].into())
                 .or_default();
             let mut candidates: Vec<(Stem, FlagSet)> = Vec::new();
-            let _ = generator.stemmer.remove_affixes(
-                word,
-                WordContext::SimpleWord,
-                true,
-                Affixes::default(),
-                &mut |candidate| {
-                    let affixes = candidate.affixes;
-                    let flags = [
-                        affixes.outer_prefix,
-                        affixes.inner_prefix,
-                        affixes.outer_suffix,
-                        affixes.inner_suffix,
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .map(|affix| generator.dictionary.affix(affix).flag)
-                    .collect();
-                    candidates.push((candidate.word.to_word().into(), flags));
-                    ControlFlow::Continue(())
-                },
-            );
+            let _ = generator.stemmer.find_candidates(word, &mut |candidate| {
+                let affixes = candidate.affixes;
+                let flags = [
+                    affixes.outer_prefix,
+                    affixes.inner_prefix,
+                    affixes.outer_suffix,
+                    affixes.inner_suffix,
+                ]
+                .into_iter()
+                .flatten()
+                .map(|affix| generator.dictionary.affix(affix).flag)
+                .collect();
+                candidates.push((candidate.word().into(), flags));
+                ControlFlow::Continue(())
+            });
             for (stem, flags) in candidates {
                 let is_allowed = compressor.forbidden.is_empty()
                     || !compressor

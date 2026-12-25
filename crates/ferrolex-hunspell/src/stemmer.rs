@@ -30,7 +30,7 @@ use crate::dictionary::Dictionary;
 use crate::flags::{Flag, SpecialFlag};
 use crate::word_case::WordCase;
 use crate::word_context::WordContext;
-use crate::word_storage::{Forms, Joined};
+use crate::word_storage::{Forms, Joined, WordHash};
 
 /// The affixes that were removed from a word, at most three.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -52,22 +52,26 @@ pub(crate) struct FoundRoot<'w> {
 }
 
 /// A word that remains after removing affixes and may be a dictionary entry.
-pub(crate) struct StemCandidate<'w, 'd> {
-    pub(crate) word: Joined<'w>,
-    /// The affix that was removed last.
-    pub(crate) last_affix: u32,
+pub(crate) struct StemCandidate<'c, 'd> {
+    stripped: &'c StrippedWord<'c, 'd>,
+    /// All affixes that were removed.
     pub(crate) affixes: Affixes,
-    lookup: &'w LastLookup<'d>,
+}
+
+impl StemCandidate<'_, '_> {
+    pub(crate) fn word(&self) -> Cow<'_, [char]> {
+        self.stripped.word.to_word()
+    }
 }
 
 /// The strip text and the result of the last lookup. Many affixes with the same text
 /// also have the same strip text, so that they lead to the same word.
 type LastLookup<'d> = Cell<Option<(u16, Option<Forms<'d>>)>>;
 
-impl<'d> StemCandidate<'_, 'd> {
+impl<'d> StrippedWord<'_, 'd> {
     /// The dictionary entries for the word.
     fn forms(&self, dictionary: &'d Dictionary) -> Option<Forms<'d>> {
-        let strip = dictionary.affix(self.last_affix).strip;
+        let strip = dictionary.affix(self.affix).strip;
         match self.lookup.get() {
             Some((last_strip, forms)) if last_strip == strip => forms,
             _ => {
@@ -85,6 +89,14 @@ struct StrippedWord<'w, 'd> {
     affix: u32,
     kind: AffixKind,
     lookup: &'w LastLookup<'d>,
+}
+
+/// What to look for when removing affixes.
+#[derive(Clone, Copy)]
+struct Search {
+    context: WordContext,
+    /// Whether words that are not in the dictionary can be left out.
+    known_only: bool,
 }
 
 /// Receives the roots of a word and decides whether the search goes on.
@@ -230,9 +242,33 @@ impl<'d> Stemmer<'d> {
                 })?;
             }
         }
-        self.remove_affixes(word, context, true, Affixes::default(), &mut |candidate| {
-            self.check_candidate(candidate, context, processor)
-        })
+        let search = Search {
+            context,
+            known_only: true,
+        };
+        self.remove_affixes(
+            Joined::new(word, &[]),
+            search,
+            true,
+            Affixes::default(),
+            &mut |candidate| self.check_candidate(candidate, context, processor),
+        )
+    }
+
+    /// Finds the words that remain after removing affixes, whether or not they are in
+    /// the dictionary.
+    #[cfg(test)]
+    pub(crate) fn find_candidates(
+        self,
+        word: &[char],
+        processor: &mut CandidateProcessor<'_, 'd>,
+    ) -> ControlFlow<()> {
+        let search = Search {
+            context: WordContext::SimpleWord,
+            known_only: false,
+        };
+        let word = Joined::new(word, &[]);
+        self.remove_affixes(word, search, true, Affixes::default(), processor)
     }
 
     fn check_candidate(
@@ -242,7 +278,8 @@ impl<'d> Stemmer<'d> {
         processor: &mut RootProcessor<'_>,
     ) -> ControlFlow<()> {
         let dictionary = self.dictionary;
-        let Some(forms) = candidate.forms(dictionary) else {
+        let stripped = candidate.stripped;
+        let Some(forms) = stripped.forms(dictionary) else {
             return ControlFlow::Continue(());
         };
         let Affixes {
@@ -250,8 +287,8 @@ impl<'d> Stemmer<'d> {
             inner_prefix,
             ..
         } = candidate.affixes;
-        let flag = dictionary.affix(candidate.last_affix).flag;
-        let last_affix = Some(candidate.last_affix);
+        let flag = dictionary.affix(stripped.affix).flag;
+        let last_affix = Some(stripped.affix);
         for form in forms.iter() {
             if !dictionary.has_flag(form.entry_id, flag)
                 && !dictionary.is_flag_appended_by_affix(inner_prefix.or(outer_prefix), flag)
@@ -268,7 +305,7 @@ impl<'d> Stemmer<'d> {
             }
             if self.is_root_compatible(context, last_affix, form.entry_id) {
                 processor(&FoundRoot {
-                    stem: &candidate.word.to_word(),
+                    stem: &candidate.word(),
                     entry_id: form.entry_id,
                     morph_data_id: form.morph_data_id,
                     affixes: candidate.affixes,
@@ -306,101 +343,157 @@ impl<'d> Stemmer<'d> {
 
     /// Removes affixes from the word. It is called recursively when applying affixes
     /// one by one; `affixes` are those that were already removed.
-    pub(crate) fn remove_affixes(
+    fn remove_affixes(
         self,
-        word: &[char],
-        context: WordContext,
+        word: Joined<'_>,
+        search: Search,
         do_prefix: bool,
         affixes: Affixes,
         processor: &mut CandidateProcessor<'_, 'd>,
     ) -> ControlFlow<()> {
-        let dictionary = self.dictionary;
+        let hash = word.hash();
+        let word = word.to_word();
         if do_prefix {
-            let trie = &dictionary.prefixes;
-            let mut node = AffixNode::ROOT;
-            let limit = word.len() + usize::from(dictionary.full_strip);
-            for length in 0..limit {
-                if length > 0 {
-                    let Some(next) = trie.next(node, word[length - 1]) else {
-                        break;
-                    };
-                    node = next;
-                }
-                let lookup = LastLookup::default();
-                for &prefix in trie.affixes(node) {
-                    if Some(prefix) == affixes.outer_prefix
-                        || !self.is_affix_compatible(prefix, AffixKind::Prefix, affixes, context)
-                    {
-                        continue;
-                    }
-                    if let Some(word) = self.strip_affix(&word[length..], prefix, AffixKind::Prefix)
-                    {
-                        let stripped = StrippedWord {
-                            word,
-                            affix: prefix,
-                            kind: AffixKind::Prefix,
-                            lookup: &lookup,
-                        };
-                        self.apply_affix(&stripped, context, affixes, processor)?;
-                    }
-                }
-            }
+            self.remove_prefix(&word, search, affixes, processor)?;
         }
+        self.remove_suffix(&word, hash, search, affixes, processor)
+    }
 
-        let trie = &dictionary.suffixes;
+    fn remove_prefix(
+        self,
+        word: &[char],
+        search: Search,
+        affixes: Affixes,
+        processor: &mut CandidateProcessor<'_, 'd>,
+    ) -> ControlFlow<()> {
+        let dictionary = self.dictionary;
+        let trie = &dictionary.prefixes;
         let mut node = AffixNode::ROOT;
-        let limit = usize::from(!dictionary.full_strip);
-        for length in (limit..=word.len()).rev() {
-            if length < word.len() {
-                let Some(next) = trie.next(node, word[length]) else {
+        let limit = word.len() + usize::from(dictionary.full_strip);
+        for length in 0..limit {
+            if length > 0 {
+                let Some(next) = trie.next(node, word[length - 1]) else {
                     break;
                 };
                 node = next;
             }
+            let Some(group) = trie.group(node) else {
+                continue;
+            };
+            let stem = &word[length..];
+            let stem_hash = WordHash::of(stem);
             let lookup = LastLookup::default();
-            for &suffix in trie.affixes(node) {
-                if Some(suffix) == affixes.outer_suffix
-                    || !self.is_affix_compatible(suffix, AffixKind::Suffix, affixes, context)
-                {
+            for &prefix in group.affixes {
+                if Some(prefix) == affixes.outer_prefix {
                     continue;
                 }
-                if let Some(word) = self.strip_affix(&word[..length], suffix, AffixKind::Suffix) {
-                    let stripped = StrippedWord {
-                        word,
-                        affix: suffix,
-                        kind: AffixKind::Suffix,
-                        lookup: &lookup,
-                    };
-                    self.apply_affix(&stripped, context, affixes, processor)?;
+                let strip = dictionary.strip(dictionary.affix(prefix));
+                let hash = WordHash::of(strip).followed_by_word(stem_hash, stem.len());
+                let stripped = StrippedWord {
+                    word: Joined::with_hash(strip, stem, hash),
+                    affix: prefix,
+                    kind: AffixKind::Prefix,
+                    lookup: &lookup,
+                };
+                if self.accepts_affix(prefix, AffixKind::Prefix, stem, affixes, search.context) {
+                    self.apply_affix(&stripped, search, affixes, processor)?;
                 }
             }
         }
         ControlFlow::Continue(())
     }
 
-    /// Adds the strip text to a word without the affix, or returns `None` if the
-    /// condition of the affix is not met.
-    fn strip_affix<'w>(self, stem: &'w [char], affix: u32, kind: AffixKind) -> Option<Joined<'w>>
-    where
-        'd: 'w,
-    {
+    fn remove_suffix(
+        self,
+        word: &[char],
+        mut stem_hash: WordHash,
+        search: Search,
+        affixes: Affixes,
+        processor: &mut CandidateProcessor<'_, 'd>,
+    ) -> ControlFlow<()> {
+        let dictionary = self.dictionary;
+        let needs_permit = search.context.is_compound()
+            && !search
+                .context
+                .is_affix_allowed_without_special_permit(false);
+        let may_have_second_stage = affixes.outer_suffix.is_none();
+        let trie = &dictionary.suffixes;
+        let mut node = AffixNode::ROOT;
+        let limit = usize::from(!dictionary.full_strip);
+        for length in (limit..=word.len()).rev() {
+            if length < word.len() {
+                let c = word[length];
+                let Some(next) = trie.next(node, c) else {
+                    break;
+                };
+                node = next;
+                stem_hash = stem_hash.without_last(c);
+            }
+            let Some(group) = trie.group(node) else {
+                continue;
+            };
+            if needs_permit && !group.special_flags.contains(SpecialFlag::CompoundPermit) {
+                continue;
+            }
+            // Most groups lead to no word in the dictionary, which is cheaper to find
+            // out than whether the affixes are possible.
+            let hash_with = |strip| stem_hash.followed_by(strip);
+            if search.known_only
+                && !(may_have_second_stage && group.has_second_stage)
+                && !group.strips.iter().any(|&strip| {
+                    let hash = hash_with(dictionary.strip_text(strip));
+                    dictionary.words.might_contain(hash)
+                })
+            {
+                continue;
+            }
+            let stem = &word[..length];
+            let lookup = LastLookup::default();
+            for &suffix in group.affixes {
+                if Some(suffix) == affixes.outer_suffix {
+                    continue;
+                }
+                let affix = dictionary.affix(suffix);
+                let strip = dictionary.strip(affix);
+                let stripped = StrippedWord {
+                    word: Joined::with_hash(stem, strip, hash_with(strip)),
+                    affix: suffix,
+                    kind: AffixKind::Suffix,
+                    lookup: &lookup,
+                };
+                if search.known_only
+                    && !(may_have_second_stage && affix.has_second_stage)
+                    && stripped.forms(dictionary).is_none()
+                {
+                    continue;
+                }
+                if self.accepts_affix(suffix, AffixKind::Suffix, stem, affixes, search.context) {
+                    self.apply_affix(&stripped, search, affixes, processor)?;
+                }
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// Whether the affix can be removed so that the given stem remains, to which the
+    /// strip text is added.
+    fn accepts_affix(
+        self,
+        affix: u32,
+        kind: AffixKind,
+        stem: &[char],
+        affixes: Affixes,
+        context: WordContext,
+    ) -> bool {
+        if !self.is_affix_compatible(affix, kind, affixes, context) {
+            return false;
+        }
         let affix = self.dictionary.affix(affix);
-        let strip = self.dictionary.strip(affix);
-        if strip.is_empty() && stem.is_empty() {
-            return None;
-        }
-        if self
-            .dictionary
-            .condition(affix)
-            .is_some_and(|condition| !condition.accepts_stem(stem))
-        {
-            return None;
-        }
-        let (first, second) = match kind {
-            AffixKind::Prefix => (strip, stem),
-            AffixKind::Suffix => (stem, strip),
-        };
-        Some(Joined { first, second })
+        !(stem.is_empty() && self.dictionary.strip(affix).is_empty())
+            && self
+                .dictionary
+                .condition(affix)
+                .is_none_or(|condition| condition.accepts_stem(stem))
     }
 
     fn is_affix_compatible(
@@ -451,16 +544,13 @@ impl<'d> Stemmer<'d> {
     fn apply_affix(
         self,
         stripped: &StrippedWord<'_, 'd>,
-        context: WordContext,
+        search: Search,
         previous: Affixes,
         processor: &mut CandidateProcessor<'_, 'd>,
     ) -> ControlFlow<()> {
         let dictionary = self.dictionary;
         let &StrippedWord {
-            word,
-            affix,
-            kind,
-            lookup,
+            word, affix, kind, ..
         } = stripped;
         let mut affixes = previous;
         match kind {
@@ -474,12 +564,7 @@ impl<'d> Stemmer<'d> {
             AffixKind::Suffix => affixes.inner_suffix = Some(affix),
         }
         if !self.needs_another_affix(affix, kind, previous) {
-            processor(&StemCandidate {
-                word,
-                last_affix: affix,
-                affixes,
-                lookup,
-            })?;
+            processor(&StemCandidate { stripped, affixes })?;
         }
         if affixes.inner_suffix.is_some() {
             return ControlFlow::Continue(());
@@ -493,16 +578,13 @@ impl<'d> Stemmer<'d> {
             return ControlFlow::Continue(());
         }
         let is_prefix = kind == AffixKind::Prefix;
-        let is_second_stage_suffix = !is_prefix
-            && !dictionary.complex_prefixes
-            && dictionary.is_second_stage(AffixKind::Suffix, affix.flag);
+        let is_second_stage_suffix = !is_prefix && affix.has_second_stage;
         let do_prefix = if count == 1 {
             if is_prefix {
                 // We took away the first prefix. With COMPLEXPREFIXES, combine it
                 // with a second prefix and another suffix, otherwise only with a
                 // suffix.
-                dictionary.complex_prefixes
-                    && dictionary.is_second_stage(AffixKind::Prefix, affix.flag)
+                affix.has_second_stage
             } else if is_second_stage_suffix {
                 // We took away a suffix, so combine it with another suffix. With
                 // COMPLEXPREFIXES, only one suffix is allowed.
@@ -519,7 +601,7 @@ impl<'d> Stemmer<'d> {
         } else {
             return ControlFlow::Continue(());
         };
-        self.remove_affixes(&word.to_word(), context, do_prefix, affixes, processor)
+        self.remove_affixes(word, search, do_prefix, affixes, processor)
     }
 
     fn is_root_compatible(

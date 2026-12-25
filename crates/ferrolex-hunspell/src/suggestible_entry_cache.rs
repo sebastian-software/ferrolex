@@ -22,6 +22,7 @@
 use std::convert::Infallible;
 
 use crate::dictionary::Dictionary;
+use crate::trigram_scorer::CharSet;
 use crate::word_case::WordCase;
 use crate::word_storage::Forms;
 
@@ -39,6 +40,8 @@ struct Section {
     /// The words one after another.
     roots: Vec<char>,
     lower_case_roots: Vec<char>,
+    /// The characters of each word in lower case.
+    char_sets: Vec<CharSet>,
     entries: Vec<EntryData>,
 }
 
@@ -53,6 +56,7 @@ struct EntryData {
 pub(crate) struct CachedEntry<'c> {
     pub(crate) root: &'c [char],
     pub(crate) lower_case_root: &'c [char],
+    pub(crate) char_set: CharSet,
     pub(crate) has_title_case: bool,
     pub(crate) forms: Forms<'c>,
 }
@@ -69,9 +73,9 @@ impl SuggestibleEntryCache {
                 }
                 let section = &mut sections[length];
                 section.roots.extend_from_slice(entry.root);
-                section
-                    .lower_case_roots
-                    .extend(entry.root.iter().map(|&c| dictionary.case_fold(c)));
+                let lower_case_root = entry.root.iter().map(|&c| dictionary.case_fold(c));
+                section.lower_case_roots.extend(lower_case_root.clone());
+                section.char_sets.push(CharSet::of(lower_case_root));
                 let (forms_position, form_count) = dictionary.words.locate_forms(entry.forms);
                 section.entries.push(EntryData {
                     has_title_case: WordCase::of(entry.root) == WordCase::Title,
@@ -97,12 +101,17 @@ impl SuggestibleEntryCache {
             let section = &self.sections[length];
             let roots = section.roots.chunks_exact(length);
             let lower_case_roots = section.lower_case_roots.chunks_exact(length);
-            for ((entry, root), lower_case_root) in
-                section.entries.iter().zip(roots).zip(lower_case_roots)
+            for (((entry, root), lower_case_root), &char_set) in section
+                .entries
+                .iter()
+                .zip(roots)
+                .zip(lower_case_roots)
+                .zip(&section.char_sets)
             {
                 processor(CachedEntry {
                     root,
                     lower_case_root,
+                    char_set,
                     has_title_case: entry.has_title_case,
                     forms: dictionary
                         .words

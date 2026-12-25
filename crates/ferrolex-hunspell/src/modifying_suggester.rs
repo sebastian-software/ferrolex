@@ -24,7 +24,9 @@ use rustc_hash::FxHashSet;
 use crate::chars::{is_upper, to_upper, to_upper_string};
 use crate::fragment_checker::FragmentChecker;
 use crate::hunspell::{Checked, Hunspell};
+use crate::suggester::SuggesterCache;
 use crate::suggestion::{Suggestion, Suggestions};
+use crate::word_beginnings::WordBeginnings;
 use crate::word_case::WordCase;
 
 const MAX_CHAR_DISTANCE: usize = 4;
@@ -36,6 +38,7 @@ pub(crate) struct ModifyingSuggester<'s> {
     misspelled: &'s [char],
     word_case: WordCase,
     fragment_checker: &'s dyn FragmentChecker,
+    cache: Option<&'s SuggesterCache>,
     proceed_past_rep: bool,
     tried: FxHashSet<Vec<char>>,
 }
@@ -54,6 +57,7 @@ impl<'s> ModifyingSuggester<'s> {
         misspelled: &'s [char],
         word_case: WordCase,
         fragment_checker: &'s dyn FragmentChecker,
+        cache: Option<&'s SuggesterCache>,
         proceed_past_rep: bool,
     ) -> Self {
         Self {
@@ -62,6 +66,7 @@ impl<'s> ModifyingSuggester<'s> {
             misspelled,
             word_case,
             fragment_checker,
+            cache,
             proceed_past_rep,
             tried: FxHashSet::default(),
         }
@@ -73,7 +78,7 @@ impl<'s> ModifyingSuggester<'s> {
         let misspelled = self.misspelled;
         let low = dictionary.to_lower_case(misspelled);
         if matches!(self.word_case, WordCase::Upper | WordCase::Mixed) {
-            self.try_suggestion(low.clone())?;
+            self.try_suggestion(&low)?;
         }
 
         let mut has_good = self.try_variations_of(misspelled)?;
@@ -148,7 +153,7 @@ impl<'s> ModifyingSuggester<'s> {
 
     fn try_variations_of(&mut self, word: &[char]) -> Checked<bool> {
         let dictionary = self.speller.dictionary;
-        let mut has_good = self.try_suggestion(to_upper_string(word))?;
+        let mut has_good = self.try_suggestion(&to_upper_string(word))?;
 
         let rep_result = self.try_rep(word)?;
         if rep_result == GradedSuggestions::Best && !self.proceed_past_rep {
@@ -157,7 +162,8 @@ impl<'s> ModifyingSuggester<'s> {
         has_good |= rep_result != GradedSuggestions::None;
 
         if !dictionary.map_table.is_empty() {
-            self.enumerate_map_replacements(word, &mut Vec::new(), 0)?;
+            let beginnings = self.cache.and_then(|cache| cache.beginnings(dictionary));
+            self.enumerate_map_replacements(word, beginnings, &mut Vec::new(), 0)?;
         }
         self.try_swapping_chars(word)?;
         self.try_long_swap(word)?;
@@ -191,7 +197,7 @@ impl<'s> ModifyingSuggester<'s> {
         for entry in &self.speller.dictionary.rep_table {
             for candidate in entry.substitute(word) {
                 let candidate = trim(&candidate).to_vec();
-                if self.try_suggestion(candidate.clone())? {
+                if self.try_suggestion(&candidate)? {
                     has_best = true;
                     continue;
                 }
@@ -222,11 +228,12 @@ impl<'s> ModifyingSuggester<'s> {
     fn enumerate_map_replacements(
         &mut self,
         word: &[char],
+        beginnings: Option<&WordBeginnings>,
         accumulated: &mut Vec<char>,
         offset: usize,
     ) -> Checked<()> {
         if offset == word.len() {
-            self.try_suggestion(accumulated.clone())?;
+            self.try_suggestion(accumulated)?;
             return Ok(());
         }
         let length = accumulated.len();
@@ -241,27 +248,35 @@ impl<'s> ModifyingSuggester<'s> {
                         continue;
                     }
                     accumulated.extend_from_slice(replacement);
-                    let end = accumulated.len();
-                    if !self.fragment_checker.has_impossible_fragment_around(
-                        accumulated,
-                        length,
-                        end,
-                    ) {
-                        self.enumerate_map_replacements(word, accumulated, offset + entry.len())?;
+                    if self.might_start_with(accumulated, length, beginnings) {
+                        let offset = offset + entry.len();
+                        self.enumerate_map_replacements(word, beginnings, accumulated, offset)?;
                     }
                     accumulated.truncate(length);
                 }
             }
         }
         accumulated.push(word[offset]);
-        if !self
-            .fragment_checker
-            .has_impossible_fragment_around(accumulated, length, length + 1)
-        {
-            self.enumerate_map_replacements(word, accumulated, offset + 1)?;
+        if self.might_start_with(accumulated, length, beginnings) {
+            self.enumerate_map_replacements(word, beginnings, accumulated, offset + 1)?;
         }
         accumulated.truncate(length);
         Ok(())
+    }
+
+    /// Whether a correct word can start with the text, in which the characters from
+    /// `changed_from` on have not been checked yet.
+    fn might_start_with(
+        &self,
+        text: &[char],
+        changed_from: usize,
+        beginnings: Option<&WordBeginnings>,
+    ) -> bool {
+        !self
+            .fragment_checker
+            .has_impossible_fragment_around(text, changed_from, text.len())
+            && beginnings
+                .is_none_or(|beginnings| beginnings.might_start_with(self.speller.dictionary, text))
     }
 
     fn check_simple_word(&self, part: &[char]) -> Checked<bool> {
@@ -269,10 +284,11 @@ impl<'s> ModifyingSuggester<'s> {
     }
 
     fn try_swapping_chars(&mut self, word: &[char]) -> Checked<()> {
+        let mut candidate = word.to_vec();
         for index in 1..word.len() {
-            let mut candidate = word.to_vec();
             candidate.swap(index - 1, index);
-            self.try_suggestion(candidate)?;
+            self.try_suggestion(&candidate)?;
+            candidate.swap(index - 1, index);
         }
         if matches!(word.len(), 4 | 5) {
             self.try_double_swap_for_short_words(word)?;
@@ -288,26 +304,23 @@ impl<'s> ModifyingSuggester<'s> {
         candidate[1] = word[0];
         candidate[length - 1] = word[length - 2];
         candidate[length - 2] = word[length - 1];
-        self.try_suggestion(candidate.clone())?;
+        self.try_suggestion(&candidate)?;
         if length == 5 {
             candidate[0] = word[0];
             candidate[1] = word[2];
             candidate[2] = word[1];
-            self.try_suggestion(candidate)?;
+            self.try_suggestion(&candidate)?;
         }
         Ok(())
     }
 
     fn try_neighbor_keys(&mut self, word: &[char]) -> Checked<()> {
+        let mut candidate = word.to_vec();
         for (index, &c) in word.iter().enumerate() {
-            let replace = |by: char| {
-                let mut candidate = word.to_vec();
-                candidate[index] = by;
-                candidate
-            };
             let upper = to_upper(c);
             if upper != c {
-                self.try_suggestion(replace(upper))?;
+                candidate[index] = upper;
+                self.try_suggestion(&candidate)?;
             }
             // Check neighbor characters in the keyboard string.
             for group in &self.speller.dictionary.neighbor_key_groups {
@@ -315,17 +328,19 @@ impl<'s> ModifyingSuggester<'s> {
                     continue;
                 }
                 for &neighbor in group.iter().filter(|&&neighbor| neighbor != c) {
-                    self.try_modified_suggestion(index, replace(neighbor))?;
+                    candidate[index] = neighbor;
+                    self.try_modified_suggestion(index, &candidate)?;
                 }
             }
+            candidate[index] = c;
         }
         Ok(())
     }
 
-    fn try_modified_suggestion(&mut self, offset: usize, candidate: Vec<char>) -> Checked<()> {
+    fn try_modified_suggestion(&mut self, offset: usize, candidate: &[char]) -> Checked<()> {
         if !self
             .fragment_checker
-            .has_impossible_fragment_around(&candidate, offset, offset + 1)
+            .has_impossible_fragment_around(candidate, offset, offset + 1)
         {
             self.try_suggestion(candidate)?;
         }
@@ -333,70 +348,76 @@ impl<'s> ModifyingSuggester<'s> {
     }
 
     fn try_long_swap(&mut self, word: &[char]) -> Checked<()> {
+        let mut candidate = word.to_vec();
         for first in 0..word.len() {
             for second in first + 2..word.len().min(first + MAX_CHAR_DISTANCE + 1) {
-                let mut candidate = word.to_vec();
                 candidate.swap(first, second);
-                self.try_suggestion(candidate)?;
+                self.try_suggestion(&candidate)?;
+                candidate.swap(first, second);
             }
         }
         Ok(())
     }
 
     fn try_removing_char(&mut self, word: &[char]) -> Checked<()> {
-        if word.len() == 1 {
+        if word.len() < 2 {
             return Ok(());
         }
-        for index in 0..word.len() {
-            let mut candidate = word.to_vec();
-            candidate.remove(index);
-            self.try_suggestion(candidate)?;
+        let mut candidate = word[1..].to_vec();
+        self.try_suggestion(&candidate)?;
+        for index in 1..word.len() {
+            candidate[index - 1] = word[index - 1];
+            self.try_suggestion(&candidate)?;
         }
         Ok(())
     }
 
     fn try_adding_char(&mut self, word: &[char]) -> Checked<()> {
+        // The gap for the new character moves from the start to the end.
+        let mut candidate = [&['\0'], word].concat();
         for index in 0..=word.len() {
+            if index > 0 {
+                candidate[index - 1] = word[index - 1];
+            }
             for &to_insert in &self.speller.dictionary.try_chars {
-                let mut candidate = Vec::with_capacity(word.len() + 1);
-                candidate.extend_from_slice(&word[..index]);
-                candidate.push(to_insert);
-                candidate.extend_from_slice(&word[index..]);
-                self.try_modified_suggestion(index, candidate)?;
+                candidate[index] = to_insert;
+                self.try_modified_suggestion(index, &candidate)?;
             }
         }
         Ok(())
     }
 
     fn try_moving_char(&mut self, word: &[char]) -> Checked<()> {
+        let mut candidate = word.to_vec();
         for first in 0..word.len() {
             for second in first + 2..word.len().min(first + MAX_CHAR_DISTANCE + 1) {
-                let mut candidate = word.to_vec();
                 candidate[first..second].rotate_left(1);
-                self.try_suggestion(candidate)?;
+                self.try_suggestion(&candidate)?;
+                candidate[first..second].rotate_right(1);
 
-                let mut candidate = word.to_vec();
                 candidate[first..=second].rotate_right(1);
-                self.try_suggestion(candidate)?;
+                self.try_suggestion(&candidate)?;
+                candidate[first..=second].rotate_left(1);
             }
             if first + 1 < word.len() {
-                let mut candidate = word.to_vec();
                 candidate[first..].rotate_left(1);
-                self.try_suggestion(candidate)?;
+                self.try_suggestion(&candidate)?;
+                candidate[first..].rotate_right(1);
             }
         }
         Ok(())
     }
 
     fn try_replacing_char(&mut self, word: &[char]) -> Checked<()> {
-        for index in 0..word.len() {
+        let mut candidate = word.to_vec();
+        for (index, &c) in word.iter().enumerate() {
             for &to_insert in &self.speller.dictionary.try_chars {
-                if to_insert != word[index] {
-                    let mut candidate = word.to_vec();
+                if to_insert != c {
                     candidate[index] = to_insert;
-                    self.try_modified_suggestion(index, candidate)?;
+                    self.try_modified_suggestion(index, &candidate)?;
                 }
             }
+            candidate[index] = c;
         }
         Ok(())
     }
@@ -411,7 +432,7 @@ impl<'s> ModifyingSuggester<'s> {
             }
             duplicate_length += 1;
             if duplicate_length == 3 || duplicate_length == 2 && index >= 4 {
-                self.try_suggestion([&word[..index - 1], &word[index + 1..]].concat())?;
+                self.try_suggestion(&[&word[..index - 1], &word[index + 1..]].concat())?;
                 duplicate_length = 0;
             }
         }
@@ -457,15 +478,15 @@ impl<'s> ModifyingSuggester<'s> {
         try_chars.contains(&'-') || try_chars.contains(&'a')
     }
 
-    fn try_suggestion(&mut self, candidate: Vec<char>) -> Checked<bool> {
-        if self.tried.contains(&candidate) {
+    fn try_suggestion(&mut self, candidate: &[char]) -> Checked<bool> {
+        if self.tried.contains(candidate) {
             return Ok(false);
         }
-        self.tried.insert(candidate.clone());
-        if !self.speller.check_word(&candidate)? {
+        self.tried.insert(candidate.to_vec());
+        if !self.speller.check_word(candidate)? {
             return Ok(false);
         }
-        let suggestion = self.create_suggestion(candidate)?;
+        let suggestion = self.create_suggestion(candidate.to_vec())?;
         Ok(self.result.add(suggestion))
     }
 }

@@ -83,6 +83,46 @@ struct WeightedRoot {
     entry_id: u32,
 }
 
+/// Keeps the [`MAX_ROOTS`] best roots.
+struct BestRoots {
+    /// The worst element comes first.
+    queue: PriorityQueue<WeightedRoot, fn(&WeightedRoot, &WeightedRoot) -> bool>,
+}
+
+impl BestRoots {
+    fn new() -> Self {
+        Self {
+            queue: PriorityQueue::new(|a, b| a.weighted > b.weighted),
+        }
+    }
+
+    /// The worst of the roots, if there are enough of them.
+    fn worst(&self) -> Option<&Weighted> {
+        self.queue
+            .peek()
+            .filter(|_| self.queue.len() == MAX_ROOTS)
+            .map(|root| &root.weighted)
+    }
+
+    fn are_better_than(&self, score: i32, word: &[char]) -> bool {
+        self.worst()
+            .is_some_and(|worst| worst.is_better(score, word))
+    }
+
+    fn push(&mut self, root: WeightedRoot) {
+        self.queue.push(root);
+        if self.queue.len() > MAX_ROOTS {
+            self.queue.pop();
+        }
+    }
+
+    fn into_sorted(self) -> Vec<WeightedRoot> {
+        let mut roots = self.queue.into_vec();
+        roots.sort_by(|a, b| a.weighted.cmp(&b.weighted));
+        roots
+    }
+}
+
 impl<'s> GeneratingSuggester<'s> {
     pub(crate) fn new(
         speller: &'s Hunspell<'s>,
@@ -114,65 +154,65 @@ impl<'s> GeneratingSuggester<'s> {
         original_case: WordCase,
     ) -> Checked<Vec<WeightedRoot>> {
         let dictionary = self.dictionary;
-        // The worst element comes first.
-        let mut roots =
-            PriorityQueue::new(|a: &WeightedRoot, b: &WeightedRoot| a.weighted > b.weighted);
         let ignore_title_case =
             original_case == WordCase::Lower && !dictionary.has_language(&["de"]);
         let scorer = TrigramScorer::new(word);
         let form_step = dictionary.form_step();
-        let mut process = |root: &[char], is_title_case: bool, score: i32, forms: Forms<'_>| {
-            if ignore_title_case && is_title_case || score == 0 {
-                // No common characters at all, do not suggest this root.
-                return Ok(());
-            }
-            let score = score + to_i32(common_prefix(word, root))
-                - longer_worse_penalty(word.len(), root.len());
-            if roots.len() == MAX_ROOTS
-                && roots
-                    .peek()
-                    .is_some_and(|worst| worst.weighted.is_better(score, root))
-            {
-                return Ok(());
-            }
-            self.speller.check_time()?;
-            // With morphological data, Lucene looks at every second homonym only.
-            for form in forms.iter().step_by(form_step) {
-                roots.push(WeightedRoot {
-                    weighted: Weighted {
-                        score,
-                        word: root.to_vec(),
-                    },
-                    entry_id: form.entry_id,
-                });
-                if roots.len() > MAX_ROOTS {
-                    roots.pop();
+        let mut best = BestRoots::new();
+        let consider =
+            |best: &mut BestRoots, root: &[char], score: i32, forms: Forms<'_>| -> Checked<()> {
+                if score == 0 {
+                    // No common characters at all, do not suggest this root.
+                    return Ok(());
                 }
-            }
-            Ok(())
-        };
+                let score = score + to_i32(common_prefix(word, root))
+                    - longer_worse_penalty(word.len(), root.len());
+                if best.are_better_than(score, root) {
+                    return Ok(());
+                }
+                self.speller.check_time()?;
+                // With morphological data, Lucene looks at every second homonym only.
+                for form in forms.iter().step_by(form_step) {
+                    best.push(WeightedRoot {
+                        weighted: Weighted {
+                            score,
+                            word: root.to_vec(),
+                        },
+                        entry_id: form.entry_id,
+                    });
+                }
+                Ok(())
+            };
 
         let min_length = word.len().saturating_sub(MAX_ROOT_LENGTH_DIFF).max(1);
         let max_length = word.len() + MAX_ROOT_LENGTH_DIFF;
         if let Some(cache) = self.entry_cache {
             cache.process_words(dictionary, min_length, max_length, |entry| {
+                let limit = scorer.limit(entry.char_set)
+                    - longer_worse_penalty(word.len(), entry.root.len());
+                if best.worst().is_some_and(|worst| worst.score > limit)
+                    || ignore_title_case && entry.has_title_case
+                {
+                    return Ok(());
+                }
                 let score = scorer.score(entry.lower_case_root.iter().copied());
-                process(entry.root, entry.has_title_case, score, entry.forms)
+                consider(&mut best, entry.root, score, entry.forms)
             })?;
         } else {
             dictionary
                 .words
                 .process_words(min_length, max_length, true, |entry| {
-                    let is_title_case = ignore_title_case
+                    if ignore_title_case
                         && is_upper(entry.root[0])
-                        && WordCase::of(entry.root) == WordCase::Title;
+                        && WordCase::of(entry.root) == WordCase::Title
+                    {
+                        return Ok(());
+                    }
                     let lower = entry.root.iter().map(|&c| dictionary.case_fold(c));
-                    process(entry.root, is_title_case, scorer.score(lower), entry.forms)
+                    consider(&mut best, entry.root, scorer.score(lower), entry.forms)
                 })?;
         }
-        let mut roots = roots.into_vec();
-        roots.sort_by(|a, b| a.weighted.cmp(&b.weighted));
-        Ok(roots)
+        Ok(best.into_sorted())
     }
 
     fn expand_roots(&self, misspelled: &[char], roots: &[WeightedRoot]) -> Vec<Weighted> {

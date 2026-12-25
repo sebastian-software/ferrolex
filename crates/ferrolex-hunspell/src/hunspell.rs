@@ -473,7 +473,8 @@ impl<'d> Hunspell<'d> {
             None => WordContext::CompoundBegin,
             Some(_) => WordContext::CompoundMiddle,
         };
-        if !self.dictionary.has_compound_replacements {
+        let starts = &self.dictionary.compound_replacement_starts;
+        if !starts.contains(&text[start + length]) {
             return Ok(false);
         }
         for pattern in &self.dictionary.check_compound_patterns {

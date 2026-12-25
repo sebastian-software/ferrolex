@@ -23,7 +23,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use std::sync::OnceLock;
 
 use super::{analyses, analysis_of, fixtures, read};
 use crate::chars::is_whitespace;
@@ -33,7 +32,7 @@ use crate::flags::FLAG_UNSET;
 use crate::hunspell::Hunspell;
 use crate::loading::{ImportOptions, load};
 use crate::ngram_fragment_checker::NGramFragmentChecker;
-use crate::suggester::Suggester;
+use crate::suggester::{Suggester, SuggesterCache};
 use crate::to_chars;
 use crate::word_form_generator::WordFormGenerator;
 
@@ -107,7 +106,7 @@ impl Expectations {
             return Vec::new();
         };
         let dictionary = &self.dictionary;
-        let cache = OnceLock::new();
+        let cache = SuggesterCache::default();
         let has_compounds = dictionary.compound_rules.is_some()
             || dictionary.compound_begin != FLAG_UNSET
             || dictionary.compound_flag != FLAG_UNSET;
@@ -117,10 +116,7 @@ impl Expectations {
             .collect();
         let mut suggesters = vec![
             ("default", Suggester::new(dictionary)),
-            (
-                "caching",
-                Suggester::new(dictionary).with_entry_cache(&cache),
-            ),
+            ("caching", Suggester::new(dictionary).with_cache(&cache)),
         ];
         for checker in &checkers {
             let suggester = Suggester::new(dictionary).with_fragment_checker(checker);

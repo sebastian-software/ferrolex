@@ -24,6 +24,20 @@ use crate::generating_suggester::ngram_score;
 const N: usize = 3;
 const SLOTS: usize = 256;
 
+/// A set with one of 64 bits for every character of a word.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CharSet(u64);
+
+impl CharSet {
+    pub(crate) fn of(word: impl Iterator<Item = char>) -> Self {
+        Self(word.fold(0, |set, c| set | 1 << char_bit(c)))
+    }
+}
+
+fn char_bit(c: char) -> u32 {
+    u32::from(c) % u64::BITS
+}
+
 /// Computes the same score as a non-weighted [`ngram_score`] with trigrams, but
 /// faster. Lucene uses an automaton for this.
 ///
@@ -35,6 +49,9 @@ pub(crate) struct TrigramScorer<'w> {
     /// An open-addressing hash table from characters to positions, or `None` if the
     /// word has too many characters.
     table: Option<Box<[(char, u128); SLOTS]>>,
+    chars: CharSet,
+    /// The positions of the characters for each bit in a [`CharSet`].
+    positions: [u128; u64::BITS as usize],
 }
 
 impl<'w> TrigramScorer<'w> {
@@ -48,7 +65,38 @@ impl<'w> TrigramScorer<'w> {
             }
             table
         });
-        Self { word, table }
+        let mut positions = [0; u64::BITS as usize];
+        for (position, &c) in word.iter().enumerate().take(u128::BITS as usize) {
+            positions[char_bit(c) as usize] |= 1 << position;
+        }
+        Self {
+            word,
+            table,
+            chars: CharSet::of(word.iter().copied()),
+            positions,
+        }
+    }
+
+    /// An upper bound for the score of a word with these characters plus the length
+    /// of its common prefix with the first word.
+    pub(crate) fn limit(&self, other: CharSet) -> i32 {
+        if self.table.is_none() {
+            return i32::MAX;
+        }
+        // The positions in the first word with characters that the other one may have.
+        let mut covered = 0_u128;
+        let mut shared = self.chars.0 & other.0;
+        while shared != 0 {
+            covered |= self.positions[shared.trailing_zeros() as usize];
+            shared &= shared - 1;
+        }
+        let pairs = covered & covered << 1;
+        let triples = pairs & covered << 2;
+        let limit = covered.count_ones()
+            + pairs.count_ones()
+            + triples.count_ones()
+            + covered.trailing_ones();
+        limit.cast_signed()
     }
 
     /// Counts the occurrences of all distinct substrings of `other` with up to three
@@ -93,6 +141,7 @@ fn find_slot(table: &[(char, u128); SLOTS], c: char) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::word_storage::common_prefix;
 
     #[test]
     fn agrees_with_the_ngram_score() {
@@ -103,9 +152,17 @@ mod tests {
             for second in words {
                 let first: Vec<char> = first.chars().collect();
                 let second: Vec<char> = second.chars().collect();
+                let scorer = TrigramScorer::new(&first);
+                let score = scorer.score(second.iter().copied());
                 assert_eq!(
-                    TrigramScorer::new(&first).score(second.iter().copied()),
+                    score,
                     ngram_score(N, &first, &second, false),
+                    "{first:?} {second:?}"
+                );
+                let limit = scorer.limit(CharSet::of(second.iter().copied()));
+                let prefix = common_prefix(&first, &second);
+                assert!(
+                    score + i32::try_from(prefix).unwrap() <= limit,
                     "{first:?} {second:?}"
                 );
             }

@@ -74,6 +74,10 @@ impl SpecialFlags {
     pub(crate) fn contains(self, flag: SpecialFlag) -> bool {
         self.0 & 1 << flag as u8 != 0
     }
+
+    pub(crate) fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
 }
 
 /// How the `FLAG` directive says flags are written.

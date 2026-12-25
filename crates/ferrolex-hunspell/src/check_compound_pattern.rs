@@ -116,8 +116,9 @@ impl CheckCompoundPattern {
         Some(expanded)
     }
 
-    pub(crate) fn has_replacement(&self) -> bool {
-        self.replacement.is_some()
+    /// The first character of the replacement, if there is one.
+    pub(crate) fn replacement_start(&self) -> Option<char> {
+        self.replacement.as_ref()?.first().copied()
     }
 
     pub(crate) fn end_length(&self) -> usize {
@@ -126,6 +127,7 @@ impl CheckCompoundPattern {
 }
 
 fn chars_match(word: &[char], offset: usize, pattern: &[char]) -> bool {
-    word.get(offset..)
-        .is_some_and(|rest| rest.starts_with(pattern))
+    // The patterns are so short that a loop is faster than comparing slices.
+    word.get(offset..offset + pattern.len())
+        .is_some_and(|part| part.iter().zip(pattern).all(|(a, b)| a == b))
 }

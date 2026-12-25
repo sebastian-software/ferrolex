@@ -31,6 +31,52 @@ const SUGGESTIBLE_MASK: u32 = 0x20;
 const MAX_STORED_LENGTH: u32 = SUGGESTIBLE_MASK - 1;
 const MAX_COLLISIONS: u8 = 20;
 
+/// The inverse of 31 modulo 2^32.
+const INVERSE_31: u32 = 0xbdef_7bdf;
+
+/// Java's hash of a string: a polynomial in 31, so that it can follow changes at both
+/// ends of the word.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct WordHash(u32);
+
+impl WordHash {
+    pub(crate) fn of(word: &[char]) -> Self {
+        Self::default().followed_by(word)
+    }
+
+    /// The hash of the word with more characters at the end.
+    pub(crate) fn followed_by(self, chars: &[char]) -> Self {
+        Self(chars.iter().fold(self.0, |hash, &c| {
+            hash.wrapping_mul(31).wrapping_add(u32::from(c))
+        }))
+    }
+
+    /// The hash of the word with another word of the given length at the end.
+    pub(crate) fn followed_by_word(self, other: Self, length: usize) -> Self {
+        let length = u32::try_from(length).unwrap_or(u32::MAX);
+        let weight = 31_u32.wrapping_pow(length);
+        Self(self.0.wrapping_mul(weight).wrapping_add(other.0))
+    }
+
+    /// The hash of the word without its last character.
+    pub(crate) fn without_last(self, c: char) -> Self {
+        Self(self.0.wrapping_sub(u32::from(c)).wrapping_mul(INVERSE_31))
+    }
+
+    /// The hash with evenly distributed bits.
+    pub(crate) fn mixed(self) -> u32 {
+        let hash = (self.0 ^ self.0 >> 15).wrapping_mul(0x2c1b_3c6d);
+        (hash ^ hash >> 12).wrapping_mul(0x297a_2d39) ^ hash >> 15
+    }
+
+    /// The index in a hash table, and one of eight bits that is independent of it.
+    fn place(self, table_length: usize) -> (usize, u8) {
+        // Java's remainder has the sign of the hash, which Lucene then drops.
+        let hash = self.0.cast_signed().unsigned_abs() as usize;
+        (hash % table_length, 1 << (hash / table_length % 8))
+    }
+}
+
 /// A data structure for memory-efficient word storage and fast lookup and
 /// enumeration. Each dictionary entry is stored as:
 ///
@@ -59,6 +105,9 @@ pub(crate) struct WordStorage {
     ///   whether the entry makes sense in suggestions, and the length of the entry
     ///   or [`MAX_STORED_LENGTH`] if it is longer
     hash_table: Box<[u32]>,
+    /// For every place in the hash table the bits of the entries there, to rule out
+    /// most of the words that are not in the dictionary.
+    bits: Box<[u8]>,
     /// The word entries, with all numbers in a variable-length format:
     ///
     /// - the word's last character
@@ -73,23 +122,32 @@ pub(crate) struct WordStorage {
 /// A word in two parts, so that affixes can be exchanged without copying the word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Joined<'w> {
-    pub(crate) first: &'w [char],
-    pub(crate) second: &'w [char],
+    first: &'w [char],
+    second: &'w [char],
+    hash: WordHash,
 }
 
 impl<'w> Joined<'w> {
-    fn chars(self) -> impl DoubleEndedIterator<Item = char> + 'w {
-        self.first.iter().chain(self.second).copied()
+    pub(crate) fn new(first: &'w [char], second: &'w [char]) -> Self {
+        Self::with_hash(first, second, WordHash::of(first).followed_by(second))
     }
 
-    fn split_last(self) -> Option<(char, Self)> {
-        let Self { first, second } = self;
-        match second.split_last() {
-            Some((&last, second)) => Some((last, Self { first, second })),
-            None => first
-                .split_last()
-                .map(|(&last, first)| (last, Self { first, second })),
+    /// `hash` is the hash of the whole word.
+    pub(crate) fn with_hash(first: &'w [char], second: &'w [char], hash: WordHash) -> Self {
+        debug_assert_eq!(hash, WordHash::of(first).followed_by(second));
+        Self {
+            first,
+            second,
+            hash,
         }
+    }
+
+    pub(crate) fn hash(self) -> WordHash {
+        self.hash
+    }
+
+    fn chars(self) -> impl DoubleEndedIterator<Item = char> + Clone + 'w {
+        self.first.iter().chain(self.second).copied()
     }
 
     /// The word in one piece.
@@ -97,15 +155,6 @@ impl<'w> Joined<'w> {
         match (self.first, self.second) {
             (word, []) | ([], word) => Cow::Borrowed(word),
             (first, second) => Cow::Owned([first, second].concat()),
-        }
-    }
-}
-
-impl<'w> From<&'w [char]> for Joined<'w> {
-    fn from(word: &'w [char]) -> Self {
-        Self {
-            first: word,
-            second: &[],
         }
     }
 }
@@ -151,13 +200,21 @@ pub(crate) struct Entry<'e> {
 }
 
 impl WordStorage {
+    /// Whether there can be a word with this hash.
+    pub(crate) fn might_contain(&self, hash: WordHash) -> bool {
+        let (index, bit) = hash.place(self.hash_table.len());
+        self.bits[index] & bit != 0
+    }
+
     pub(crate) fn lookup(&self, word: Joined<'_>) -> Option<Forms<'_>> {
-        let entry_code = self.hash_table[bucket(word.chars(), self.hash_table.len())];
-        if entry_code == 0 {
+        let (index, bit) = word.hash.place(self.hash_table.len());
+        if self.bits[index] & bit == 0 {
             return None;
         }
-        let (last_char, prefix) = word.split_last()?;
+        let entry_code = self.hash_table[index];
         let length = word.first.len() + word.second.len();
+        let mut prefix = word.chars();
+        let last_char = prefix.next_back()?;
         let mut position = entry_code & OFFSET_MASK;
         let mut mask = entry_code >> OFFSET_BITS;
         loop {
@@ -170,7 +227,7 @@ impl WordStorage {
                 mask = u32::from(reader.byte());
                 position -= reader.read();
             }
-            if might_match && self.is_same_text(prefix, previous) {
+            if might_match && self.is_same_text(prefix.clone(), previous) {
                 return Some(self.forms(reader));
             }
             if is_last {
@@ -230,6 +287,52 @@ impl WordStorage {
         Ok(())
     }
 
+    /// The hashes of all distinct beginnings of the entries, including the whole
+    /// words.
+    pub(crate) fn beginnings(&self) -> Vec<WordHash> {
+        let mut positions = Vec::new();
+        for &entry_code in &self.hash_table {
+            if entry_code == 0 {
+                continue;
+            }
+            let mut position = entry_code & OFFSET_MASK;
+            let mut mask = entry_code >> OFFSET_BITS;
+            positions.push(position);
+            while mask & COLLISION_MASK != 0 {
+                let mut reader = self.reader(position);
+                reader.read();
+                reader.read();
+                mask = u32::from(reader.byte());
+                position -= reader.read();
+                positions.push(position);
+            }
+        }
+        // The entries were stored in alphabetical order. Each of them follows the data
+        // for the characters that it does not share with the entry before.
+        positions.sort_unstable();
+        let mut hashes = Vec::new();
+        let mut path: Vec<(u32, WordHash)> = Vec::new();
+        let mut added = Vec::new();
+        let mut last_entry = 0;
+        for entry in positions {
+            let mut position = entry;
+            while position > last_entry {
+                let mut reader = self.reader(position);
+                added.push((position, to_char(reader.read())));
+                position -= reader.read();
+            }
+            while path.pop_if(|(shared, _)| *shared > position).is_some() {}
+            let mut hash = path.last().map_or(WordHash::default(), |&(_, hash)| hash);
+            for (position, c) in added.drain(..).rev() {
+                hash = hash.followed_by(&[c]);
+                hashes.push(hash);
+                path.push((position, hash));
+            }
+            last_entry = entry;
+        }
+        hashes
+    }
+
     fn reader(&self, position: u32) -> Reader<'_> {
         Reader {
             data: &self.word_data,
@@ -262,8 +365,8 @@ impl WordStorage {
         }
     }
 
-    fn is_same_text(&self, text: Joined<'_>, mut position: u32) -> bool {
-        for expected in text.chars().rev() {
+    fn is_same_text(&self, text: impl DoubleEndedIterator<Item = char>, mut position: u32) -> bool {
+        for expected in text.rev() {
             if position == 0 {
                 return false;
             }
@@ -325,19 +428,11 @@ fn has_length_in_range(mask: u32, min_length: usize, max_length: usize) -> bool 
     }
 }
 
-/// The index of a word in the hash table, based on Java's string hash.
-fn bucket(word: impl Iterator<Item = char>, table_length: usize) -> usize {
-    let hash = word.fold(0_i32, |hash, c| {
-        hash.wrapping_mul(31).wrapping_add_unsigned(u32::from(c))
-    });
-    // Java's remainder has the sign of the hash, which Lucene then drops.
-    hash.unsigned_abs() as usize % table_length
-}
-
 pub(crate) struct Builder<'f> {
     has_custom_morph_data: bool,
     no_suggest_flags: Vec<Flag>,
     hash_table: Vec<u32>,
+    bits: Vec<u8>,
     chain_lengths: Vec<u8>,
     word_data: Vec<u8>,
     flags: &'f mut FlagEnumerator,
@@ -362,6 +457,7 @@ impl<'f> Builder<'f> {
             has_custom_morph_data,
             no_suggest_flags,
             hash_table: vec![0; word_count.max(1)],
+            bits: vec![0; word_count.max(1)],
             chain_lengths: vec![0; word_count.max(1)],
             // The zero position is the root and contains nothing.
             word_data: vec![0],
@@ -449,17 +545,18 @@ impl<'f> Builder<'f> {
         }
 
         let position = self.position()?;
-        let bucket = bucket(entry.iter().copied(), self.hash_table.len());
-        let previous_code = self.hash_table[bucket];
+        let (index, bit) = WordHash::of(&entry).place(self.hash_table.len());
+        self.bits[index] |= bit;
+        let previous_code = self.hash_table[index];
         let mask = if previous_code == 0 {
             0
         } else {
             COLLISION_MASK
         } | if is_suggestible { SUGGESTIBLE_MASK } else { 0 }
             | u32::try_from(entry.len()).map_or(MAX_STORED_LENGTH, |l| l.min(MAX_STORED_LENGTH));
-        self.hash_table[bucket] = mask << OFFSET_BITS | position;
-        self.chain_lengths[bucket] += 1;
-        if self.chain_lengths[bucket] > MAX_COLLISIONS {
+        self.hash_table[index] = mask << OFFSET_BITS | position;
+        self.chain_lengths[index] += 1;
+        if self.chain_lengths[index] > MAX_COLLISIONS {
             return Err("Too many hash collisions in the word list".to_owned());
         }
 
@@ -501,6 +598,7 @@ impl<'f> Builder<'f> {
             max_entry_length: self.max_entry_length,
             has_custom_morph_data: self.has_custom_morph_data,
             hash_table: self.hash_table.into_boxed_slice(),
+            bits: self.bits.into_boxed_slice(),
             word_data: self.word_data.into_boxed_slice(),
         })
     }

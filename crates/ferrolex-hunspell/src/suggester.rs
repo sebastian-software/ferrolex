@@ -31,6 +31,7 @@ use crate::modifying_suggester::ModifyingSuggester;
 use crate::suggestible_entry_cache::SuggestibleEntryCache;
 use crate::suggestion::{Suggestion, Suggestions};
 use crate::timeout::TimeLimit;
+use crate::word_beginnings::WordBeginnings;
 use crate::word_case::WordCase;
 
 /// Longer words get no suggestions.
@@ -49,9 +50,32 @@ const MAX_WORD_LENGTH: usize = 100;
 ///    noticeable amount of time.
 pub(crate) struct Suggester<'d> {
     dictionary: &'d Dictionary,
-    entry_cache: Option<&'d OnceLock<SuggestibleEntryCache>>,
+    cache: Option<&'d SuggesterCache>,
     fragment_checker: &'d dyn FragmentChecker,
     proceed_past_rep: bool,
+}
+
+/// Data about a dictionary that speeds up the search. It is collected when it is
+/// needed for the first time.
+#[derive(Debug, Default)]
+pub(crate) struct SuggesterCache {
+    entries: OnceLock<SuggestibleEntryCache>,
+    beginnings: OnceLock<Option<WordBeginnings>>,
+}
+
+impl SuggesterCache {
+    /// The dictionary entries, stored as fast-to-iterate plain words.
+    fn entries(&self, dictionary: &Dictionary) -> &SuggestibleEntryCache {
+        self.entries
+            .get_or_init(|| SuggestibleEntryCache::new(dictionary))
+    }
+
+    /// The possible beginnings of words, if that is known for the dictionary.
+    pub(crate) fn beginnings(&self, dictionary: &Dictionary) -> Option<&WordBeginnings> {
+        self.beginnings
+            .get_or_init(|| WordBeginnings::new(dictionary))
+            .as_ref()
+    }
 }
 
 /// The suggestions for one word.
@@ -66,18 +90,16 @@ impl<'d> Suggester<'d> {
     pub(crate) fn new(dictionary: &'d Dictionary) -> Self {
         Self {
             dictionary,
-            entry_cache: None,
+            cache: None,
             fragment_checker: &EverythingPossible,
             proceed_past_rep: false,
         }
     }
 
-    /// Improves the performance of the enumeration, but uses more memory: the
-    /// dictionary entries are stored as fast-to-iterate plain words. The cache is
-    /// filled when it is needed for the first time.
-    pub(crate) fn with_entry_cache(self, cache: &'d OnceLock<SuggestibleEntryCache>) -> Self {
+    /// Improves the performance, but uses more memory.
+    pub(crate) fn with_cache(self, cache: &'d SuggesterCache) -> Self {
         Self {
-            entry_cache: Some(cache),
+            cache: Some(cache),
             ..self
         }
     }
@@ -152,15 +174,14 @@ impl<'d> Suggester<'d> {
             word,
             word_case,
             self.fragment_checker,
+            self.cache,
             self.proceed_past_rep,
         )
         .suggest()?;
 
         if !has_good_suggestions && dictionary.max_ngram_suggestions > 0 {
-            let cache = self
-                .entry_cache
-                .map(|cache| cache.get_or_init(|| SuggestibleEntryCache::new(dictionary)));
-            let generated = GeneratingSuggester::new(&speller, cache).suggest(
+            let entries = self.cache.map(|cache| cache.entries(dictionary));
+            let generated = GeneratingSuggester::new(&speller, entries).suggest(
                 &dictionary.to_lower_case(word),
                 word_case,
                 suggestions,

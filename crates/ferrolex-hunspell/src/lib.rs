@@ -21,7 +21,6 @@
 #![warn(missing_docs)]
 
 use std::fmt;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use ferrolex_core::{
@@ -65,6 +64,7 @@ mod suggestible_entry_cache;
 mod suggestion;
 mod timeout;
 mod trigram_scorer;
+mod word_beginnings;
 mod word_case;
 mod word_context;
 #[cfg(test)]
@@ -79,8 +79,7 @@ pub use loading::ImportOptions;
 use dictionary::Dictionary;
 use hunspell::Hunspell;
 use stemmer::Stemmer;
-use suggester::Suggester;
-use suggestible_entry_cache::SuggestibleEntryCache;
+use suggester::{Suggester, SuggesterCache};
 
 /// Loads a Hunspell dictionary from the contents of its affix file and its
 /// dictionary file.
@@ -110,14 +109,14 @@ pub fn import_with_options(
 ) -> Result<HunspellDictionary, ImportError> {
     Ok(HunspellDictionary {
         dictionary: loading::load(affix, &[dictionary], options)?,
-        entry_cache: OnceLock::new(),
+        suggester_cache: SuggesterCache::default(),
     })
 }
 
 /// A loaded Hunspell dictionary.
 pub struct HunspellDictionary {
     dictionary: Dictionary,
-    entry_cache: OnceLock<SuggestibleEntryCache>,
+    suggester_cache: SuggesterCache,
 }
 
 impl HunspellDictionary {
@@ -142,7 +141,7 @@ impl HunspellDictionary {
     #[must_use]
     pub fn suggest_within(&self, word: &str, time_limit: Option<Duration>) -> Suggestions {
         let output = Suggester::new(&self.dictionary)
-            .with_entry_cache(&self.entry_cache)
+            .with_cache(&self.suggester_cache)
             .suggest(&to_chars(word), time_limit);
         let completeness = if output.is_stopped {
             Completeness::TimeLimitReached
