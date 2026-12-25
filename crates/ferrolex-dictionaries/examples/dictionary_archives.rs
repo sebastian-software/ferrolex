@@ -347,7 +347,7 @@ fn patiently<E: Display>(
     url: &str,
     download: impl Fn(&str) -> std::result::Result<Vec<u8>, E>,
 ) -> std::result::Result<Vec<u8>, E> {
-    for seconds in [2, 10, 30] {
+    for seconds in [2, 10, 30, 60, 120] {
         match download(url) {
             Ok(bytes) => return Ok(bytes),
             Err(error) => eprintln!("{url}: {error}; trying again"),
