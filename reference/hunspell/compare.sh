@@ -10,28 +10,14 @@ export LC_ALL=C
 
 results=${1:?usage: compare.sh <results of a set of dictionaries>}
 workspace_root=$(cd "$(dirname "$0")/../.." && pwd)
-build="$workspace_root/target/hunspell"
-revision=5c3bd54650936e0546b843f0d99be7fe8033a3a8
-
-if [[ ! -x "$build/check" ]]; then
-  mkdir -p "$build/source"
-  git -C "$build/source" init --quiet
-  git -C "$build/source" fetch --quiet --depth 1 \
-    https://github.com/hunspell/hunspell.git "$revision"
-  git -C "$build/source" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
-  libraries=()
-  [[ $(uname) == Darwin ]] && libraries=(-liconv)
-  "${CXX:-c++}" -std=c++17 -O2 -DHUNSPELL_STATIC -DBUILDING_LIBHUNSPELL \
-    -I "$build/source/src/hunspell" -o "$build/check" \
-    "$workspace_root/reference/hunspell/check.cxx" "$build"/source/src/hunspell/*.cxx \
-    ${libraries[@]+"${libraries[@]}"}
-fi
+# shellcheck source=reference/hunspell/common.sh
+source "$workspace_root/reference/hunspell/common.sh"
 
 compare() {
   local name=$1 dictionary="$results/dictionaries/$1" expected="$results/expected/$1"
   local recognition suggestions
   recognition=$(cut -f1 "$expected/check.tsv" |
-    "$build/check" spell "$dictionary.aff" "$dictionary.dic" |
+    "$hunspell_check" spell "$dictionary.aff" "$dictionary.dic" |
     paste "$expected/check.tsv" - |
     awk -F '\t' '
       $2 == 1 && $3 == 0 { only_lucene++ }
@@ -41,7 +27,7 @@ compare() {
           only_lucene, only_hunspell
       }')
   suggestions=$(grep -v $'\ttimeout' "$expected/suggest.tsv" | cut -f1 |
-    "$build/check" suggest "$dictionary.aff" "$dictionary.dic" |
+    "$hunspell_check" suggest "$dictionary.aff" "$dictionary.dic" |
     paste <(grep -v $'\ttimeout' "$expected/suggest.tsv") - |
     awk -F '\t' '
       { split($3, words, "\037"); same += words[1] == $4 }

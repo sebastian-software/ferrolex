@@ -5,11 +5,20 @@
 // line for each word: 1 or 0 for accepted or rejected, or the first suggestion.
 //
 // Usage: check spell|suggest <affix file> <dictionary file> < words
+//
+// With "measure", it prints how long Hunspell needs instead. This is the counterpart
+// of MeasureSpeed.java and measure_speed.rs. It reads the words that Lucene has been
+// asked about, runs in one thread, and counts only the second round.
+//
+// Usage: check measure <directory with dictionaries and expected> <name>
 
 #include <iconv.h>
 
+#include <chrono>
+#include <fstream>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "hunspell.hxx"
 
@@ -31,9 +40,47 @@ std::string convert(iconv_t converter, std::string text) {
   return converted;
 }
 
+using Clock = std::chrono::steady_clock;
+
+double microseconds_since(Clock::time_point start) {
+  return std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+}
+
+int measure(const std::string& directory, const std::string& name) {
+  const std::string files = directory + "/dictionaries/" + name;
+  auto start = Clock::now();
+  Hunspell hunspell((files + ".aff").c_str(), (files + ".dic").c_str());
+  std::cout << name << " load: " << microseconds_since(start) / 1000 << " ms\n";
+
+  const iconv_t encoder = iconv_open(hunspell.get_dict_encoding().c_str(), "UTF-8");
+  for (const std::string kind : {"check", "suggest"}) {
+    std::vector<std::string> words;
+    std::ifstream lines(directory + "/expected/" + name + "/" + kind + ".tsv");
+    for (std::string line; std::getline(lines, line);) {
+      const size_t end = line.find('\t');
+      const std::string word = convert(encoder, line.substr(0, end));
+      if (!word.empty() && line.compare(end + 1, 7, "timeout") != 0) {
+        words.push_back(word);
+      }
+    }
+    for (int round = 0; round < 2; round++) {
+      start = Clock::now();
+      for (const std::string& word : words) {
+        kind == "check" ? hunspell.spell(word) : !hunspell.suggest(word).empty();
+      }
+    }
+    std::cout << name << ' ' << kind << ": " << microseconds_since(start) / words.size()
+              << " us per word\n";
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 4 && argv[1] == std::string("measure")) {
+    return measure(argv[2], argv[3]);
+  }
   if (argc != 4) {
     std::cerr << "usage: check spell|suggest <affix file> <dictionary file> < words\n";
     return 2;

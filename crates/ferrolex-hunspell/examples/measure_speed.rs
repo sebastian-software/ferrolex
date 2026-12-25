@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         // Lucene's program tolerates nothing either, except where this is needed.
         let dictionary = import_with_options(&affix, &words, ImportOptions::default())
             .or_else(|_| import_with_options(&affix, &words, ImportOptions::tolerant()))?;
-        println!("{name} load: {:.0} ms", start.elapsed().as_secs_f64() * 1e3);
+        println!("{name} load: {:.1} ms", start.elapsed().as_secs_f64() * 1e3);
 
         let expected = directory.join("expected").join(&name);
         measure(&name, &expected, "check", |word| {
@@ -63,6 +63,6 @@ fn measure(
     }
     #[expect(clippy::cast_precision_loss, reason = "there are not that many words")]
     let duration = start.elapsed().as_secs_f64() * 1e6 / words.len() as f64;
-    println!("{name} {kind}: {duration:.1} us per word");
+    println!("{name} {kind}: {duration:.2} us per word");
     Ok(())
 }

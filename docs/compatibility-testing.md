@@ -47,7 +47,7 @@ seconds are skipped, and the output says how many.
 
 ## Running single steps
 
-The tests read two environment variables. Without them, the comparisons do nothing.
+The tests read three environment variables. Without them, the comparisons do nothing.
 
 | Variable | Content |
 | --- | --- |

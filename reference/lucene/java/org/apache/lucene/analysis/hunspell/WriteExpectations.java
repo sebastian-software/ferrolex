@@ -111,7 +111,7 @@ public final class WriteExpectations {
     for (boolean isTolerant : new boolean[] {false, true}) {
       String name = isTolerant ? "tolerant" : "default";
       try {
-        Dictionary loaded = load(isTolerant);
+        Dictionary loaded = load(aff, dic, isTolerant);
         if (dictionary == null) {
           dictionary = loaded;
           status.add("used\t" + name);
@@ -138,7 +138,8 @@ public final class WriteExpectations {
     return words.size() + " words, " + slow + " slow suggestions";
   }
 
-  private Dictionary load(boolean isTolerant) throws Exception {
+  /** Loads a dictionary, on request with all three tolerance switches of {@link Dictionary}. */
+  static Dictionary load(Path aff, Path dic, boolean isTolerant) throws Exception {
     try (var affix = Files.newInputStream(aff);
         var words = Files.newInputStream(dic)) {
       return new Dictionary(affix, List.of(words), false, SortingStrategy.inMemory()) {

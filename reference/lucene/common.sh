@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by the scripts in this directory. Source it, do not run it.
 #
 # Compiles the Java programs against the pinned Lucene release and sets `classpath`.
@@ -33,4 +34,5 @@ download_jar lucene-core 13a83b0285b887009bc9f5c02bef91638bf762dc43a74b612cb0cbc
 download_jar lucene-analysis-common 5da88c28ec641d7262c18a76f45b8c0f65aefd524549168a5c0795de9098b185
 javac -d "$build/classes" -cp "$build/jars/*" \
   "$reference_root"/java/org/apache/lucene/analysis/hunspell/*.java
+# shellcheck disable=SC2034 # used by the scripts that source this file
 classpath="$build/classes:$build/jars/*"

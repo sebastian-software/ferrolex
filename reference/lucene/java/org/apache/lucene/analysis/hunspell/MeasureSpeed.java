@@ -21,6 +21,7 @@ package org.apache.lucene.analysis.hunspell;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 
 /**
@@ -38,21 +39,24 @@ public final class MeasureSpeed {
     for (String name : List.of(args).subList(1, args.length)) {
       Path files = directory.resolve("dictionaries");
       long start = System.nanoTime();
-      Dictionary dictionary;
-      try (var affix = Files.newInputStream(files.resolve(name + ".aff"));
-          var words = Files.newInputStream(files.resolve(name + ".dic"))) {
-        dictionary = new Dictionary(affix, List.of(words), false, SortingStrategy.inMemory());
-      }
+      Dictionary dictionary = load(files.resolve(name + ".aff"), files.resolve(name + ".dic"));
       double loading = (System.nanoTime() - start) / 1e6;
-      System.out.printf("%s load: %.0f ms%n", name, loading);
+      System.out.printf(Locale.ROOT, "%s load: %.1f ms%n", name, loading);
 
       var hunspell = new Hunspell(dictionary, TimeoutPolicy.NO_TIMEOUT, () -> {});
       var suggester = new Suggester(dictionary).withSuggestibleEntryCache();
-      var generator = new WordFormGenerator(dictionary);
       Path expected = directory.resolve("expected").resolve(name);
       measure(name, expected, "check", hunspell::spell);
       measure(name, expected, "suggest", word -> suggester.suggestNoTimeout(word, () -> {}));
-      measure(name, expected, "forms", word -> generator.getAllWordForms(word, () -> {}));
+    }
+  }
+
+  /** Tolerates mistakes only where a dictionary cannot be loaded otherwise. */
+  private static Dictionary load(Path aff, Path dic) throws Exception {
+    try {
+      return WriteExpectations.load(aff, dic, false);
+    } catch (Exception | AssertionError e) {
+      return WriteExpectations.load(aff, dic, true);
     }
   }
 
@@ -70,6 +74,7 @@ public final class MeasureSpeed {
       words.forEach(action);
       duration = (System.nanoTime() - start) / 1e3;
     }
-    System.out.printf("%s %s: %.1f us per word%n", name, kind, duration / words.size());
+    System.out.printf(
+        Locale.ROOT, "%s %s: %.2f us per word%n", name, kind, duration / words.size());
   }
 }
