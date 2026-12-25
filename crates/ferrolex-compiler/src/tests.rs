@@ -5,13 +5,13 @@ use ferrolex_suggest::{SuggestOptions, Suggester};
 use proptest::prelude::*;
 
 use crate::format::{
-    CHECKSUM_END, CHECKSUM_OFFSET, DATA_OFFSET, FORMAT_VERSION, INDEX_ENTRY_SIZE, INDEX_OFFSET,
-    checksum, put_u64, read_u32,
+    CHECKSUM_END, CHECKSUM_OFFSET, DATA_LEN_OFFSET, DATA_OFFSET, FILE_LEN_OFFSET, FORMAT_VERSION,
+    HEADER_SIZE, INDEX_ENTRY_SIZE, INDEX_OFFSET, checksum, put_u32, put_u64, read_u32,
 };
 use crate::{
-    CompileError, CompiledDictionary, FrequencyListError, LoadError, ValidationError,
-    compile_frequency_word_list, compile_words, inspect_compiled_artifact, is_frequency_word_list,
-    parse_frequency_word_list,
+    CompileError, CompiledDictionary, FrequencyListError, LoadError, MAX_COMPILED_ARTIFACT_BYTES,
+    ValidationError, compile_frequency_word_list, compile_words, inspect_compiled_artifact,
+    is_frequency_word_list, parse_frequency_word_list,
 };
 
 proptest! {
@@ -135,6 +135,12 @@ fn compiler_rejects_empty_words() {
 }
 
 #[test]
+fn compiler_rejects_words_that_the_loader_would_not_accept() {
+    let word = "a".repeat(MAX_COMPILED_ARTIFACT_BYTES - HEADER_SIZE);
+    assert_eq!(compile_words([word]), Err(CompileError::DictionaryTooLarge));
+}
+
+#[test]
 fn loader_rejects_payload_corruption_by_checksum() {
     let mut bytes = compile_words(["word"]).expect("valid words compile");
     let data_offset = usize::try_from(read_header_u64(&bytes, DATA_OFFSET)).expect("test platform");
@@ -188,6 +194,55 @@ fn validation_reports_unsorted_index_entries() {
         dictionary.validate(),
         Err(ValidationError::UnsortedWords { entry: 1 })
     );
+}
+
+#[test]
+fn validation_reports_bytes_without_a_meaning() {
+    let validate = |mut bytes: Vec<u8>| {
+        let file_len = u64::try_from(bytes.len()).expect("test platform");
+        put_u64(&mut bytes, FILE_LEN_OFFSET, file_len);
+        refresh_checksum(&mut bytes);
+        CompiledDictionary::load(bytes)
+            .expect("fast loading does not look at every byte")
+            .validate()
+    };
+    let insert_zeros = |bytes: &mut Vec<u8>, position: usize| {
+        bytes.splice(position..position, [0; 8]);
+    };
+    let unexpected = |offset| Err(ValidationError::UnexpectedBytes { offset });
+    // The index is at offset 64, its padding at 68, and the word at 72.
+    let compiled = compile_words(["word"]).expect("valid words compile");
+    assert_eq!(validate(compiled.clone()), Ok(()));
+
+    let mut bytes = compiled.clone();
+    put_u32(&mut bytes, 64, 1);
+    assert_eq!(validate(bytes), unexpected(72));
+
+    let mut bytes = compiled.clone();
+    bytes[70] = 1;
+    assert_eq!(validate(bytes), unexpected(68));
+
+    let mut bytes = compiled.clone();
+    insert_zeros(&mut bytes, 72);
+    put_u64(&mut bytes, DATA_OFFSET, 80);
+    assert_eq!(validate(bytes), unexpected(68));
+
+    let mut bytes = compiled;
+    insert_zeros(&mut bytes, 64);
+    put_u64(&mut bytes, INDEX_OFFSET, 72);
+    put_u64(&mut bytes, DATA_OFFSET, 80);
+    assert_eq!(validate(bytes), unexpected(64));
+
+    let mut bytes = compile_words::<[&str; 0], _>([]).expect("an empty list compiles");
+    assert_eq!(validate(bytes.clone()), Ok(()));
+    insert_zeros(&mut bytes, 64);
+    put_u64(&mut bytes, DATA_LEN_OFFSET, 8);
+    assert_eq!(validate(bytes), unexpected(64));
+
+    let mut bytes = compile_frequency_word_list("word\t7").expect("valid words compile");
+    assert_eq!(validate(bytes.clone()), Ok(()));
+    bytes[76] = 1;
+    assert_eq!(validate(bytes), unexpected(76));
 }
 
 #[test]

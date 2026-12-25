@@ -6,7 +6,9 @@ use crate::format::{
     INDEX_ENTRY_SIZE, INDEX_OFFSET, MAGIC, VERSION_OFFSET, WORD_COUNT_OFFSET, align_to_eight,
     checksum, put_u16, put_u32, put_u64,
 };
-use crate::{CompileError, FrequencyListError, parse_frequency_word_list};
+use crate::{
+    CompileError, FrequencyListError, MAX_COMPILED_ARTIFACT_BYTES, parse_frequency_word_list,
+};
 
 /// Unique words in UTF-8 byte order, each with an optional frequency.
 struct SortedWords {
@@ -50,7 +52,8 @@ impl SortedWords {
 /// # Errors
 ///
 /// Returns [`CompileError::EmptyWord`] for empty input entries or
-/// [`CompileError::DictionaryTooLarge`] if the output cannot be represented.
+/// [`CompileError::DictionaryTooLarge`] if the output would have more than
+/// [`MAX_COMPILED_ARTIFACT_BYTES`].
 pub fn compile_words<I, S>(words: I) -> Result<Vec<u8>, CompileError>
 where
     I: IntoIterator<Item = S>,
@@ -70,7 +73,7 @@ where
 /// # Errors
 ///
 /// Returns [`FrequencyListError`] when a data line is malformed or the
-/// resulting artifact exceeds native bounds.
+/// output would have more than [`MAX_COMPILED_ARTIFACT_BYTES`].
 pub fn compile_frequency_word_list(text: &str) -> Result<Vec<u8>, FrequencyListError> {
     let entries = parse_frequency_word_list(text)?;
     let entries = entries
@@ -103,8 +106,10 @@ fn write(sorted: &SortedWords) -> Option<Vec<u8>> {
     } else {
         (data_end, data_end)
     };
-    // The index holds positions in the data as 32-bit numbers.
-    u32::try_from(data_len).ok()?;
+    // Nobody could load a larger file.
+    if file_len > MAX_COMPILED_ARTIFACT_BYTES {
+        return None;
+    }
 
     let mut bytes = vec![0_u8; file_len];
     bytes[..MAGIC.len()].copy_from_slice(&MAGIC);

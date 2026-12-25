@@ -50,22 +50,22 @@ checksum checks. It intentionally does not decode every word, preserving the
 fast startup path required for a future mmap backing store. Lookup does a
 bounds-checked binary search directly over word bytes and allocates nothing.
 
-Version 2 accepts artifacts up to 128 MiB. The CLI checks a file's metadata
-before allocating its backing buffer, and the in-memory loader repeats the
-same limit. This is a resource boundary for untrusted artifacts, not a claim
-that the format has a permanently fixed maximum size.
+Version 2 accepts artifacts up to 128 MiB, and the compiler does not write larger
+ones. The CLI checks a file's metadata before allocating its backing buffer, and the
+in-memory loader repeats the same limit. This is a resource boundary for untrusted
+artifacts, not a claim that the format has a permanently fixed maximum size.
 
 `CompiledDictionary::validate` is the opt-in paranoid check. It verifies every
-index entry, data bounds, UTF-8 payload, non-empty word, and strict sort order.
-Call it in CI, before distributing a file, or when accepting untrusted input.
-Both paths treat every offset as untrusted and never create pointers from file
+index entry, data bounds, UTF-8 payload, non-empty word, and strict sort order. It also
+rejects files with bytes that belong to no section. Call it in CI, before distributing
+a file, or when accepting untrusted input. Both paths treat every offset as untrusted and never create pointers from file
 contents, following [ADR-0006](adr/0006-compiled-format-safety-and-layout.md).
 
 ## Compatibility
 
-Version 2 reserves feature bit `0` for a frequency table. When set, an aligned
-`u64` frequency record follows the word-data section for every indexed word;
-zero means no supplied frequency. The table affects suggestion ranking only.
+Version 2 reserves feature bit `0` for a frequency table. When set, the table follows the
+word-data section after zero to seven zero padding bytes. It has one `u64` record for every
+indexed word; zero means no supplied frequency. The table affects suggestion ranking only.
 Older readers reject the nonzero feature bit, so they fail closed rather than
 silently changing ranking behavior. All other feature bits and versions remain
 unsupported.

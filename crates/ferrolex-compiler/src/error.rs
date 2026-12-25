@@ -14,7 +14,7 @@ pub enum CompileError {
         /// One-based position in the supplied input.
         position: usize,
     },
-    /// The input cannot be represented by version 2 of the format.
+    /// The output would have more than [`MAX_COMPILED_ARTIFACT_BYTES`].
     DictionaryTooLarge,
 }
 
@@ -67,7 +67,11 @@ impl fmt::Display for CompileError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyWord { position } => write!(formatter, "word {position} is empty"),
-            Self::DictionaryTooLarge => write!(formatter, "dictionary is too large to compile"),
+            Self::DictionaryTooLarge => write!(
+                formatter,
+                "the compiled dictionary would exceed the {} MiB runtime limit",
+                MAX_COMPILED_ARTIFACT_BYTES / (1024 * 1024)
+            ),
         }
     }
 }
@@ -230,8 +234,11 @@ pub enum ValidationError {
         /// Zero-based index entry number that is not greater than its predecessor.
         entry: usize,
     },
-    /// The index has bytes after its declared entries before the data section.
-    UnexpectedIndexPadding,
+    /// The file has bytes that belong to no section.
+    UnexpectedBytes {
+        /// Where they start in the file.
+        offset: usize,
+    },
 }
 
 impl fmt::Display for ValidationError {
@@ -244,8 +251,11 @@ impl fmt::Display for ValidationError {
             Self::UnsortedWords { entry } => {
                 write!(formatter, "word {entry} is not strictly sorted")
             }
-            Self::UnexpectedIndexPadding => {
-                write!(formatter, "the index contains unexpected bytes before data")
+            Self::UnexpectedBytes { offset } => {
+                write!(
+                    formatter,
+                    "the file has unexpected bytes at offset {offset}"
+                )
             }
         }
     }

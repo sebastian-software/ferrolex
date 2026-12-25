@@ -101,21 +101,14 @@ impl CompiledDictionary {
         })
     }
 
-    /// Validates every word offset, UTF-8 payload, and sort-order invariant.
+    /// Validates every word offset, UTF-8 payload, and sort-order invariant, and that
+    /// the file has no bytes without a meaning.
     ///
     /// # Errors
     ///
     /// Returns a [`ValidationError`] with the malformed entry where applicable.
     pub fn validate(&self) -> Result<(), ValidationError> {
-        // Loading has checked that the index is inside the file.
-        let index_end = self.index_offset + self.word_count * INDEX_ENTRY_SIZE;
-        if self.bytes[index_end..self.data_offset]
-            .iter()
-            .any(|byte| *byte != 0)
-        {
-            return Err(ValidationError::UnexpectedIndexPadding);
-        }
-
+        self.validate_sections()?;
         let mut previous = None::<&[u8]>;
         for entry in 0..self.word_count {
             let word = self.word_bytes(entry)?;
@@ -131,6 +124,37 @@ impl CompiledDictionary {
             previous = Some(word);
         }
         Ok(())
+    }
+
+    /// Checks that only zeros for alignment lie between the sections.
+    fn validate_sections(&self) -> Result<(), ValidationError> {
+        // Loading has checked that all sections are inside the file, in this order.
+        let index_end = self.index_offset + self.word_count * INDEX_ENTRY_SIZE;
+        let data_end = self.data_offset + self.data_len;
+        let bytes_before_words = if self.is_empty() {
+            self.data_len
+        } else {
+            self.word_offsets(0).map_or(0, |(start, _)| start)
+        };
+        let is_padding = |start: usize, end: usize| {
+            align_to_eight(start) == Some(end)
+                && self.bytes[start..end].iter().all(|byte| *byte == 0)
+        };
+        let unexpected = if self.index_offset != HEADER_SIZE {
+            HEADER_SIZE
+        } else if !is_padding(index_end, self.data_offset) {
+            index_end
+        } else if bytes_before_words != 0 {
+            self.data_offset
+        } else if self
+            .frequency_offset
+            .is_some_and(|offset| !is_padding(data_end, offset))
+        {
+            data_end
+        } else {
+            return Ok(());
+        };
+        Err(ValidationError::UnexpectedBytes { offset: unexpected })
     }
 
     /// Returns the number of compiled unique words.
