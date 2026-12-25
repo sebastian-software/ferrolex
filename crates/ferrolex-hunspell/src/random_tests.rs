@@ -1,0 +1,95 @@
+//! Tests with small random dictionaries.
+//!
+//! Lucene does not have the shortcuts that ferrolex takes to be faster. They must not
+//! change any result.
+
+use proptest::prelude::*;
+
+use crate::dictionary::Dictionary;
+use crate::hunspell::Hunspell;
+use crate::loading::{ImportOptions, load};
+use crate::suggester::{Suggester, SuggesterCache};
+use crate::word_beginnings::WordBeginnings;
+
+/// Affix rules with few letters and flags, so that they often apply together.
+fn affix_rules() -> impl Strategy<Value = String> {
+    let rule = ("0|[ab]{1,2}", "0|[ab]{1,3}", "[A-D]{0,2}")
+        .prop_map(|(strip, text, flags)| format!("{strip} {text}/{flags} ."));
+    let affix = ("PFX|SFX", prop::collection::vec(rule, 1..4));
+    prop::collection::vec(affix, 4).prop_map(|affixes| {
+        let mut lines = Vec::new();
+        for (flag, (kind, rules)) in ('A'..).zip(affixes) {
+            lines.push(format!("{kind} {flag} Y {}", rules.len()));
+            lines.extend(rules.iter().map(|rule| format!("{kind} {flag} {rule}")));
+        }
+        lines.join("\n") + "\n"
+    })
+}
+
+fn load_dictionary(affix: &str, entries: &[String]) -> Dictionary {
+    let words = format!("{}\n{}\n", entries.len(), entries.join("\n"));
+    load(
+        affix.as_bytes(),
+        &[words.as_bytes()],
+        ImportOptions::default(),
+    )
+    .expect("the files are valid")
+}
+
+/// All words with the letters `a` and `b` and at most seven of them.
+fn all_words() -> impl Iterator<Item = Vec<char>> {
+    (1..=7).flat_map(|length| {
+        (0_u32..1 << length).map(move |number| {
+            (0..length)
+                .map(|bit| if number >> bit & 1 == 0 { 'a' } else { 'b' })
+                .collect()
+        })
+    })
+}
+
+proptest! {
+    #[test]
+    fn beginnings_of_accepted_words_are_possible(
+        strip in "(FULLSTRIP\n)?",
+        rules in affix_rules(),
+        entries in prop::collection::vec("[ab]{1,4}/[A-D]{1,4}", 1..4),
+    ) {
+        let dictionary = load_dictionary(&(strip + &rules), &entries);
+        let beginnings = WordBeginnings::new(&dictionary).expect("there are no compounds");
+        let hunspell = Hunspell::new(&dictionary);
+        for word in all_words() {
+            if !hunspell.check_word(&word).expect("there is no time limit") {
+                continue;
+            }
+            for length in 0..=word.len() {
+                prop_assert!(
+                    beginnings.might_start_with(&dictionary, &word[..length]),
+                    "the first {length} characters of {word:?}"
+                );
+            }
+        }
+    }
+
+    // Without homonyms: if there are too many similar entries, the order in which they
+    // are visited decides which homonyms are left out. In Lucene, it also depends on
+    // the cache.
+    #[test]
+    fn caches_do_not_change_suggestions(
+        rules in affix_rules(),
+        map in "([abc]|\\([abc]{1,3}\\)){2,3}",
+        entries in prop::collection::btree_map("[ABCabc][abc]{0,6}", "(/[A-D]{1,2})?", 1..300),
+        words in prop::collection::vec("[abcd]{1,7}|[ABC][abcd]{1,6}", 4),
+    ) {
+        let affix = format!("TRY abc\nMAP 1\nMAP {map}\n{rules}");
+        let entries: Vec<_> = entries.iter().map(|(word, flags)| format!("{word}{flags}")).collect();
+        let dictionary = load_dictionary(&affix, &entries);
+        let cache = SuggesterCache::default();
+        let suggester = Suggester::new(&dictionary);
+        for word in words {
+            let word: Vec<char> = word.chars().collect();
+            let expected = suggester.suggest(&word, None);
+            let actual = Suggester::new(&dictionary).with_cache(&cache).suggest(&word, None);
+            prop_assert_eq!(actual, expected, "{:?}", word);
+        }
+    }
+}

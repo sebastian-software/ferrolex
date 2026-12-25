@@ -198,7 +198,9 @@ class Generator:
     def dictionary_file(self) -> str:
         has_morphological_data = self.chance(0.25)
         longest = self.random.choice([3, 5, 9])
-        entries = self.rows(60, lambda: self.entry(longest, has_morphological_data))
+        # The search for similar entries keeps the best 100 of them.
+        most = self.random.choice([60, 60, 60, 400])
+        entries = self.rows(most, lambda: self.entry(longest, has_morphological_data))
         return "\n".join([str(len(entries)), *entries]) + "\n"
 
     def entry(self, longest: int, has_morphological_data: bool) -> str:

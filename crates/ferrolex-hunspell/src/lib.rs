@@ -59,6 +59,8 @@ mod parallel;
 mod parity;
 mod pattern;
 mod priority_queue;
+#[cfg(test)]
+mod random_tests;
 mod rep_entry;
 mod stemmer;
 mod suggester;

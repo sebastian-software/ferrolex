@@ -55,7 +55,7 @@ impl WordBeginnings {
 
     /// Whether an accepted word can start with the text.
     pub(crate) fn might_start_with(&self, dictionary: &Dictionary, text: &[char]) -> bool {
-        if self.might_be_stem(&[], text) {
+        if self.might_be_stem(text) {
             return true;
         }
         let trie = &dictionary.prefixes;
@@ -63,8 +63,13 @@ impl WordBeginnings {
         let mut rest = text;
         loop {
             let has_stem = |group: AffixGroup<'_>| {
-                let mut strips = group.strips.iter();
-                strips.any(|&strip| self.might_be_stem(dictionary.strip_text(strip), rest))
+                group.strips.iter().any(|&strip| {
+                    // A suffix can begin within the restored text.
+                    match dictionary.strip_text(strip) {
+                        [] => self.might_be_stem(rest),
+                        strip => self.might_be_stem(&[strip, rest].concat()),
+                    }
+                })
             };
             if trie.group(node).is_some_and(has_stem) {
                 return true;
@@ -81,13 +86,10 @@ impl WordBeginnings {
         }
     }
 
-    /// Whether the text can be the beginning of a dictionary entry without `strip`,
-    /// followed by the beginning of a suffix.
-    fn might_be_stem(&self, strip: &[char], text: &[char]) -> bool {
-        let mut hash = WordHash::of(strip);
-        if !strip.is_empty() && !self.entries.might_contain(hash) {
-            return false;
-        }
+    /// Whether the text can be the beginning of a dictionary entry, followed by the
+    /// beginning of a suffix.
+    fn might_be_stem(&self, text: &[char]) -> bool {
+        let mut hash = WordHash::default();
         let entry_length = text
             .iter()
             .position(|&c| {
@@ -157,6 +159,7 @@ impl HashFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hunspell::Hunspell;
     use crate::loading::{ImportOptions, load};
 
     fn beginnings(affix: &str, words: &str) -> (Dictionary, Option<WordBeginnings>) {
@@ -199,6 +202,22 @@ mod tests {
         }
         let text: Vec<char> = "willklyi".chars().collect();
         assert!(!beginnings.might_start_with(&dictionary, &text));
+    }
+
+    #[test]
+    fn a_suffix_can_begin_in_the_text_that_a_prefix_has_replaced() {
+        let affix = "PFX P Y 1\nPFX P za qr za\nSFX S Y 1\nSFX S 0 abc .\n";
+        let (dictionary, beginnings) = beginnings(affix, "z/PS\n");
+        let word: Vec<char> = "qrbc".chars().collect();
+        assert!(Hunspell::new(&dictionary).check_word(&word).unwrap());
+        for length in 0..=word.len() {
+            assert!(
+                beginnings
+                    .as_ref()
+                    .unwrap()
+                    .might_start_with(&dictionary, &word[..length])
+            );
+        }
     }
 
     #[test]
