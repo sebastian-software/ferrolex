@@ -33,13 +33,10 @@ use crate::dictionary::Dictionary;
 use crate::flag_enumerator::FlagSetId;
 use crate::flags::HIDDEN_FLAG;
 use crate::stemmer::{Affixes, FoundRoot, Stemmer};
-use crate::timeout::{Stopped, TimeLimit};
+use crate::timeout::{self, Checked, TimeLimit};
 use crate::word_case::WordCase;
 use crate::word_context::WordContext;
 use crate::word_storage::Forms;
-
-/// The result of a computation that a time limit can stop.
-pub(crate) type Checked<T> = Result<T, Stopped>;
 
 /// Longer compounds are not searched with `COMPOUNDRULE`.
 const MAX_COMPOUND_RULE_PARTS: usize = 100;
@@ -81,7 +78,7 @@ impl From<&FoundRoot<'_>> for Root {
 pub(crate) struct Hunspell<'d> {
     pub(crate) dictionary: &'d Dictionary,
     pub(crate) stemmer: Stemmer<'d>,
-    time_limit: Option<&'d TimeLimit>,
+    pub(crate) time_limit: Option<&'d TimeLimit>,
     /// Set when suggestions are searched.
     suggesting: Option<CompoundCache>,
     /// The number of word breaks that are being tried.
@@ -186,7 +183,7 @@ impl<'d> Hunspell<'d> {
 
     /// Notes that some work will be done, see [`TimeLimit::spend`].
     pub(crate) fn spend(&self, work: usize) -> Checked<()> {
-        self.time_limit.map_or(Ok(()), |limit| limit.spend(work))
+        timeout::spend(self.time_limit, work)
     }
 
     /// Whether the word's spelling is considered correct.
@@ -237,7 +234,7 @@ impl<'d> Hunspell<'d> {
             }
         }
         if !self.dictionary.directives.breaks.is_empty()
-            && !self.has_too_many_break_occurrences(word)
+            && !self.has_too_many_break_occurrences(word)?
         {
             let depth = self.break_depth.get();
             if depth >= MAX_DEPTH {
@@ -495,7 +492,9 @@ impl<'d> Hunspell<'d> {
         if !starts.contains(&text[start + length]) {
             return Ok(false);
         }
-        for pattern in &self.dictionary.directives.check_compound_patterns {
+        let patterns = &self.dictionary.directives.check_compound_patterns;
+        self.spend(patterns.len())?;
+        for pattern in patterns {
             let Some(expanded) = pattern.expand_replacement(text, &text[start..], length) else {
                 continue;
             };
@@ -605,6 +604,7 @@ impl<'d> Hunspell<'d> {
             if !entry.is_middle() || !entry.might_match(chars) {
                 continue;
             }
+            self.spend(word.len())?;
             for suggestion in entry.substitute(word) {
                 let context = WordContext::SimpleWord;
                 if self
@@ -657,10 +657,7 @@ impl<'d> Hunspell<'d> {
                 continue;
             };
             parts.push(PartFlags::Forms(forms));
-            if self.time_limit.is_some() {
-                let rules = self.dictionary.directives.compound_rules.iter().flatten();
-                self.spend(parts.len() * rules.map(CompoundRule::len).sum::<usize>())?;
-            }
+            self.spend_for_compound_rules(parts)?;
             if self.may_have_compound_rule(parts)
                 && (self.check_last_compound_part(rest, parts)?
                     || self.check_compound_rules(rest, parts)?)
@@ -698,6 +695,16 @@ impl<'d> Hunspell<'d> {
         }
     }
 
+    /// Notes that all rules will be compared with the parts.
+    fn spend_for_compound_rules(&self, parts: &[PartFlags<'_>]) -> Checked<()> {
+        if self.time_limit.is_none() {
+            return Ok(());
+        }
+        let rules = self.dictionary.directives.compound_rules.iter().flatten();
+        let flag_sets = parts.iter().map(PartFlags::len).sum::<usize>();
+        self.spend(flag_sets * rules.map(CompoundRule::len).sum::<usize>())
+    }
+
     fn may_have_compound_rule(&self, parts: &[PartFlags<'_>]) -> bool {
         self.dictionary
             .directives
@@ -718,6 +725,9 @@ impl<'d> Hunspell<'d> {
             .stemmer
             .find_roots(word, WordContext::CompoundRuleEnd, &mut |root| {
                 parts[last] = PartFlags::Entry(root.flag_set);
+                if self.spend_for_compound_rules(parts).is_err() {
+                    return ControlFlow::Break(());
+                }
                 let matches = self
                     .dictionary
                     .directives
@@ -782,19 +792,21 @@ impl<'d> Hunspell<'d> {
         Ok(false)
     }
 
-    fn has_too_many_break_occurrences(&self, word: &[char]) -> bool {
+    fn has_too_many_break_occurrences(&self, word: &[char]) -> Checked<bool> {
         let mut occurrences = 0;
-        for text in &self.dictionary.directives.breaks.middle {
+        let breaks = &self.dictionary.directives.breaks.middle;
+        self.spend(breaks.len())?;
+        for text in breaks {
             let mut position = 0;
             while let Some(found) = find(word, text, position) {
                 occurrences += 1;
                 if occurrences >= 10 {
-                    return true;
+                    return Ok(true);
                 }
                 position = found + text.len();
             }
         }
-        false
+        Ok(false)
     }
 
     fn can_be_broken_at(&self, word: &[char], text: &[char], position: usize) -> Checked<bool> {

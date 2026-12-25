@@ -20,7 +20,8 @@
 //! A single spelling suggestion.
 
 use crate::chars::{is_upper, to_upper, to_upper_string};
-use crate::hunspell::{Checked, Hunspell};
+use crate::hunspell::Hunspell;
+use crate::timeout::Checked;
 use crate::word_case::WordCase;
 
 /// A spelling suggestion with its raw and final output forms.

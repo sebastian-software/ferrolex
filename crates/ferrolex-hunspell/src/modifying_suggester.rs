@@ -25,9 +25,10 @@ use crate::MAX_GROWTH;
 use crate::char_set::CharSet;
 use crate::chars::{is_upper, to_upper, to_upper_string};
 use crate::fragment_checker::FragmentChecker;
-use crate::hunspell::{Checked, Hunspell};
+use crate::hunspell::Hunspell;
 use crate::suggester::SuggesterCache;
 use crate::suggestion::{Suggestion, Suggestions};
+use crate::timeout::Checked;
 use crate::word_beginnings::WordBeginnings;
 use crate::word_case::WordCase;
 
@@ -204,6 +205,7 @@ impl<'s> ModifyingSuggester<'s> {
         let entries = self.speller.dictionary.directives.rep_table.iter();
         self.speller.spend(entries.len())?;
         for entry in entries.filter(|entry| entry.might_match(chars)) {
+            self.speller.spend(word.len())?;
             for candidate in entry.substitute(word) {
                 let candidate = trim(&candidate).to_vec();
                 if self.try_suggestion(&candidate)? {
@@ -261,7 +263,7 @@ impl<'s> ModifyingSuggester<'s> {
                         continue;
                     }
                     accumulated.extend_from_slice(replacement);
-                    if self.might_start_with(accumulated, length, beginnings) {
+                    if self.might_start_with(accumulated, length, beginnings)? {
                         let offset = offset + entry.len();
                         self.enumerate_map_replacements(word, beginnings, accumulated, offset)?;
                     }
@@ -270,7 +272,7 @@ impl<'s> ModifyingSuggester<'s> {
             }
         }
         accumulated.push(word[offset]);
-        if self.might_start_with(accumulated, length, beginnings) {
+        if self.might_start_with(accumulated, length, beginnings)? {
             self.enumerate_map_replacements(word, beginnings, accumulated, offset + 1)?;
         }
         accumulated.truncate(length);
@@ -284,12 +286,17 @@ impl<'s> ModifyingSuggester<'s> {
         text: &[char],
         changed_from: usize,
         beginnings: Option<&WordBeginnings>,
-    ) -> bool {
-        !self
+    ) -> Checked<bool> {
+        if self
             .fragment_checker
             .has_impossible_fragment_around(text, changed_from, text.len())
-            && beginnings
-                .is_none_or(|beginnings| beginnings.might_start_with(self.speller.dictionary, text))
+        {
+            return Ok(false);
+        }
+        let Some(beginnings) = beginnings else {
+            return Ok(true);
+        };
+        beginnings.might_start_with(self.speller.dictionary, text, self.speller.time_limit)
     }
 
     fn check_simple_word(&self, part: &[char]) -> Checked<bool> {
@@ -337,6 +344,7 @@ impl<'s> ModifyingSuggester<'s> {
             }
             // Check neighbor characters in the keyboard string.
             for group in &self.speller.dictionary.directives.neighbor_key_groups {
+                self.speller.spend(group.len())?;
                 if !group.contains(&c) {
                     continue;
                 }
@@ -453,6 +461,7 @@ impl<'s> ModifyingSuggester<'s> {
     }
 
     fn check_dictionary_for_split_suggestions(&self, word: &[char]) -> Checked<Vec<Suggestion>> {
+        let should_split_by_dash = self.should_split_by_dash();
         let mut result = Vec::new();
         for index in 1..word.len().saturating_sub(1) {
             let (first, second) = word.split_at(index);
@@ -460,7 +469,7 @@ impl<'s> ModifyingSuggester<'s> {
             if self.speller.check_word(&spaced)? {
                 result.push(self.create_suggestion(spaced)?);
             }
-            if self.should_split_by_dash() {
+            if should_split_by_dash {
                 let dashed = [first, &['-'], second].concat();
                 if self.speller.check_word(&dashed)? {
                     result.push(self.create_suggestion(dashed)?);
@@ -471,6 +480,7 @@ impl<'s> ModifyingSuggester<'s> {
     }
 
     fn try_splitting(&mut self, word: &[char]) -> Checked<()> {
+        let should_split_by_dash = self.should_split_by_dash();
         for index in 1..word.len() {
             let (first, second) = word.split_at(index);
             if !self.check_simple_word(first)? || !self.check_simple_word(second)? {
@@ -478,7 +488,7 @@ impl<'s> ModifyingSuggester<'s> {
             }
             let suggestion = self.create_suggestion([first, &[' '], second].concat())?;
             self.result.add(suggestion);
-            if first.len() > 1 && second.len() > 1 && self.should_split_by_dash() {
+            if first.len() > 1 && second.len() > 1 && should_split_by_dash {
                 let suggestion = self.create_suggestion([first, &['-'], second].concat())?;
                 self.result.add(suggestion);
             }
@@ -492,6 +502,7 @@ impl<'s> ModifyingSuggester<'s> {
     }
 
     fn try_suggestion(&mut self, candidate: &[char]) -> Checked<bool> {
+        self.speller.spend(candidate.len() + 1)?;
         if self.tried.contains(candidate) {
             return Ok(false);
         }

@@ -1,7 +1,7 @@
 //! Malformed files and unusual words must never cause a panic.
 
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ferrolex_core::Completeness;
 use ferrolex_hunspell::{
@@ -279,6 +279,20 @@ fn load(affix: &str, words: &str) -> HunspellDictionary {
     import(affix.as_bytes(), words.as_bytes()).expect("the dictionary is valid")
 }
 
+/// One line for every item.
+fn lines<T>(items: impl IntoIterator<Item = T>, line: impl Fn(T) -> String) -> String {
+    let lines: Vec<String> = items.into_iter().map(line).collect();
+    lines.join("\n") + "\n"
+}
+
+/// Searches for suggestions with a short time limit, which must stop the search soon.
+fn assert_is_stopped(dictionary: &HunspellDictionary, word: &str) {
+    let start = Instant::now();
+    let suggestions = dictionary.suggest_within(word, Some(Duration::from_millis(5)));
+    assert_eq!(suggestions.completeness, Completeness::TimeLimitReached);
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
 #[test]
 fn conversions_that_make_words_much_longer() {
     let long = "b".repeat(1500);
@@ -299,8 +313,7 @@ fn the_time_limit_stops_replacements_of_related_characters() {
     // All replacements are beginnings of the entry, but only few of them differ.
     let entry = repeated(200);
     let dictionary = load("MAP 1\nMAP a(aa)\n", &format!("1\n{entry}x\n"));
-    let suggestions = dictionary.suggest_within(&repeated(60), Some(Duration::from_millis(5)));
-    assert_eq!(suggestions.completeness, Completeness::TimeLimitReached);
+    assert_is_stopped(&dictionary, &repeated(60));
 }
 
 #[test]
@@ -349,8 +362,7 @@ fn the_time_limit_stops_the_search_for_affixes() {
         (cross_product, "1\ncde/AB\n", "bbbcdxaaa"),
     ] {
         let dictionary = load(&format!("SET UTF-8\nFLAG UTF-8\n{affix}"), words);
-        let suggestions = dictionary.suggest_within(misspelled, Some(Duration::from_millis(5)));
-        assert_eq!(suggestions.completeness, Completeness::TimeLimitReached);
+        assert_is_stopped(&dictionary, misspelled);
     }
 }
 
@@ -360,9 +372,69 @@ fn the_time_limit_stops_long_lists_of_related_characters() {
         &format!("MAP 1\nMAP {}\n", "ab".repeat(2000)),
         "1\nbbbbbbbbbbbbc\n",
     );
-    let limit = Some(Duration::from_millis(5));
-    let suggestions = dictionary.suggest_within("aaaaaaaaaaaaaaaaac", limit);
-    assert_eq!(suggestions.completeness, Completeness::TimeLimitReached);
+    assert_is_stopped(&dictionary, "aaaaaaaaaaaaaaaaac");
+}
+
+#[test]
+fn the_time_limit_stops_repeated_modifications() {
+    // All of them lead to only a few different words.
+    let many = repeated(200_000);
+    let replacements = "REP a b\n".repeat(30_000);
+    for affix in [
+        format!("TRY {many}\n"),
+        format!("KEY b{many}\n"),
+        format!("REP 30000\n{replacements}"),
+    ] {
+        assert_is_stopped(&load(&affix, "1\nx\n"), &repeated(99));
+    }
+}
+
+#[test]
+fn the_time_limit_stops_the_check_of_compound_rules() {
+    let rule = format!("COMPOUNDRULE {}D\n", "C?".repeat(50));
+    let affix = format!("COMPOUNDMIN 1\nCOMPOUNDRULE 1000\n{}", rule.repeat(1000));
+    // All homonyms of the last part are compared with all rules.
+    let words = format!("501\na/C\n{}", "b/E\n".repeat(500));
+    assert_is_stopped(&load(&affix, &words), &(repeated(40) + "b"));
+}
+
+#[test]
+fn the_time_limit_stops_the_check_of_conditions() {
+    let options = "(a?){127}".repeat(12);
+    for condition in [
+        format!(".*{options}"),
+        format!(".*({options}){{127}}"),
+        format!(".*(a?){}", "{127}".repeat(20)),
+    ] {
+        let prefixes = affixes("PFX", 'A', 10, |flag| format!("0 x/{flag} {condition}"));
+        let long = repeated(127);
+        let affix = format!("SET UTF-8\nFLAG UTF-8\nICONV 1\nICONV q {long}\n{prefixes}");
+        assert_is_stopped(&load(&affix, "1\nz/A\n"), "xq");
+    }
+}
+
+#[test]
+fn the_time_limit_stops_the_comparison_with_long_entries() {
+    let suffixes = lines(1..=100, |length| format!("SFX A {} a .", repeated(length)));
+    let long = repeated(257);
+    let affix = format!("KEY z\nICONV 1\nICONV q {long}\nSFX A Y 100\n{suffixes}");
+    let entries = lines(100..200, |number| format!("{number}{}/A", repeated(352)));
+    let word = format!("q{}ba", repeated(96));
+    assert_is_stopped(&load(&affix, &format!("100\n{entries}")), &word);
+}
+
+#[test]
+fn the_time_limit_stops_the_search_for_word_beginnings() {
+    // The text that a prefix replaces has the beginnings of all suffixes.
+    let suffix = repeated(250);
+    let prefixes = lines(0..4000, |number| {
+        format!("PFX P c{number:05}{} b .", repeated(240))
+    });
+    let suffixes = lines(1..=250, |length| {
+        format!("SFX S 0 {}/S .", &suffix[..length])
+    });
+    let affix = format!("MAP 1\nMAP xy\nPFX P Y 4000\n{prefixes}SFX S Y 250\n{suffixes}");
+    assert_is_stopped(&load(&affix, "1\nz\n"), "b");
 }
 
 #[test]
@@ -384,6 +456,54 @@ fn affixes_that_share_an_alias_with_many_flags() {
 }
 
 #[test]
+fn affixes_have_a_maximum_length() {
+    for (length, is_valid) in [(256, true), (257, false)] {
+        let long = repeated(length);
+        for rule in [
+            format!("PFX A 0 {long} ."),
+            format!("SFX A 0 {long} ."),
+            format!("PFX A {long} b ."),
+            format!("SFX A {long} b ."),
+        ] {
+            let affix = format!("COMPLEXPREFIXES\n{} A Y 1\n{rule}\n", &rule[..3]);
+            assert_eq!(import(affix.as_bytes(), b"1\nx/A\n").is_ok(), is_valid);
+        }
+    }
+}
+
+#[test]
+fn conditions_that_take_very_long_to_check() {
+    let removed = repeated(127);
+    let condition = format!(".*{}", "(a?){127}".repeat(12));
+    let affix = format!("SFX A Y 1\nSFX A {removed} x {condition}\n");
+    assert!(import(affix.as_bytes(), b"1\nz\n").is_err());
+}
+
+#[test]
+fn aliases_can_have_digits_of_any_script() {
+    let affix = "SET UTF-8\nAF 2\nAF B\nAF A\nSFX A Y 1\nSFX A 0 b .\n";
+    for number in ["2", "02", "+2", "\u{662}"] {
+        let dictionary = load(affix, &format!("1\na/{number}\n"));
+        assert!(dictionary.contains("ab"), "{number}");
+    }
+}
+
+#[test]
+fn many_word_breaks() {
+    let breaks = lines(0..100_000, |number| format!("BREAK {number:05}"));
+    let affix = format!("BREAK 100001\n{breaks}BREAK -\n");
+    assert!(load(&affix, "1\na\n").contains("a-a"));
+}
+
+#[test]
+fn conversions_with_a_common_beginning() {
+    let mappings = lines(0..100_000, |number| format!("ICONV a{number:05}b x"));
+    let affix = format!("ICONV 100002\n{mappings}ICONV a c\nICONV b d\n");
+    let dictionary = load(&affix, &format!("1\n{}d\n", "c".repeat(1000)));
+    assert!(dictionary.contains(&(repeated(1000) + "b")));
+}
+
+#[test]
 fn replacements_make_words_only_a_little_longer() {
     for (length, is_found) in [(257, true), (258, false)] {
         let long = "b".repeat(length);
@@ -400,8 +520,11 @@ fn replacements_make_words_only_a_little_longer() {
 #[test]
 fn many_pronunciations() {
     // Every pronunciation would keep a copy of the long word.
-    let entry = repeated(50_000) + &" ph:b".repeat(10_000);
-    let _ = load("", &format!("1\n{entry}\n"));
+    let long = repeated(50_000);
+    let _ = load("", &format!("1\nA{long}{}\n", " ph:b".repeat(10_000)));
+    let _ = load("", &format!("1\nA{long}{}\n", " ph:a->b".repeat(10_000)));
+    let words = format!("1\n{}{}\n", repeated(250), " ph:b".repeat(100_000));
+    assert!(import(b"", words.as_bytes()).is_err());
 
     // Every entry would get all pronunciations of the alias.
     let affix = format!("AM 1\nAM {}\n", "ph:b ".repeat(10_000));

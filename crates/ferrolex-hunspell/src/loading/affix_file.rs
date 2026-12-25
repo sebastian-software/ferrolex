@@ -21,8 +21,11 @@
 
 use std::collections::BTreeMap;
 
+use rustc_hash::FxHashSet;
+
 use super::lines::{Lines, first_word};
 use super::{AffixRules, ImportOptions, Loaded, Loader, MAX_PROLOGUE_SCAN_WINDOW, TOO_LONG};
+use crate::MAX_GROWTH;
 use crate::affix_condition::{AffixCondition, AffixKind};
 use crate::chars::{parse_int, split_by_space, to_chars, trim};
 use crate::check_compound_pattern::CheckCompoundPattern;
@@ -45,6 +48,11 @@ pub(super) struct Aliases {
     values: Vec<String>,
 }
 
+/// The position of an alias in the table. The same number can be written in many ways, for
+/// example with zeros at the start, so only this can tell whether an alias is known.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(super) struct AliasIndex(usize);
+
 impl Aliases {
     pub(super) fn is_empty(&self) -> bool {
         self.values.is_empty()
@@ -64,25 +72,27 @@ impl Aliases {
         Ok(())
     }
 
-    pub(super) fn get(&self, number: &str) -> Result<&str, String> {
+    pub(super) fn get(&self, index: AliasIndex) -> &str {
+        &self.values[index.0]
+    }
+
+    /// The alias with a number.
+    pub(super) fn index(&self, number: &str) -> Result<AliasIndex, String> {
         self.find(number)
             .unwrap_or_else(|| Err(format!("Alias number expected: {number}")))
     }
 
     /// The alias with a number, or `None` if the text is not a number.
-    pub(super) fn find(&self, number: &str) -> Option<Result<&str, String>> {
-        // Java also accepts the digits of other scripts. An alias would then have so many
-        // different numbers that a hostile file could keep the loader busy.
-        let id = parse_int(number).filter(|_| number.is_ascii())?;
-        Some(self.get_by_id(id))
-    }
-
-    fn get_by_id(&self, id: i32) -> Result<&str, String> {
-        usize::try_from(id)
+    pub(super) fn find(&self, number: &str) -> Option<Result<AliasIndex, String>> {
+        let id = parse_int(number)?;
+        let index = usize::try_from(id)
             .ok()
-            .and_then(|id| self.values.get(id.checked_sub(1)?))
-            .map(String::as_str)
-            .ok_or_else(|| format!("Bad alias number: {id}"))
+            .and_then(|id| id.checked_sub(1))
+            .filter(|&index| index < self.values.len());
+        Some(index.map_or_else(
+            || Err(format!("Bad alias number: {id}")),
+            |index| Ok(AliasIndex(index)),
+        ))
     }
 }
 
@@ -288,11 +298,12 @@ impl Loader {
             return self.add_continuation_class(kind, flag_parsing.parse_flags(flags)?);
         }
         // Many affixes can share an alias with many flags.
-        let key = (kind, flag_parsing, flags.to_owned());
+        let alias = self.aliases.index(flags)?;
+        let key = (kind, flag_parsing, alias);
         if let Some(&known) = self.continuation_classes.get(&key) {
             return Ok(known);
         }
-        let flags = flag_parsing.parse_flags(self.aliases.get(flags)?)?;
+        let flags = flag_parsing.parse_flags(self.aliases.get(alias))?;
         let id = self.add_continuation_class(kind, flags)?;
         self.continuation_classes.insert(key, id);
         Ok(id)
@@ -334,6 +345,10 @@ impl Loader {
         let cleaning = self.input_cleaning();
         if cleaning.is_needed(&text) {
             text = cleaning.clean(&text).ok_or(TOO_LONG)?;
+        }
+        // Affixes are removed from a word again and again.
+        if text.len() > MAX_GROWTH {
+            return Err("The affix is too long".to_owned());
         }
         if kind == AffixKind::Suffix {
             text.reverse();
@@ -386,6 +401,9 @@ impl Loader {
             return Ok(id);
         }
         let id = u16::try_from(self.strip_ids.len()).map_err(|_| "Too many unique strips")?;
+        if strip.chars().count() > MAX_GROWTH {
+            return Err("The text that the affix replaces is too long".to_owned());
+        }
         self.strip_data.extend(strip.chars());
         self.strip_offsets.push(self.strip_data.len());
         self.strip_ids.insert(strip.to_owned(), id);
@@ -477,9 +495,13 @@ fn parse_breaks(line: &str, lines: &mut Lines<'_>) -> Loaded<Breaks> {
         ending: Vec::new(),
         middle: Vec::new(),
     };
+    let mut known = FxHashSet::default();
     for _ in 0..lines.count(line)? {
         let line = lines.require()?;
         let text = lines.single_argument(line)?;
+        if !known.insert(text) {
+            continue;
+        }
         let (list, text) = if let Some(text) = text.strip_prefix('^') {
             (&mut breaks.starting, text)
         } else if let Some(text) = text.strip_suffix('$') {
@@ -489,7 +511,7 @@ fn parse_breaks(line: &str, lines: &mut Lines<'_>) -> Loaded<Breaks> {
         };
         let text = to_chars(text);
         // An empty break would be tried again and again.
-        if !text.is_empty() && !list.contains(&text) {
+        if !text.is_empty() {
             list.push(text);
         }
     }

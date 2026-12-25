@@ -21,6 +21,7 @@
 //! Conditions of affix rules.
 
 use crate::pattern::{CharClass, MAX_TEXT_LENGTH, Pattern, PatternError, parse_java, parse_lucene};
+use crate::timeout::{Checked, Stopped, TimeLimit, spend};
 
 /// Whether an affix stands before or after the stem.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -55,14 +56,22 @@ pub(crate) enum AffixCondition {
     },
 }
 
+/// How much work the check of the strip text can be, see [`TimeLimit::spend`]. The
+/// conditions in real dictionaries need less than 100.
+const MAX_STRIP_WORK: usize = 100_000;
+
 /// The key of conditions that need no check.
 pub(crate) const ALWAYS_TRUE_KEY: &str = ".*";
 
 impl AffixCondition {
     /// Whether the given word matches this condition as a stem with both "strip"
     /// and "affix" removed.
-    pub(crate) fn accepts_stem(&self, stem: &[char]) -> bool {
-        match self {
+    pub(crate) fn accepts_stem(
+        &self,
+        stem: &[char],
+        time_limit: Option<&TimeLimit>,
+    ) -> Checked<bool> {
+        Ok(match self {
             Self::AlwaysTrue => true,
             Self::AlwaysFalse => false,
             Self::Substring { kind, text } => match kind {
@@ -70,27 +79,26 @@ impl AffixCondition {
                 AffixKind::Suffix => stem.ends_with(text),
             },
             Self::Sequence { kind, classes } => {
-                outer_part(stem, *kind, classes.len()).is_some_and(|part| {
-                    part.iter()
-                        .zip(classes)
-                        .all(|(&c, class)| class.contains(c))
-                })
+                let Some(part) = outer_part(stem, *kind, classes.len()) else {
+                    return Ok(false);
+                };
+                for (&c, class) in part.iter().zip(classes) {
+                    spend(time_limit, class.size())?;
+                    if !class.contains(c) {
+                        return Ok(false);
+                    }
+                }
+                true
             }
             Self::Pattern {
                 kind,
                 pattern,
                 length,
-            } => outer_part(stem, *kind, *length).is_some_and(|part| pattern.matches(part)),
-        }
-    }
-
-    /// How much work the check is if it is not trivial, for a
-    /// [`TimeLimit`](crate::timeout::TimeLimit).
-    pub(crate) fn work(&self) -> usize {
-        match self {
-            Self::Pattern { .. } => 1000,
-            _ => 0,
-        }
+            } => match outer_part(stem, *kind, *length) {
+                Some(part) => pattern.matches(part, time_limit)?,
+                None => false,
+            },
+        })
     }
 
     /// A key to deduplicate the same triples of condition, strip, and kind. For
@@ -201,9 +209,16 @@ fn check_strip(pattern: &str, strip: &[char]) -> Result<(), CompileError> {
     if strip.len() > MAX_TEXT_LENGTH {
         return Err(CompileError::too_long());
     }
-    match parse_java(pattern) {
-        Ok(pattern) if pattern.matches(strip) => Ok(()),
-        _ => Err(CompileError::StripNeverMatches),
+    let Ok(pattern) = parse_java(pattern) else {
+        return Err(CompileError::StripNeverMatches);
+    };
+    let limit = TimeLimit::after_work(MAX_STRIP_WORK);
+    match pattern.matches(strip, Some(&limit)) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(CompileError::StripNeverMatches),
+        Err(Stopped) => Err(CompileError::Pattern(PatternError(
+            "too complex".to_owned(),
+        ))),
     }
 }
 

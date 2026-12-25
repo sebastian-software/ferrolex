@@ -34,6 +34,14 @@ pub(crate) enum PartFlags<'d> {
 }
 
 impl PartFlags<'_> {
+    /// How many flag sets there are.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Forms(forms) => forms.len(),
+            Self::Entry(_) => 1,
+        }
+    }
+
     fn has_flag(self, dictionary: &Dictionary, flag: Flag) -> bool {
         match self {
             Self::Forms(forms) => dictionary.any_has_flag(forms, flag),

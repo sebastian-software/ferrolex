@@ -25,16 +25,16 @@ use std::time::Duration;
 use crate::dictionary::Dictionary;
 use crate::fragment_checker::{EverythingPossible, FragmentChecker};
 use crate::generating_suggester::GeneratingSuggester;
-use crate::hunspell::{Checked, Hunspell};
+use crate::hunspell::Hunspell;
 use crate::modifying_suggester::ModifyingSuggester;
 use crate::suggestible_entry_cache::SuggestibleEntryCache;
 use crate::suggestion::{Suggestion, Suggestions};
-use crate::timeout::TimeLimit;
+use crate::timeout::{Checked, TimeLimit};
 use crate::word_beginnings::WordBeginnings;
 use crate::word_case::WordCase;
 
 /// Longer words get no suggestions.
-const MAX_WORD_LENGTH: usize = 100;
+pub(crate) const MAX_WORD_LENGTH: usize = 100;
 
 /// How often a word is split at its dashes, and then the parts again. They only have
 /// dashes if `ICONV` adds some.

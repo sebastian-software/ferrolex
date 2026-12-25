@@ -176,6 +176,10 @@ pub(crate) struct Form {
 }
 
 impl<'d> Forms<'d> {
+    pub(crate) fn len(self) -> usize {
+        self.count as usize
+    }
+
     pub(crate) fn iter(self) -> impl Iterator<Item = Form> + 'd {
         let mut reader = Reader {
             data: self.data,

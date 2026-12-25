@@ -95,14 +95,16 @@ languages.
   loop or an exception.
 - Word breaks are limited to 256 levels, where Lucene can exceed the stack.
 - `ICONV` and `OCONV` can make a word at most 256 characters longer. Beyond that, a word is
-  not in the dictionary, a suggestion stays as it was before `OCONV`, and a dictionary with
-  such an entry cannot be loaded. In Lucene, some tables fill the memory or the stack.
+  not in the dictionary, a suggestion or a stem stays as it was before `OCONV`, and a
+  dictionary with such an entry or affix cannot be loaded. In Lucene, some tables fill the
+  memory or the stack.
 - The same limit of 256 additional characters applies to the replacements in `REP`, `MAP`,
   and `CHECKCOMPOUNDPATTERN`, and to those from `ph:` fields. Longer ones are ignored.
-- If entries share `AM` aliases with `ph:` fields, every entry gets its own rules. A
-  dictionary cannot be loaded if its entries refer to more than one megabyte of such
-  aliases. The Hungarian dictionary needs a tenth of that.
-- The numbers of aliases have ASCII digits. Lucene accepts the digits of all scripts.
+- The text of an affix and the text that it replaces can have at most 256 characters each.
+  Otherwise, the dictionary cannot be loaded. The longest affix in the catalog has 29.
+- Every `ph:` field adds replacement rules with a copy of its word, also if entries share
+  the fields with an `AM` alias. A dictionary cannot be loaded if these rules need more
+  than about 40 megabytes. Those of the Hungarian dictionary need half a megabyte.
 - For suggestions, a word is split at its dashes at most three times in a row. This only
   matters if `ICONV` adds dashes to the parts, for which Lucene can exceed the stack.
 - Compounds have at most 258 parts, where Lucene can exceed the stack.
@@ -113,7 +115,8 @@ languages.
 - If an affix condition has brackets or other special characters, the text that the rule
   removes can have at most 127 characters. With groups, repetitions, or alternatives, the
   condition can also cover at most 127 characters of the remaining word. Otherwise, the
-  dictionary cannot be loaded.
+  dictionary cannot be loaded. The same applies if nested repetitions make it too much
+  work to compare the condition with the removed text.
 - With `COMPLEXPREFIXES`, the search for more prefixes ends after 256 of them. If prefixes
   do not make a word shorter, Lucene searches until it exceeds the stack.
 

@@ -31,6 +31,14 @@ const WORK_PER_CHECK: usize = 10_000;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Stopped;
 
+/// The result of a computation that a time limit can stop.
+pub(crate) type Checked<T> = Result<T, Stopped>;
+
+/// Notes that some work will be done if there is a limit, see [`TimeLimit::spend`].
+pub(crate) fn spend(limit: Option<&TimeLimit>, work: usize) -> Checked<()> {
+    limit.map_or(Ok(()), |limit| limit.spend(work))
+}
+
 /// Stops a computation after a deadline.
 pub(crate) struct TimeLimit {
     deadline: Option<Instant>,
@@ -47,8 +55,7 @@ impl TimeLimit {
         }
     }
 
-    /// A limit that is reached after the given amount of work.
-    #[cfg(test)]
+    /// A limit that is reached after the given amount of work, no matter how long it takes.
     pub(crate) fn after_work(work: usize) -> Self {
         Self {
             work_before_check: Cell::new(work),
@@ -58,7 +65,7 @@ impl TimeLimit {
 
     /// Has to be called regularly during long computations, before the given amount of
     /// work.
-    pub(crate) fn spend(&self, work: usize) -> Result<(), Stopped> {
+    pub(crate) fn spend(&self, work: usize) -> Checked<()> {
         let Some(deadline) = self.deadline else {
             return Ok(());
         };
@@ -67,7 +74,7 @@ impl TimeLimit {
             self.work_before_check.set(left - work);
             return Ok(());
         }
-        if Instant::now() > deadline {
+        if Instant::now() >= deadline {
             self.work_before_check.set(0);
             return Err(Stopped);
         }
