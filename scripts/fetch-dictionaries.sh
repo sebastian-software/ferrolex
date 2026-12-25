@@ -22,9 +22,21 @@ if [[ $# -eq 0 ]]; then
   done < <(ferrolex dictionary list)
 fi
 
+# The server sometimes answers with an error although the file exists.
+fetch() {
+  local attempt
+  for attempt in 1 2 3 4; do
+    if ferrolex dictionary fetch "$1" --cache "$cache"; then
+      return
+    fi
+    sleep $((attempt * 10))
+  done
+  ferrolex dictionary fetch "$1" --cache "$cache"
+}
+
 cache=$(mktemp -d)
 trap 'rm -rf "$cache"' EXIT
 for locale in "${locales[@]}"; do
-  ferrolex dictionary fetch "$locale" --cache "$cache"
+  fetch "$locale"
   mv "$cache/$locale"/*.aff "$cache/$locale"/*.dic "$target"
 done
