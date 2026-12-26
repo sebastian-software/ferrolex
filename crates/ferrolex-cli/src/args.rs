@@ -111,10 +111,9 @@ pub(crate) struct SuggestCommand {
 
 impl SuggestCommand {
     pub(crate) fn options(&self) -> SuggestOptions {
-        SuggestOptions {
-            max_results: self.max_results.map(NonZeroUsize::get),
-            time_limit: (!self.no_time_limit).then_some(self.time_limit.0),
-        }
+        SuggestOptions::default()
+            .with_max_results(self.max_results.map(NonZeroUsize::get))
+            .with_time_limit((!self.no_time_limit).then_some(self.time_limit.0))
     }
 }
 

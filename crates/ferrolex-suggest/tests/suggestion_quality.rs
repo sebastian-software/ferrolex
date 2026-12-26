@@ -258,10 +258,7 @@ fn score_corpus(corpus: &[CorpusCase]) -> (BTreeMap<Group, Score>, BTreeMap<Grou
 }
 
 fn recover(source: &QualitySource, case: &CorpusCase) -> (bool, bool) {
-    let options = SuggestOptions {
-        max_results: Some(QUALITY_MAX_RESULTS),
-        ..SuggestOptions::default()
-    };
+    let options = SuggestOptions::default().with_max_results(QUALITY_MAX_RESULTS);
     let words = Suggester::new(source, options)
         .suggest(&case.misspelling)
         .words;

@@ -294,10 +294,7 @@ struct AnalysisSuggestionEngine<'dictionary> {
 
 impl<'dictionary> AnalysisSuggestionEngine<'dictionary> {
     fn new(dictionary: &'dictionary dyn Dictionary) -> Self {
-        let options = SuggestOptions {
-            max_results: Some(3),
-            ..SuggestOptions::default()
-        };
+        let options = SuggestOptions::default().with_max_results(3);
         Self {
             suggester: Suggester::new(dictionary, options),
             cache: HashMap::new(),

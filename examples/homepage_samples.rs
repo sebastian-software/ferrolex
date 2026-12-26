@@ -215,10 +215,7 @@ fn check(dictionary: &HunspellDictionary, word: &str) -> Value {
 }
 
 fn suggest(dictionary: &dyn Dictionary, word: &str, time_limit: Option<Duration>) -> Value {
-    let options = SuggestOptions {
-        time_limit,
-        ..SuggestOptions::default()
-    };
+    let options = SuggestOptions::default().with_time_limit(time_limit);
     let result = Suggester::new(dictionary, options).suggest(word);
     json!({
         "suggestions": result.words,

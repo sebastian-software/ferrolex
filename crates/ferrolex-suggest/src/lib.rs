@@ -29,7 +29,20 @@ use similar_words::{SimilarWord, similar_words};
 const DEFAULT_SIMILAR_WORDS: usize = 8;
 
 /// How many suggestions to look for and for how long.
+///
+/// ```
+/// use std::time::Duration;
+///
+/// use ferrolex_suggest::SuggestOptions;
+///
+/// let options = SuggestOptions::default()
+///     .with_max_results(3)
+///     .with_time_limit(Duration::from_secs(1));
+/// assert_eq!(options.max_results, Some(3));
+/// assert_eq!(options.with_time_limit(None).time_limit, None);
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct SuggestOptions {
     /// The maximum number of suggestions.
     ///
@@ -50,6 +63,22 @@ impl Default for SuggestOptions {
             max_results: None,
             time_limit: Some(DEFAULT_SUGGESTION_TIME_LIMIT),
         }
+    }
+}
+
+impl SuggestOptions {
+    /// Sets the maximum number of suggestions, or `None` for the default of each dictionary.
+    #[must_use]
+    pub fn with_max_results(mut self, max_results: impl Into<Option<usize>>) -> Self {
+        self.max_results = max_results.into();
+        self
+    }
+
+    /// Sets the time limit, or `None` to search until the end.
+    #[must_use]
+    pub fn with_time_limit(mut self, time_limit: impl Into<Option<Duration>>) -> Self {
+        self.time_limit = time_limit.into();
+        self
     }
 }
 
@@ -149,10 +178,7 @@ mod tests {
     }
 
     fn at_most(max_results: usize) -> SuggestOptions {
-        SuggestOptions {
-            max_results: Some(max_results),
-            ..SuggestOptions::default()
-        }
+        SuggestOptions::default().with_max_results(max_results)
     }
 
     fn word_list(words: &[&str]) -> WordList {
@@ -200,10 +226,7 @@ mod tests {
 
     #[test]
     fn a_stopped_search_is_reported() {
-        let options = SuggestOptions {
-            time_limit: Some(Duration::ZERO),
-            ..SuggestOptions::default()
-        };
+        let options = SuggestOptions::default().with_time_limit(Duration::ZERO);
         let suggestions = Suggester::new(&Hunspell(&["word"]), options).suggest("wrod");
         assert_eq!(suggestions.words, ["word"]);
         assert_eq!(suggestions.completeness, Completeness::TimeLimitReached);

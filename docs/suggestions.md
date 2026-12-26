@@ -40,7 +40,7 @@ because many combinations have to be tried. The search therefore stops after 250
 returns what it has found so far. `completeness` then is `TimeLimitReached` instead of
 `Complete`.
 
-`SuggestOptions::time_limit` sets another limit, and `None` turns it off. Without a limit,
+`SuggestOptions::with_time_limit` sets another limit, and `None` turns it off. Without a limit,
 single words can take minutes with the French or Portuguese dictionary.
 
 The first suggestion for a dictionary builds an index, which is not part of the limit. This
@@ -58,7 +58,7 @@ alphabetically. The comparison ignores case. A suggestion follows the capitaliza
 the misspelled word if a dictionary accepts it in that form: `Wrod` gives `Word` only if
 `Word` is correct, and otherwise `word`.
 
-Up to eight words are returned unless `max_results` is set. The time limit does not
+Up to eight words are returned unless `with_max_results` sets another number. The time limit does not
 apply, because the search takes a predictable time.
 
 ## Several sources
@@ -70,7 +70,7 @@ A `Checker` combines dictionaries. Its suggestions have this order:
    several;
 3. the remaining words from word lists.
 
-Every word occurs once. `max_results` limits the combined list. Several Hunspell
+Every word occurs once. `with_max_results` limits the combined list. Several Hunspell
 dictionaries share the time limit.
 
 A custom `Dictionary` takes part if it returns itself from `as_candidate_source`, for a
