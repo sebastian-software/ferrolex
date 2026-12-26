@@ -8,17 +8,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/ferrolex-cli"
+documentation = "https://ferrolex.dev/guide/getting-started/"
 keywords = ["spell-checking", "hunspell", "command-line", "dictionary", "ferramenta"]
 categories.workspace = true
 readme = "README.md"
 
-[package.metadata.docs.rs]
-all-features = true
-
 [[bin]]
 name = "ferrolex"
 path = "src/main.rs"
+# The library has the same name, and both would write to the same directory.
+doc = false
 
 [dependencies]
 app-tracking.workspace = true
