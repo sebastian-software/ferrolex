@@ -55,7 +55,7 @@ jobs:
       # Single source of truth for the line-coverage gate. CONTRIBUTING.md
       # explains how to reproduce the same check locally, and the README badge
       # states this number.
-      COVERAGE_MIN_LINES: '79'
+      COVERAGE_MIN_LINES: '87'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the Rust version of rust-toolchain.toml
