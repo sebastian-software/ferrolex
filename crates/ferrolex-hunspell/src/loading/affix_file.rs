@@ -31,7 +31,7 @@ use crate::chars::{parse_int, split_by_space, to_chars, trim};
 use crate::check_compound_pattern::CheckCompoundPattern;
 use crate::compound_rule::CompoundRule;
 use crate::conv_table::ConvTable;
-use crate::dictionary::{Affix, AffixId};
+use crate::dictionary::{Affix, AffixId, ConditionId, StripId};
 use crate::directives::Breaks;
 use crate::error::ImportError;
 use crate::flag_enumerator::FlagSetId;
@@ -383,12 +383,13 @@ impl Loader {
         kind: AffixKind,
         strip: &str,
         condition: &str,
-    ) -> Result<u16, String> {
+    ) -> Result<ConditionId, String> {
         let key = AffixCondition::unique_key(kind, strip, condition);
         if let Some(&id) = self.condition_ids.get(&key) {
             return Ok(id);
         }
         let id = to_java_short(self.conditions.len()).ok_or("Too many patterns")?;
+        let id = ConditionId(id);
         let condition = AffixCondition::compile(kind, strip, condition)
             .map_err(|PatternError(message)| format!("Invalid condition: {message}"))?;
         self.conditions.push(condition);
@@ -396,11 +397,12 @@ impl Loader {
         Ok(id)
     }
 
-    fn strip_id(&mut self, strip: &str) -> Result<u16, String> {
+    fn strip_id(&mut self, strip: &str) -> Result<StripId, String> {
         if let Some(&id) = self.strip_ids.get(strip) {
             return Ok(id);
         }
         let id = u16::try_from(self.strip_ids.len()).map_err(|_| "Too many unique strips")?;
+        let id = StripId(id);
         if strip.chars().count() > MAX_GROWTH {
             return Err("The text that the affix replaces is too long".to_owned());
         }

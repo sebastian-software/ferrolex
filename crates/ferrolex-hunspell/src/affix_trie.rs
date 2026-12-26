@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::dictionary::{Affix, AffixId};
+use crate::dictionary::{Affix, AffixId, StripId};
 use crate::flags::{SpecialFlag, SpecialFlags};
 
 /// Maps affix texts to affix ids. Lucene uses a finite-state transducer for this.
@@ -13,7 +13,7 @@ pub(crate) struct AffixTrie {
     labels: Vec<char>,
     targets: Vec<u32>,
     affixes: Vec<AffixId>,
-    strips: Vec<u16>,
+    strips: Vec<StripId>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -35,7 +35,7 @@ struct Node {
 pub(crate) struct AffixGroup<'t> {
     pub(crate) affixes: &'t [AffixId],
     /// The distinct strip texts.
-    pub(crate) strips: &'t [u16],
+    pub(crate) strips: &'t [StripId],
     /// The special flags that any of the affixes has.
     pub(crate) special_flags: SpecialFlags,
     /// Whether any of the affixes has a second stage.
