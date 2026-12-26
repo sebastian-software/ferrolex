@@ -4,7 +4,9 @@ use std::ops::Range;
 
 use crate::IdentifierSplitConfig;
 use crate::document::Line;
-use crate::identifier::{base_characters, is_joiner, is_word_character, segments};
+use crate::identifier::{
+    base_characters, is_joiner, is_letter, is_letter_or_digit, is_word_character, segments,
+};
 
 /// The classification assigned to a complete source token.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -88,12 +90,23 @@ pub(crate) struct RawToken<'source> {
 
 pub(crate) fn raw_tokens(line: Line<'_>) -> impl Iterator<Item = RawToken<'_>> {
     line.text.split_whitespace().filter_map(move |word| {
-        let text = word.trim_matches(|character: char| {
-            character.is_ascii_punctuation()
-                && !matches!(character, '_' | '-' | '.' | '@' | ':' | '/' | '+' | '=')
+        let ends = |character| {
+            is_letter_or_digit(character) || matches!(character, '_' | '-' | '@' | '/' | '+' | '=')
+        };
+        // At the end, these two are punctuation and not a part of a path or a URL.
+        let begins = |character| ends(character) || matches!(character, '.' | ':');
+        let text = &word[word.find(begins)?..];
+        let last = text.rfind(ends)?;
+        let mut rest = text[last..].chars();
+        let last_character = rest.next()?;
+        // The marks of a letter belong to it.
+        let marks = rest.take_while(|character| {
+            is_letter(last_character) && (is_word_character(*character) || is_joiner(*character))
         });
+        let length = last_character.len_utf8() + marks.map(char::len_utf8).sum::<usize>();
+        let text = &text[..last + length];
         let start = line.start + line.text.substr_range(text)?.start;
-        (!text.is_empty()).then(|| RawToken {
+        Some(RawToken {
             text,
             range: start..start + text.len(),
         })
