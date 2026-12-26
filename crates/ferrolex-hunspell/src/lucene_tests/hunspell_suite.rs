@@ -21,8 +21,8 @@
 //! Hunspell's test suite.
 //!
 //! The files are not part of this repository. `scripts/fetch-hunspell-suite.sh`
-//! downloads them. The tests do nothing unless `FERROLEX_HUNSPELL_SUITE` is the path
-//! of the directory with the files.
+//! downloads them. The tests are ignored by default, because they need the path of the
+//! directory with the files in `FERROLEX_HUNSPELL_SUITE`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -37,8 +37,10 @@ use crate::suggester::Suggester;
 use crate::to_chars;
 use crate::word_form_generator::WordFormGenerator;
 
-fn suite() -> Option<PathBuf> {
-    std::env::var_os("FERROLEX_HUNSPELL_SUITE").map(PathBuf::from)
+fn suite() -> PathBuf {
+    std::env::var_os("FERROLEX_HUNSPELL_SUITE")
+        .map(PathBuf::from)
+        .expect("FERROLEX_HUNSPELL_SUITE is the directory with the test files of Hunspell")
 }
 
 fn load_from(suite: &Path, name: &str) -> Dictionary {
@@ -76,8 +78,9 @@ const DIFFERENT_SUGGESTIONS: [&str; 4] = ["gh1002", "opentaal_keepcase", "phone"
 const DIFFERENT_FORMS: [&str; 1] = ["onlyincompound3"];
 
 #[test]
+#[ignore = "needs the test suite of Hunspell, see docs/compatibility-testing.md"]
 fn whole_suite() {
-    let Some(suite) = suite() else { return };
+    let suite = suite();
     let mut names = BTreeSet::new();
     for entry in fs::read_dir(&suite).unwrap() {
         let path = entry.unwrap().path();
@@ -119,8 +122,9 @@ fn assert_only(expected: &[&str], mut problems: BTreeMap<String, Vec<String>>) {
 }
 
 #[test]
+#[ignore = "needs the test suite of Hunspell, see docs/compatibility-testing.md"]
 fn proceeding_past_replacements() {
-    let Some(suite) = suite() else { return };
+    let suite = suite();
     let dictionary = load_from(&suite, "rep");
     let word = to_chars("autos");
     let suggester = Suggester::new(&dictionary);
@@ -130,8 +134,9 @@ fn proceeding_past_replacements() {
 }
 
 #[test]
+#[ignore = "needs the test suite of Hunspell, see docs/compatibility-testing.md"]
 fn analysis_of_words() {
-    let Some(suite) = suite() else { return };
+    let suite = suite();
     let base = load_from(&suite, "base");
     assert_eq!(analyses(&base, "nonexistent"), []);
     assert_eq!(
@@ -146,8 +151,9 @@ fn analysis_of_words() {
 }
 
 #[test]
+#[ignore = "needs the test suite of Hunspell, see docs/compatibility-testing.md"]
 fn expansion_of_roots() {
-    let Some(suite) = suite() else { return };
+    let suite = suite();
     let base = Expectations::read(&suite.join("base")).unwrap();
     let mut problems = Vec::new();
     let forms: BTreeMap<String, Analysis> = base.expand("create", &mut problems);
@@ -178,8 +184,9 @@ fn expansion_of_roots() {
 }
 
 #[test]
+#[ignore = "needs the test suite of Hunspell, see docs/compatibility-testing.md"]
 fn compression_of_word_forms() {
-    let Some(suite) = suite() else { return };
+    let suite = suite();
     let base = load_from(&suite, "base");
     for (words, expected) in [
         (
@@ -202,8 +209,9 @@ fn compression_of_word_forms() {
 }
 
 #[test]
+#[ignore = "needs the test suite of Hunspell, see docs/compatibility-testing.md"]
 fn all_caps() {
-    let Some(suite) = suite() else { return };
+    let suite = suite();
     let dictionary = load_from(&suite, "allcaps");
     assert_stems(
         &dictionary,
@@ -222,8 +230,9 @@ fn all_caps() {
 }
 
 #[test]
+#[ignore = "needs the test suite of Hunspell, see docs/compatibility-testing.md"]
 fn base_utf() {
-    let Some(suite) = suite() else { return };
+    let suite = suite();
     let dictionary = load_from(&suite, "base_utf");
     assert_stems(
         &dictionary,
@@ -239,8 +248,9 @@ fn base_utf() {
 }
 
 #[test]
+#[ignore = "needs the test suite of Hunspell, see docs/compatibility-testing.md"]
 fn check_sharps() {
-    let Some(suite) = suite() else { return };
+    let suite = suite();
     let dictionary = load_from(&suite, "checksharps");
     assert_stems(
         &dictionary,
@@ -254,8 +264,9 @@ fn check_sharps() {
 }
 
 #[test]
+#[ignore = "needs the test suite of Hunspell, see docs/compatibility-testing.md"]
 fn circumfix() {
-    let Some(suite) = suite() else { return };
+    let suite = suite();
     let dictionary = load_from(&suite, "circumfix");
     assert_stems(
         &dictionary,
@@ -272,8 +283,9 @@ fn circumfix() {
 }
 
 #[test]
+#[ignore = "needs the test suite of Hunspell, see docs/compatibility-testing.md"]
 fn dutch_ij() {
-    let Some(suite) = suite() else { return };
+    let suite = suite();
     let dictionary = load_from(&suite, "IJ");
     assert_stems(&dictionary, &[("ijs", &["ijs"]), ("IJs", &["ijs"])]);
 }

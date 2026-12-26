@@ -37,4 +37,4 @@ for set in "lucene=$workspace_root/crates/ferrolex-hunspell/fixtures/lucene" "$@
   run_java WriteExpectations "$output/$name/dictionaries" "$output/$name/expected" "${sample[@]}"
 done
 
-echo "Compare with: FERROLEX_LUCENE_PARITY=$output cargo test --release -p ferrolex-hunspell --lib parity"
+echo "Compare with: FERROLEX_LUCENE_PARITY=$output cargo test --release -p ferrolex-hunspell --lib -- --ignored parity"

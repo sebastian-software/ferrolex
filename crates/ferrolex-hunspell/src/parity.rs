@@ -1,9 +1,10 @@
 //! Comparison with Lucene.
 //!
 //! `reference/lucene/run.sh` lets Lucene write down what it does. These tests compare
-//! ferrolex with it. They do nothing unless `FERROLEX_LUCENE_PARITY` names the
-//! directory with the results.
+//! ferrolex with it. They are ignored by default, because they need the directory with
+//! the results in `FERROLEX_LUCENE_PARITY`.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,8 +21,10 @@ use crate::{HunspellDictionary, import_with_options, to_chars};
 /// Separates the elements of a list within a column.
 const SEPARATOR: &str = "\u{1f}";
 
-fn results_directory() -> Option<PathBuf> {
-    std::env::var_os("FERROLEX_LUCENE_PARITY").map(PathBuf::from)
+fn results_directory() -> PathBuf {
+    std::env::var_os("FERROLEX_LUCENE_PARITY")
+        .map(PathBuf::from)
+        .expect("FERROLEX_LUCENE_PARITY is the output of reference/lucene/run.sh")
 }
 
 fn read_lines(path: &Path) -> Vec<Vec<String>> {
@@ -41,16 +44,22 @@ fn list(column: &str) -> Vec<&str> {
 
 /// The differences found in one file.
 struct Report {
+    /// Where the dictionary comes from.
+    set: String,
     name: String,
+    /// What is compared.
+    kind: &'static str,
     compared: usize,
     skipped: usize,
     differences: Vec<String>,
 }
 
 impl Report {
-    fn new(name: String) -> Self {
+    fn new(set: &str, name: &str, kind: &'static str) -> Self {
         Self {
-            name,
+            set: set.to_owned(),
+            name: name.to_owned(),
+            kind,
             compared: 0,
             skipped: 0,
             differences: Vec::new(),
@@ -82,8 +91,9 @@ fn finish(reports: &[Report]) {
         }
         writeln!(
             summary,
-            "{}: {} compared, {} skipped, {} differences",
+            "{} {}: {} compared, {} skipped, {} differences",
             report.name,
+            report.kind,
             report.compared,
             report.skipped,
             report.differences.len()
@@ -95,15 +105,15 @@ fn finish(reports: &[Report]) {
     }
     let compared: usize = reports.iter().map(|report| report.compared).sum();
     println!("{summary}{compared} results compared, {total} differences");
+    assert_ne!(compared, 0, "there are no results to compare with");
     assert_eq!(total, 0, "ferrolex differs from Lucene");
 }
 
 #[test]
+#[ignore = "needs the results of Lucene, see docs/compatibility-testing.md"]
 fn decodes_utf8_like_java() {
-    let Some(directory) = results_directory() else {
-        return;
-    };
-    let mut report = Report::new("utf8".to_owned());
+    let directory = results_directory();
+    let mut report = Report::new("primitives", "utf8", "decoding");
     for line in read_lines(&directory.join("primitives/utf8.tsv")) {
         let bytes = unhex(&line[0]);
         let decoded = Charset::Utf8.decode(&bytes).expect("UTF-8 has no errors");
@@ -121,11 +131,10 @@ fn unhex(text: &str) -> Vec<u8> {
 }
 
 #[test]
+#[ignore = "needs the results of Lucene, see docs/compatibility-testing.md"]
 fn matches_conditions_like_lucene() {
-    let Some(directory) = results_directory() else {
-        return;
-    };
-    let mut report = Report::new("conditions".to_owned());
+    let directory = results_directory();
+    let mut report = Report::new("primitives", "affix", "conditions");
     for line in read_lines(&directory.join("primitives/conditions.tsv")) {
         let kind = match line[0].as_str() {
             "P" => AffixKind::Prefix,
@@ -147,12 +156,11 @@ fn matches_conditions_like_lucene() {
 }
 
 #[test]
+#[ignore = "needs the results of Lucene, see docs/compatibility-testing.md"]
 fn behaves_like_lucene_on_dictionaries() {
-    let Some(directory) = results_directory() else {
-        return;
-    };
+    let directory = results_directory();
     let only = std::env::var("FERROLEX_LUCENE_PARITY_ONLY").ok();
-    let mut pairs = Vec::new();
+    let mut reports = Vec::new();
     for set in entries(&directory) {
         let dictionaries = set.join("dictionaries");
         if !dictionaries.is_dir() {
@@ -163,18 +171,50 @@ fn behaves_like_lucene_on_dictionaries() {
         assert!(!names.is_empty(), "{} has no dictionaries", set.display());
         for name in names {
             if only.as_ref().is_none_or(|only| *only == name) {
-                pairs.push((dictionaries.join(&name), set.join("expected").join(name)));
+                let results = set.join("expected").join(&name);
+                reports.extend(compare_dictionary(
+                    &file_name(&set),
+                    &dictionaries.join(name),
+                    &results,
+                ));
             }
         }
     }
-    assert!(!pairs.is_empty(), "there are no results to compare with");
-
-    // The suggestions of each dictionary are computed in parallel.
-    let reports: Vec<Report> = pairs
-        .iter()
-        .flat_map(|(files, results)| compare_dictionary(files, results))
-        .collect();
     finish(&reports);
+    if only.is_none() {
+        check_coverage(&reports);
+    }
+}
+
+/// Fails if less was compared than usual. Otherwise it would look like a success if
+/// Lucene wrote nothing down or gave up on most words.
+fn check_coverage(reports: &[Report]) {
+    let sets: BTreeSet<_> = reports.iter().map(|report| report.set.as_str()).collect();
+    let count = |set: Option<&str>, kind| {
+        reports
+            .iter()
+            .filter(|report| report.kind == kind && set.is_none_or(|set| report.set == set))
+            .fold((0, 0), |(compared, skipped), report| {
+                (compared + report.compared, skipped + report.skipped)
+            })
+    };
+    for kind in COMPARISONS.map(|(kind, _)| kind) {
+        let (compared, skipped) = count(None, kind);
+        println!("{kind}: {compared} compared, {skipped} skipped");
+        assert_ne!(compared, 0, "nothing was compared for '{kind}'");
+        // Lucene cannot count the letter combinations of large dictionaries in time.
+        if kind == "fragments" {
+            continue;
+        }
+        assert!(
+            skipped <= (compared + skipped) / 10,
+            "{skipped} results for '{kind}' were skipped and only {compared} compared"
+        );
+        for set in &sets {
+            let (compared, _) = count(Some(set), kind);
+            assert_ne!(compared, 0, "nothing was compared for '{kind}' in {set}");
+        }
+    }
 }
 
 fn entries(directory: &Path) -> Vec<PathBuf> {
@@ -213,7 +253,7 @@ fn only_line<'l>(lines: &'l [Vec<String>], first: &str) -> Option<&'l [String]> 
         .map(Vec::as_slice)
 }
 
-fn compare_dictionary(files: &Path, results: &Path) -> Vec<Report> {
+fn compare_dictionary(set: &str, files: &Path, results: &Path) -> Vec<Report> {
     let name = file_name(files);
     let read = |extension: &str| {
         let path = files.with_file_name(format!("{name}.{extension}"));
@@ -221,7 +261,7 @@ fn compare_dictionary(files: &Path, results: &Path) -> Vec<Report> {
     };
     let (affix, words) = (read("aff"), read("dic"));
 
-    let mut status = Report::new(format!("{name} status"));
+    let mut status = Report::new(set, &name, "status");
     let lines = read_lines(&results.join("status.tsv"));
     let mut used = None;
     for (mode, options) in [
@@ -252,29 +292,32 @@ fn compare_dictionary(files: &Path, results: &Path) -> Vec<Report> {
         return vec![status];
     };
     let mut reports = vec![status];
-    let comparisons: [(&str, Comparison); 8] = [
-        ("entries", compare_entries),
-        ("check", compare_checks),
-        ("explain", compare_explanations),
-        ("stems", compare_stems),
-        ("suggest", compare_suggestions),
-        ("forms", compare_forms),
-        ("compress", compare_compression),
-        ("fragments", compare_fragments),
-    ];
-    for (kind, compare) in comparisons {
-        let mut report = Report::new(format!("{name} {kind}"));
+    for (kind, compare) in COMPARISONS {
+        let mut report = Report::new(set, &name, kind);
         let file = if kind == "explain" { "check" } else { kind };
         let lines = read_lines(&results.join(format!("{file}.tsv")));
         let start = Instant::now();
+        // The suggestions are computed in parallel.
         compare(&dictionary, &lines, &mut report);
-        println!("{}: {:.1} s", report.name, start.elapsed().as_secs_f64());
+        println!("{name} {kind}: {:.1} s", start.elapsed().as_secs_f64());
         reports.push(report);
     }
     reports
 }
 
 type Comparison = fn(&HunspellDictionary, &[Vec<String>], &mut Report);
+
+/// What is compared for each dictionary that Lucene can load.
+const COMPARISONS: [(&str, Comparison); 8] = [
+    ("entries", compare_entries),
+    ("check", compare_checks),
+    ("explain", compare_explanations),
+    ("stems", compare_stems),
+    ("suggest", compare_suggestions),
+    ("forms", compare_forms),
+    ("compress", compare_compression),
+    ("fragments", compare_fragments),
+];
 
 fn compare_entries(dictionary: &HunspellDictionary, lines: &[Vec<String>], report: &mut Report) {
     let dictionary = &dictionary.dictionary;
@@ -330,6 +373,7 @@ fn compare_explanations(
 ) {
     for line in lines.iter().step_by(20) {
         if line[1] == "timeout" {
+            report.skipped += 1;
             continue;
         }
         let actual = match dictionary.explain(&line[0]) {
@@ -345,11 +389,12 @@ fn compare_explanations(
 
 fn compare_stems(dictionary: &HunspellDictionary, lines: &[Vec<String>], report: &mut Report) {
     for line in lines {
-        report.compare(
-            &line[0],
-            &line[1],
-            &dictionary.stems(&line[0]).join(SEPARATOR),
-        );
+        if line[1] == "timeout" {
+            report.skipped += 1;
+            continue;
+        }
+        let actual = dictionary.stems(&line[0]).join(SEPARATOR);
+        report.compare(&line[0], &line[2], &actual);
     }
 }
 
