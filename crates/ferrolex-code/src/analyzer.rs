@@ -237,7 +237,7 @@ impl<'dictionary> Analyzer<'dictionary> {
         let is_ignored =
             |word: &str| config.ignored_words.contains(word) || ignored_words.contains(word);
 
-        let class = classify(token.text);
+        let class = classify(token.text, config.identifier_split);
         // A project dictionary may deliberately contain an unprefixed
         // alphanumeric term that otherwise resembles a hexadecimal hash.
         // Its letters and digits are not words of their own.

@@ -2,11 +2,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ferrolex_core::{Checker, Dictionary, Normalization, UserDictionary, WordList};
 
-use crate::token::classify;
 use crate::{
     Analyzer, CommentSyntax, DirectiveProblem, Document, IdentifierSegment, IdentifierSplitConfig,
     ProjectConfig, ProjectConfigError, SingleLetterPrefix, TokenClass, split_identifier,
 };
+
+fn classify(token: &str) -> TokenClass {
+    crate::token::classify(token, IdentifierSplitConfig::default())
+}
 
 struct CountingDictionary {
     accepted: &'static str,
@@ -113,6 +116,27 @@ fn supports_the_alternative_single_letter_prefix_policy() {
             .map(|segment| segment.text())
             .collect::<Vec<_>>(),
         ["O", "Auth"]
+    );
+}
+
+#[test]
+fn separated_prefixes_make_a_token_an_identifier() {
+    let dictionary = WordList::new(["Oath"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary)
+        .identifier_split(IdentifierSplitConfig::with_single_letter_prefix(
+            SingleLetterPrefix::Separate,
+        ))
+        .build();
+
+    let analysis = analyzer.check_identifier("OAuht");
+    let finding = analysis.findings().first().expect("the typo is reported");
+
+    assert_eq!(finding.word(), "Auht");
+    assert_eq!(finding.class(), TokenClass::Identifier);
+    assert_eq!(finding.segment_index(), Some(1));
+    assert_eq!(
+        finding.whole_identifier_suggestion("auth"),
+        Some("OAuth".to_owned())
     );
 }
 
