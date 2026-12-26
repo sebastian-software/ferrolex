@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use app_tracking::Mode;
 use app_tracking::cli::{
-    CliClient, HostedCliConfig, OutputMode, TelemetryAction, execute_telemetry, is_ci_environment,
-    offer_hosted_opt_in_reminder,
+    CliClient, HostedCliConfig, OutputMode, TelemetryAction, TelemetryCommandError,
+    execute_telemetry, is_ci_environment, offer_hosted_opt_in_reminder,
 };
 use app_tracking::client::{Client, DownloadOptions, Error, Resource};
 use app_tracking::project::{Origin, git_origin_from_dir};
@@ -54,7 +54,10 @@ pub(crate) fn run_background_work() -> bool {
 /// Runs `ferrolex telemetry`.
 pub(crate) fn telemetry(action: TelemetryAction) -> Result<RunOutcome, CliError> {
     let output =
-        execute_telemetry(&config(), action, OutputMode::Human).map_err(CliError::Telemetry)?;
+        execute_telemetry(&config(), action, OutputMode::Human).map_err(|error| match error {
+            TelemetryCommandError::Usage(message) => CliError::usage(message),
+            error => CliError::Telemetry(error),
+        })?;
     print_line(output)?;
     Ok(RunOutcome::Success)
 }
@@ -155,7 +158,7 @@ pub(crate) const fn category(command: &Command) -> Option<&'static str> {
         Command::Inspect(_) => "inspect",
         Command::Validate(_) => "validate",
         Command::Dictionary(_) => "dictionary",
-        Command::Telemetry(_) | Command::Help(_) | Command::Version => return None,
+        Command::Telemetry(_) => return None,
     })
 }
 
@@ -182,10 +185,11 @@ mod tests {
     use std::fs;
 
     use app_tracking::client::Recorded;
+    use clap::Parser as _;
     use ferrolex_dictionaries::LIBREOFFICE_CATALOG;
 
     use super::*;
-    use crate::args::parse_arguments;
+    use crate::args::Cli;
 
     /// The server refuses reports with other names, and the client drops them silently.
     #[test]
@@ -207,9 +211,8 @@ mod tests {
             "dictionary list",
         ] {
             let arguments = format!("ferrolex {arguments}");
-            let command = parse_arguments(arguments.split(' ').map(str::to_owned))
-                .expect("the command is valid");
-            let category = category(&command).expect("the command is counted");
+            let cli = Cli::try_parse_from(arguments.split(' ')).expect("the command is valid");
+            let category = category(&cli.command).expect("the command is counted");
             let recorded = client
                 .record(COMMANDS, || command_dimensions(category))
                 .expect("the service knows the command");
@@ -227,10 +230,7 @@ mod tests {
 
     #[test]
     fn commands_about_ferrolex_itself_are_not_counted() {
-        for argument in ["--help", "--version", "telemetry"] {
-            let command = parse_arguments(["ferrolex", argument].map(str::to_owned))
-                .expect("the command is valid");
-            assert_eq!(category(&command), None, "{argument}");
-        }
+        let cli = Cli::try_parse_from(["ferrolex", "telemetry"]).expect("the command is valid");
+        assert_eq!(category(&cli.command), None);
     }
 }

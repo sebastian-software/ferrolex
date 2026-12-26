@@ -9,76 +9,79 @@ mod archive;
 mod args;
 mod commands;
 mod error;
-mod help;
 mod online;
 mod output;
 mod sources;
-#[cfg(test)]
-mod tests;
 mod user_dictionary;
 
-use std::env;
 use std::io;
 use std::process::ExitCode;
 
-use args::{Command, parse_arguments};
+use clap::Parser as _;
+
+use args::{Cli, Command};
 use commands::analyze::analyze;
 use commands::check::check;
-use commands::compile::{compile, inspect_artifact};
+use commands::compile::{compile, inspect};
 use commands::dictionary::dictionary;
 use commands::explain::explain;
 use commands::suggest::suggest;
 use commands::validate::validate;
 use error::CliError;
-use output::{RunOutcome, print_line};
+use output::RunOutcome;
 
+const USAGE_ERROR_EXIT_CODE: u8 = 2;
 const RUNTIME_ERROR_EXIT_CODE: u8 = 3;
 
 fn main() -> ExitCode {
     if online::run_background_work() {
         return ExitCode::SUCCESS;
     }
-    let result = parse_arguments(env::args()).and_then(|command| {
-        let result = run(&command);
-        online::finish(&command, result.is_ok());
-        result
-    });
+    let result = Cli::try_parse()
+        .map_err(CliError::from)
+        .and_then(|Cli { command }| {
+            let result = run(&command);
+            online::finish(&command, result.is_ok());
+            result
+        });
     match result {
         Ok(outcome) => outcome.exit_code(),
-        // The reader has seen enough, for example `head`: no reason to complain.
-        Err(CliError::WriteOutput(source)) if source.kind() == io::ErrorKind::BrokenPipe => {
-            ExitCode::from(RUNTIME_ERROR_EXIT_CODE)
-        }
-        Err(error) => {
-            eprintln!("error: {error}");
-            if error.is_usage() {
-                eprintln!("{}", help::USAGE);
-                ExitCode::from(2)
-            } else {
-                ExitCode::from(RUNTIME_ERROR_EXIT_CODE)
-            }
-        }
+        Err(error) => fail(error),
     }
 }
 
 fn run(command: &Command) -> Result<RunOutcome, CliError> {
     match command {
-        Command::Help(help) => {
-            print_line(format_args!("{help}{}", help::EXIT_CODES))?;
-            Ok(RunOutcome::Success)
-        }
-        Command::Version => {
-            print_line(concat!("ferrolex ", env!("CARGO_PKG_VERSION")))?;
-            Ok(RunOutcome::Success)
-        }
         Command::Check(command) => check(command),
         Command::Suggest(command) => suggest(command),
         Command::Explain(command) => explain(command),
         Command::Analyze(command) => analyze(command),
         Command::Compile(command) => compile(command),
-        Command::Inspect(path) => inspect_artifact(path),
+        Command::Inspect(command) => inspect(command),
         Command::Validate(command) => validate(command),
         Command::Dictionary(command) => dictionary(command),
-        Command::Telemetry(action) => online::telemetry(*action),
+        Command::Telemetry(command) => online::telemetry(command.to_action()),
+    }
+}
+
+/// Tells the user why there is no result.
+fn fail(error: CliError) -> ExitCode {
+    match error {
+        CliError::Usage(message) => match message.print() {
+            Ok(()) if message.use_stderr() => ExitCode::from(USAGE_ERROR_EXIT_CODE),
+            Ok(()) => ExitCode::SUCCESS,
+            Err(source) => fail(CliError::WriteOutput(source)),
+        },
+        // The reader has seen enough, for example `head`: no reason to complain.
+        CliError::WriteOutput(source) if source.kind() == io::ErrorKind::BrokenPipe => {
+            ExitCode::from(RUNTIME_ERROR_EXIT_CODE)
+        }
+        error => {
+            eprintln!("error: {}", error.report());
+            if let Some(hint) = error.hint() {
+                eprintln!("hint: {hint}");
+            }
+            ExitCode::from(RUNTIME_ERROR_EXIT_CODE)
+        }
     }
 }

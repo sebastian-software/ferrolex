@@ -1,28 +1,32 @@
 //! `ferrolex check`
 
 use std::fs;
-use std::io::{self, Read as _};
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use ferrolex_core::{Checker, contains_normalized};
 use ferrolex_text::check_text;
 use serde_json::json;
 
-use crate::args::{CheckCommand, CheckInput, CheckTarget, OutputFormat};
+use crate::args::{CheckCommand, OutputFormat};
 use crate::error::CliError;
 use crate::output::{LineIndex, Report, RunOutcome, print_line};
 use crate::sources::load_dictionaries;
 
 pub(crate) fn check(command: &CheckCommand) -> Result<RunOutcome, CliError> {
-    let checker = load_dictionaries(&command.sources, "check")?;
+    let files = &command.target.files;
+    if files.iter().filter(|path| is_standard_input(path)).count() > 1 {
+        return Err(CliError::usage("the standard input can only be read once"));
+    }
+    let checker = load_dictionaries(&command.sources)?;
 
-    match &command.target {
-        CheckTarget::Word(word) => check_word(&checker, word, command.output_format),
-        CheckTarget::Inputs(inputs) => check_inputs(&checker, inputs, command.output_format),
+    match &command.target.word {
+        Some(word) => check_word(&checker, word, command.format),
+        None => check_files(&checker, files, command.format),
     }
 }
 
-pub(crate) fn check_word(
+fn check_word(
     checker: &Checker,
     word: &str,
     output_format: OutputFormat,
@@ -46,20 +50,22 @@ pub(crate) fn check_word(
     })
 }
 
-pub(crate) fn check_inputs(
+fn check_files(
     checker: &Checker,
-    inputs: &[CheckInput],
+    paths: &[PathBuf],
     output_format: OutputFormat,
 ) -> Result<RunOutcome, CliError> {
     let mut outcome = RunOutcome::Success;
     let mut report = Report::new(output_format);
 
-    for input in inputs {
-        let input_outcome = match input {
-            CheckInput::File(path) => check_file(checker, path, &mut report)?,
-            CheckInput::Stdin => check_stdin(checker, &mut report)?,
-        };
-        if input_outcome == RunOutcome::Misspelled {
+    for path in paths {
+        let text = if is_standard_input(path) {
+            io::read_to_string(io::stdin())
+        } else {
+            fs::read_to_string(path)
+        }
+        .map_err(CliError::read(path))?;
+        if check_source(checker, path, &text, &mut report)? == RunOutcome::Misspelled {
             outcome = RunOutcome::Misspelled;
         }
     }
@@ -67,24 +73,8 @@ pub(crate) fn check_inputs(
     Ok(outcome)
 }
 
-fn check_file(checker: &Checker, path: &Path, report: &mut Report) -> Result<RunOutcome, CliError> {
-    let text = fs::read_to_string(path).map_err(|source| CliError::ReadInput {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    check_source(checker, path, &text, report)
-}
-
-fn check_stdin(checker: &Checker, report: &mut Report) -> Result<RunOutcome, CliError> {
-    let path = Path::new("-");
-    let mut text = String::new();
-    io::stdin()
-        .read_to_string(&mut text)
-        .map_err(|source| CliError::ReadInput {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    check_source(checker, path, &text, report)
+fn is_standard_input(path: &Path) -> bool {
+    path.as_os_str() == "-"
 }
 
 fn check_source(

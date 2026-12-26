@@ -14,49 +14,52 @@ use crate::args::DictionarySources;
 use crate::error::CliError;
 use crate::user_dictionary::load_user_dictionaries;
 
-pub(crate) fn load_word_list(text: &str) -> Result<WordList, CliError> {
-    if is_frequency_word_list(text) {
-        let entries = parse_frequency_word_list(text).map_err(CliError::CompileFrequencyList)?;
-        return WordList::new(entries.into_iter().map(|(word, _)| word))
-            .map_err(CliError::InvalidDictionary);
-    }
-    WordList::from_text(Normalization::Exact, text).map_err(CliError::InvalidDictionary)
+fn load_word_list(path: &Path) -> Result<WordList, CliError> {
+    let text = fs::read_to_string(path).map_err(CliError::read(path))?;
+    let words = if is_frequency_word_list(&text) {
+        let entries =
+            parse_frequency_word_list(&text).map_err(|source| CliError::FrequencyList {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        WordList::new(entries.into_iter().map(|(word, _)| word))
+    } else {
+        WordList::from_text(Normalization::Exact, &text)
+    };
+    words.map_err(|source| CliError::WordList {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 /// Loads the user dictionaries and the dictionaries that a command names.
-pub(crate) fn load_dictionaries(
-    sources: &DictionarySources,
-    command: &str,
-) -> Result<Checker, CliError> {
+pub(crate) fn load_dictionaries(sources: &DictionarySources) -> Result<Checker, CliError> {
     let mut builder = Checker::builder();
     for dictionary in load_user_dictionaries()? {
         builder = builder.dictionary(dictionary);
     }
-    for path in &sources.dictionary_paths {
-        let text = fs::read_to_string(path).map_err(|source| CliError::ReadDictionary {
-            path: path.clone(),
-            source,
-        })?;
-        builder = builder.dictionary(load_word_list(&text)?);
+    for path in &sources.word_lists {
+        builder = builder.dictionary(load_word_list(path)?);
     }
-    for path in &sources.compiled_paths {
+    for path in &sources.compiled {
         builder = builder.dictionary(load_artifact(path)?);
     }
-    for path in &sources.hunspell_affix_paths {
+    for path in &sources.hunspell {
         builder = builder.dictionary(load_hunspell_dictionary(path, sources.tolerant)?);
     }
     let checker = builder.build();
     if checker.dictionary_count() == 0 {
-        return Err(CliError::Usage(format!(
-            "{command} requires a dictionary option or a workspace/global user dictionary"
-        )));
+        return Err(CliError::usage(
+            "no dictionary: use `--dictionary`, `--compiled`, or `--hunspell`, or add a word \
+             with `ferrolex dictionary add-word`",
+        ));
     }
     Ok(checker)
 }
 
 pub(crate) fn load_artifact(path: &Path) -> Result<CompiledDictionary, CliError> {
     CompiledDictionary::load(read_compiled_artifact(path)?).map_err(|source| {
-        CliError::LoadArtifact {
+        CliError::CompiledWordList {
             path: path.to_path_buf(),
             source,
         }
@@ -85,18 +88,13 @@ pub(crate) fn import_hunspell_files(
     dic_path: &Path,
     options: ImportOptions,
 ) -> Result<HunspellDictionary, CliError> {
-    let read = |path: &Path| {
-        fs::read(path).map_err(|source| CliError::ReadInput {
-            path: path.to_path_buf(),
-            source,
-        })
-    };
+    let read = |path: &Path| fs::read(path).map_err(CliError::read(path));
     let affix = read(aff_path)?;
     let words = read(dic_path)?;
     import_with_options(&affix, &words, options).map_err(|source| {
         let tolerant = ImportOptions::tolerant();
-        CliError::ImportHunspell {
-            aff_path: aff_path.to_path_buf(),
+        CliError::Hunspell {
+            path: aff_path.to_path_buf(),
             source,
             is_tolerable: options != tolerant
                 && import_with_options(&affix, &words, tolerant).is_ok(),
@@ -105,21 +103,13 @@ pub(crate) fn import_hunspell_files(
 }
 
 pub(crate) fn read_compiled_artifact(path: &Path) -> Result<Vec<u8>, CliError> {
-    let size = fs::metadata(path)
-        .map_err(|source| CliError::ReadInput {
-            path: path.to_path_buf(),
-            source,
-        })?
-        .len();
+    let size = fs::metadata(path).map_err(CliError::read(path))?.len();
     let actual = usize::try_from(size).unwrap_or(usize::MAX);
     if actual > MAX_COMPILED_ARTIFACT_BYTES {
-        return Err(CliError::LoadArtifact {
+        return Err(CliError::CompiledWordList {
             path: path.to_path_buf(),
             source: LoadError::ArtifactTooLarge { actual },
         });
     }
-    fs::read(path).map_err(|source| CliError::ReadInput {
-        path: path.to_path_buf(),
-        source,
-    })
+    fs::read(path).map_err(CliError::read(path))
 }

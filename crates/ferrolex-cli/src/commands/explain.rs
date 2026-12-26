@@ -8,12 +8,12 @@ use crate::output::{RunOutcome, print_line};
 use crate::sources::load_hunspell_dictionary;
 
 pub(crate) fn explain(command: &ExplainCommand) -> Result<RunOutcome, CliError> {
-    let dictionary = load_hunspell_dictionary(&command.hunspell_affix_path, command.tolerant)?;
+    let dictionary = load_hunspell_dictionary(&command.hunspell, command.tolerant)?;
     print_line(render_explanation(&dictionary.explain(&command.word)))?;
     Ok(RunOutcome::Success)
 }
 
-pub(crate) fn render_explanation(explanation: &Explanation) -> String {
+fn render_explanation(explanation: &Explanation) -> String {
     let lines = match explanation {
         Explanation::Accepted(pieces) => {
             let mut lines = vec!["status: accepted".to_owned()];
@@ -71,5 +71,48 @@ fn rejection_label(rejection: &Rejection) -> String {
         Rejection::NeedsAffix { stem } => format!("needs an affix ({stem})"),
         Rejection::NotFound => "not found".to_owned(),
         _ => "unknown".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ferrolex_hunspell::import;
+
+    use super::*;
+
+    #[test]
+    fn renders_explanations() {
+        let dictionary = import(
+            b"SET UTF-8\nFORBIDDENWORD F\nPFX P Y 1\nPFX P 0 up .\nSFX S Y 1\nSFX S t ts t\n\
+              COMPOUNDFLAG C\nCOMPOUNDMIN 1\nONLYINCOMPOUND O\nNEEDAFFIX N\n",
+            "6\nroot/PS\nhaus/C\ntür/C\nbad/F\nfugen/OC\nstem/NS\n".as_bytes(),
+        )
+        .expect("the dictionary is valid");
+        let explain = |word| render_explanation(&dictionary.explain(word));
+
+        assert_eq!(
+            explain("uproots"),
+            "status: accepted\nword: uproots\n  stem: root\n  prefix: flag=P strip=\"\" add=\"up\"\n  \
+             suffix: flag=S strip=\"t\" add=\"ts\""
+        );
+        assert_eq!(
+            explain("haustür"),
+            "status: accepted\ncompound: haus + tür\npart: haus\n  stem: haus\npart: tür\n  \
+             stem: tür"
+        );
+        assert_eq!(explain("12"), "status: accepted\nnumber: 12");
+        assert_eq!(
+            explain("bad"),
+            "status: rejected\nreason: the dictionary forbids it (bad)"
+        );
+        assert_eq!(
+            explain("fugen"),
+            "status: rejected\nreason: only allowed in compounds (fugen)"
+        );
+        assert_eq!(
+            explain("stem"),
+            "status: rejected\nreason: needs an affix (stem)"
+        );
+        assert_eq!(explain("missing"), "status: rejected\nreason: not found");
     }
 }

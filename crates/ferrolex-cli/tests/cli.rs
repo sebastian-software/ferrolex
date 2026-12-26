@@ -2,87 +2,158 @@
 
 use std::fs;
 use std::io::Write as _;
-use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
-static NEXT_TEMPORARY_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
+use serde_json::{Value, json};
+use tempfile::TempDir;
 
-fn temporary_directory(label: &str) -> std::path::PathBuf {
-    let directory = std::env::temp_dir().join(format!(
-        "ferrolex-cli-{label}-{}-{}",
-        std::process::id(),
-        NEXT_TEMPORARY_DIRECTORY.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir(&directory).expect("temporary directory is created");
-    directory
+/// A directory with some files, in which the program runs.
+struct Project(TempDir);
+
+impl Project {
+    fn new<Contents: AsRef<[u8]>>(files: &[(&str, Contents)]) -> Self {
+        let project = Self(TempDir::new().expect("the directory is created"));
+        for (name, contents) in files {
+            project.write(name, contents);
+        }
+        project
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.path().join(name)
+    }
+
+    fn write(&self, name: &str, contents: impl AsRef<[u8]>) {
+        let path = self.path(name);
+        fs::create_dir_all(path.parent().expect("a file has a parent"))
+            .expect("the directory is created");
+        fs::write(path, contents).expect("the file is written");
+    }
+
+    /// The program without the words and the choices of the person who runs the tests.
+    fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferrolex"));
+        command
+            .current_dir(&self.0)
+            .env("CI", "true")
+            .env("DO_NOT_TRACK", "1")
+            .env("APP_TRACKING_STATE_DIR", self.path("tracking"))
+            .env("XDG_CONFIG_HOME", self.path("config"))
+            .args(arguments);
+        command
+    }
+
+    /// Runs the program with arguments that are separated by spaces.
+    fn run(&self, arguments: &str) -> Finished {
+        self.run_all(&arguments.split_whitespace().collect::<Vec<_>>())
+    }
+
+    fn run_all(&self, arguments: &[&str]) -> Finished {
+        finish(self.command(arguments).stdin(Stdio::null()))
+    }
+
+    fn run_with_input(&self, arguments: &str, input: &str) -> Finished {
+        let arguments: Vec<_> = arguments.split_whitespace().collect();
+        let mut child = self
+            .command(&arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the program starts");
+        let mut stdin = child.stdin.take().expect("the input is a pipe");
+        stdin
+            .write_all(input.as_bytes())
+            .expect("the program reads the input");
+        drop(stdin);
+        Finished::new(child.wait_with_output().expect("the program ends"))
+    }
 }
 
-/// The program without the choices that a developer has made for online services.
-fn ferrolex() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ferrolex"));
-    command.env("CI", "true").env("DO_NOT_TRACK", "1").env(
-        "APP_TRACKING_STATE_DIR",
-        std::env::temp_dir().join("ferrolex-cli-no-state"),
-    );
-    command
+/// What a process has left behind.
+#[derive(Debug)]
+struct Finished {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
 }
 
-fn run(arguments: &[&str]) -> Output {
-    ferrolex()
-        .args(arguments)
-        .output()
-        .expect("CLI binary runs")
+impl Finished {
+    fn new(output: std::process::Output) -> Self {
+        Self {
+            code: output.status.code(),
+            stdout: String::from_utf8(output.stdout).expect("the output is UTF-8"),
+            stderr: String::from_utf8(output.stderr).expect("the messages are UTF-8"),
+        }
+    }
+
+    /// Checks the exit code and the whole output. There must not be any messages.
+    #[track_caller]
+    fn assert(&self, code: i32, stdout: &str) {
+        assert_eq!(self.code, Some(code), "{self:?}");
+        assert_eq!(self.stdout, stdout);
+        assert_eq!(self.stderr, "");
+    }
+
+    /// Checks that there is no output, only a message with these parts.
+    #[track_caller]
+    fn assert_failure(&self, code: i32, parts: &[&str]) {
+        assert_eq!(self.code, Some(code), "{self:?}");
+        assert_eq!(self.stdout, "");
+        for part in parts {
+            assert!(self.stderr.contains(part), "{part} is missing: {self:?}");
+        }
+    }
+
+    fn json(&self) -> Vec<Value> {
+        self.stdout
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("each line is JSON"))
+            .collect()
+    }
 }
 
-fn run_in(directory: &std::path::Path, arguments: &[&str]) -> Output {
-    ferrolex()
-        .current_dir(directory)
-        .args(arguments)
-        .output()
-        .expect("CLI binary runs")
+fn finish(command: &mut Command) -> Finished {
+    Finished::new(command.output().expect("the program runs"))
 }
 
-fn run_with_config_home(
-    directory: &std::path::Path,
-    config_home: &std::path::Path,
-    arguments: &[&str],
-) -> Output {
-    ferrolex()
-        .current_dir(directory)
-        .env("XDG_CONFIG_HOME", config_home)
-        .args(arguments)
-        .output()
-        .expect("CLI binary runs")
-}
-
-fn run_with_stdin(directory: &std::path::Path, arguments: &[&str], input: &str) -> Output {
-    let mut child = ferrolex()
-        .current_dir(directory)
-        .args(arguments)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("CLI binary starts");
-    child
-        .stdin
-        .take()
-        .expect("stdin is piped")
-        .write_all(input.as_bytes())
-        .expect("stdin fixture is written");
-    child.wait_with_output().expect("CLI binary exits")
-}
-
-fn json_lines(output: &Output) -> Vec<serde_json::Value> {
-    String::from_utf8(output.stdout.clone())
-        .expect("stdout is UTF-8")
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("each stdout line is JSON"))
-        .collect()
-}
+const NO_FILES: &[(&str, &str)] = &[];
 
 #[test]
-fn every_command_has_a_focused_help_screen() {
+fn help_and_version_are_a_success() {
+    let project = Project::new(NO_FILES);
+    let version = format!("ferrolex {}\n", env!("CARGO_PKG_VERSION"));
+    for arguments in ["--version", "-V"] {
+        project.run(arguments).assert(0, &version);
+    }
+    let help = project.run("--help");
+    help.assert(0, &help.stdout);
+    assert!(help.stdout.contains("Exit status:"));
+    for command in ["check", "suggest", "explain", "analyze", "compile"] {
+        let help = project.run(&format!("{command} --help"));
+        help.assert(0, &help.stdout);
+        let usage = format!("Usage: ferrolex {command} ");
+        assert!(help.stdout.contains(&usage), "{help:?}");
+    }
+}
+
+/// The help shows examples that people copy, so they have to work.
+#[test]
+fn examples_in_the_help_work() {
+    let affix = "SET UTF-8\nREP 1\nREP iev eiv\nCOMPOUNDFLAG C\n";
+    let project = Project::new(&[
+        ("words.txt", "word\nsome\ntext\n"),
+        ("en_US.aff", affix),
+        ("en_US.dic", "2\nreceive\nword\n"),
+        ("de_DE.aff", affix),
+        ("de_DE.dic", "2\nHaustür/C\nschlüssel/C\n"),
+        ("README.md", "word"),
+        ("CHANGELOG.md", "word"),
+        ("src/lib.rs", "word"),
+    ]);
+    let mut count = 0;
+    // `compile` writes the file for the next two.
     for command in [
         "check",
         "suggest",
@@ -92,45 +163,61 @@ fn every_command_has_a_focused_help_screen() {
         "inspect",
         "validate",
         "dictionary",
-        "telemetry",
     ] {
-        let output = run(&[command, "--help"]);
-        assert!(output.status.success(), "{command} help succeeds");
-        let stdout = String::from_utf8(output.stdout).expect("help is UTF-8");
-        assert!(stdout.starts_with(&format!("Usage: ferrolex {command}")));
-        assert!(stdout.contains("Exit status:"));
+        let help = project.run(&format!("{command} --help")).stdout;
+        let (_, examples) = help.split_once("Example").expect("there are examples");
+        for example in examples.lines() {
+            let Some((_, arguments)) = example.split_once("ferrolex ") else {
+                continue;
+            };
+            // There are no downloads in tests.
+            let code = if arguments.contains("install") { 3 } else { 0 };
+            let finished = if example.contains(" | ") {
+                project.run_with_input(arguments, "some text")
+            } else {
+                project.run(arguments)
+            };
+            assert_eq!(finished.code, Some(code), "{example}: {finished:?}");
+            count += 1;
+        }
     }
+    assert_eq!(count, 12);
 }
 
 #[test]
-fn version_and_error_contract_cross_the_process_boundary() {
-    let version = run(&["--version"]);
-    assert!(version.status.success());
-    assert!(
-        String::from_utf8(version.stdout)
-            .expect("version is UTF-8")
-            .starts_with("ferrolex ")
-    );
+fn messages_name_the_problem_and_the_exit_code_its_kind() {
+    let project = Project::new(&[("broken.txt", b"\xff".as_slice())]);
 
-    let usage = run(&["check", "word"]);
-    assert_eq!(usage.status.code(), Some(2));
-    assert!(
-        String::from_utf8(usage.stderr)
-            .expect("usage diagnostic is UTF-8")
-            .contains("Usage: ferrolex")
+    let refused = project.run("check --tyop word");
+    refused.assert_failure(
+        2,
+        &["unexpected argument '--tyop'", "Usage: ferrolex check"],
     );
+    let no_dictionary = project.run("check word");
+    no_dictionary.assert_failure(2, &["error: no dictionary: use `--dictionary`"]);
 
-    let runtime = run(&["check", "--dictionary", "does-not-exist.txt", "word"]);
-    assert_eq!(runtime.status.code(), Some(3));
-    let stderr = String::from_utf8(runtime.stderr).expect("runtime diagnostic is UTF-8");
-    assert!(stderr.contains("could not read dictionary"));
-    assert!(!stderr.contains("Usage: ferrolex"));
+    let missing = project.run("check --dictionary missing.txt word");
+    missing.assert_failure(3, &["error: could not read `missing.txt`: "]);
+    assert_eq!(missing.stderr.lines().count(), 1, "{missing:?}");
+    let not_text = project.run("check --dictionary broken.txt word");
+    not_text.assert_failure(3, &["error: could not read `broken.txt`: "]);
 }
+
+/// The variables from which `app-tracking` concludes that the program runs in CI.
+const CI_VARIABLES: [&str; 8] = [
+    "CI",
+    "CONTINUOUS_INTEGRATION",
+    "GITHUB_ACTIONS",
+    "GITLAB_CI",
+    "BUILDKITE",
+    "CIRCLECI",
+    "JENKINS_URL",
+    "TF_BUILD",
+];
 
 #[test]
 fn downloads_without_online_services_fail_and_name_the_archive() {
-    let directory = temporary_directory("no-online-services");
-    let state = directory.join("state");
+    let project = Project::new(NO_FILES);
     for (ci, reason) in [
         (true, "online services are not available in CI"),
         (
@@ -139,281 +226,200 @@ fn downloads_without_online_services_fail_and_name_the_archive() {
         ),
     ] {
         for command in ["fetch", "install"] {
-            let mut program = ferrolex();
+            let mut program =
+                project.command(&["dictionary", command, "vi_VN", "--cache", "dictionaries"]);
             if !ci {
                 // Like a script on a computer: not in CI, but without a terminal.
                 program.env_remove("DO_NOT_TRACK");
-                program.env_remove("CI").env_remove("GITHUB_ACTIONS");
+                for variable in CI_VARIABLES {
+                    program.env_remove(variable);
+                }
             }
-            let output = program
-                .current_dir(&directory)
-                .env("APP_TRACKING_STATE_DIR", &state)
-                .args(["dictionary", command, "vi_VN", "--cache", "dictionaries"])
-                .stdin(Stdio::null())
-                .output()
-                .expect("CLI binary runs");
-            assert_eq!(output.status.code(), Some(3));
-            assert_eq!(output.stdout, b"");
-            let stderr = String::from_utf8(output.stderr).expect("the diagnostic is UTF-8");
-            for part in [
-                reason,
-                "unpack it into `dictionaries`",
-                "https://assets.ferrolex.dev/dictionaries/vi_VN/",
-            ] {
-                assert!(stderr.contains(part), "{part} is missing in: {stderr}");
-            }
-            assert!(!stderr.contains("downloading"), "{stderr}");
+            let failed = finish(program.stdin(Stdio::null()));
+            failed.assert_failure(
+                3,
+                &[
+                    reason,
+                    "unpack it into `dictionaries`",
+                    "https://assets.ferrolex.dev/dictionaries/vi_VN/",
+                ],
+            );
+            assert!(!failed.stderr.contains("downloading"), "{failed:?}");
+            let state = project.path("tracking");
             assert!(!state.exists(), "nothing is stored without an answer");
         }
     }
-    fs::remove_dir_all(directory).expect("temporary fixture is removed");
 }
 
 #[test]
 fn choices_for_online_services_need_a_terminal_or_an_explicit_answer() {
-    let status = run(&["telemetry", "status"]);
-    assert!(status.status.success());
-    assert_ne!(status.stdout, b"");
-    let incomplete: [&[&str]; 2] = [&["telemetry", "enable"], &["telemetry", "profile", "reset"]];
-    for arguments in incomplete {
-        let output = run(arguments);
-        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
-        assert!(output.stdout.is_empty(), "{arguments:?}");
+    let project = Project::new(NO_FILES);
+    let status = project.run("telemetry status");
+    assert_eq!(status.code, Some(0));
+    assert_ne!(status.stdout, "");
+    for arguments in ["telemetry enable", "telemetry profile reset"] {
+        project.run(arguments).assert_failure(2, &["error: "]);
+    }
+
+    // Without a terminal and outside of CI, choices can be turned off and are stored.
+    let telemetry = |action| {
+        let mut program = project.command(&["telemetry", action]);
+        for variable in CI_VARIABLES {
+            program.env_remove(variable);
+        }
+        finish(program.env_remove("DO_NOT_TRACK").stdin(Stdio::null()))
+    };
+    let disabled = telemetry("disable");
+    assert_eq!(disabled.code, Some(0), "{disabled:?}");
+    let profile = fs::read_dir(project.path("tracking"))
+        .expect("the choices are stored")
+        .next()
+        .expect("there is one profile")
+        .expect("the profile can be read");
+    let state = profile.path().join("ferrolex/events-v1/state.json");
+    assert!(state.is_file(), "{}", state.display());
+    fs::write(state, "damaged").expect("the state can be written");
+    let failed = telemetry("status");
+    failed.assert_failure(3, &["error: "]);
+    // The message is a whole sentence, so no cause follows it.
+    assert!(failed.stderr.ends_with(".\n"), "{failed:?}");
+}
+
+#[test]
+fn compiled_word_lists_have_the_same_words() {
+    for (contents, description) in [
+        ("# comment\n Straße \n\n東京\nStraße\n", "2 words"),
+        // Tabs in a comment or at the end of a line are not frequencies.
+        ("# comment\t5\nStraße\t\n東京\n", "2 words"),
+        (
+            "# comment\t5\nStraße\t1\n東京\t9\n",
+            "frequency-annotated words",
+        ),
+    ] {
+        let project = Project::new(&[("words.txt", contents)]);
+        let compiled = project.run("compile --dictionary words.txt -o words.flexdic");
+        assert_eq!(compiled.code, Some(0), "{compiled:?}");
+        assert_eq!(
+            compiled.stdout,
+            format!("compiled: words.flexdic ({description})\n")
+        );
+        for source in ["--dictionary words.txt", "--compiled words.flexdic"] {
+            for word in ["Straße", "東京"] {
+                let checked = project.run(&format!("check {source} {word}"));
+                checked.assert(0, &format!("accepted: {word}\n"));
+            }
+            for word in ["Strasse", "comment", "5"] {
+                let checked = project.run(&format!("check {source} {word}"));
+                checked.assert(1, &format!("misspelled: {word}\n"));
+            }
+        }
+        let inspected = project.run("inspect words.flexdic");
+        assert_eq!(inspected.code, Some(0));
+        assert!(inspected.stdout.contains("\nentries: 2\n"), "{inspected:?}");
+        project
+            .run("validate --compiled words.flexdic")
+            .assert(0, "valid: words.flexdic\n");
     }
 }
 
 #[test]
 fn compile_reports_long_running_phases_on_stderr() {
-    let directory = temporary_directory("compile-progress");
-    fs::write(directory.join("words.txt"), "alpha\nbeta\n").expect("dictionary fixture is written");
-
-    let output = run_in(
-        &directory,
-        &[
-            "compile",
-            "--dictionary",
-            "words.txt",
-            "-o",
-            "words.flexdic",
-        ],
-    );
-
-    assert!(output.status.success());
+    let project = Project::new(&[("words.txt", "alpha\nbeta\n")]);
+    let compiled = project.run("compile --dictionary words.txt -o words.flexdic");
     assert_eq!(
-        String::from_utf8(output.stdout).expect("stdout is UTF-8"),
-        "compiled: words.flexdic (2 words)\n"
+        compiled.stderr,
+        "reading word list from words.txt...\n\
+         building word-list artifact...\n\
+         writing compiled artifact to words.flexdic...\n"
     );
-    assert_eq!(
-        String::from_utf8(output.stderr).expect("stderr is UTF-8"),
-        concat!(
-            "reading word list from words.txt...\n",
-            "building word-list artifact...\n",
-            "writing compiled artifact to words.flexdic...\n",
-        )
-    );
-
-    fs::remove_dir_all(directory).expect("temporary fixture is removed");
 }
 
 #[test]
-fn compile_rejects_output_aliases_without_changing_sources() {
-    let directory = temporary_directory("compile-source-alias");
-    let words = b"alpha\nbeta\n";
-    fs::write(directory.join("words.txt"), words).unwrap();
-    fs::hard_link(directory.join("words.txt"), directory.join("hardlink.txt")).unwrap();
+fn compile_never_overwrites_its_source() {
+    let project = Project::new(&[("words.txt", "alpha\nbeta\n")]);
+    let source = project.path("words.txt");
+    fs::hard_link(&source, project.path("hardlink.txt")).expect("links are supported");
     #[cfg(unix)]
-    std::os::unix::fs::symlink("words.txt", directory.join("symlink.txt")).unwrap();
-
-    let outputs = vec!["words.txt", "./words.txt", "hardlink.txt"];
+    std::os::unix::fs::symlink("words.txt", project.path("symlink.txt"))
+        .expect("links are supported");
     #[cfg(unix)]
-    let outputs = {
-        let mut outputs = outputs;
-        outputs.push("symlink.txt");
-        outputs
-    };
+    let outputs = ["words.txt", "./words.txt", "hardlink.txt", "symlink.txt"];
+    #[cfg(not(unix))]
+    let outputs = ["words.txt", "./words.txt", "hardlink.txt"];
     for output in outputs {
-        let result = run_in(
-            &directory,
-            &["compile", "--dictionary", "words.txt", "-o", output],
-        );
-        assert!(!result.status.success(), "{output} must be rejected");
-        assert!(String::from_utf8_lossy(&result.stderr).contains("refers to source dictionary"));
-        assert_eq!(fs::read(directory.join("words.txt")).unwrap(), words);
+        project
+            .run(&format!("compile --dictionary words.txt -o {output}"))
+            .assert_failure(2, &["refers to source dictionary `words.txt`"]);
+        let words = fs::read(&source).expect("the source still exists");
+        assert_eq!(words, b"alpha\nbeta\n", "{output}");
     }
-    let args = [
-        "compile",
-        "--dictionary",
-        "words.txt",
-        "-o",
-        "words.flexdic",
-    ];
-    assert!(run_in(&directory, &args).status.success());
-    fs::remove_dir_all(directory).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
-fn compile_replaces_an_existing_write_only_artifact() {
+fn compile_replaces_an_existing_write_only_file() {
     use std::os::unix::fs::PermissionsExt as _;
 
-    let directory = temporary_directory("compile-write-only-output");
-    let output = directory.join("existing.flexdic");
-    fs::write(directory.join("words.txt"), "alpha\nbeta\n").unwrap();
-    let args = [
-        "compile",
-        "--dictionary",
-        "words.txt",
-        "-o",
-        "existing.flexdic",
-    ];
-    assert!(run_in(&directory, &args).status.success());
-    let expected = fs::read(&output).unwrap();
+    let project = Project::new(&[("words.txt", "alpha\nbeta\n")]);
+    let output = project.path("words.flexdic");
+    let compile = || project.run("compile --dictionary words.txt -o words.flexdic");
+    let set_mode = |mode| {
+        fs::set_permissions(&output, fs::Permissions::from_mode(mode))
+            .expect("the test owns the file");
+    };
+    assert_eq!(compile().code, Some(0));
+    let expected = fs::read(&output).expect("the file is readable");
 
-    fs::write(&output, vec![0; expected.len() + 100]).unwrap();
-    fs::set_permissions(&output, fs::Permissions::from_mode(0o200)).unwrap();
-    let result = run_in(&directory, &args);
-    fs::set_permissions(&output, fs::Permissions::from_mode(0o600)).unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert_eq!(fs::read(output).unwrap(), expected);
-    fs::remove_dir_all(directory).unwrap();
+    project.write("words.flexdic", vec![0; expected.len() + 100]);
+    set_mode(0o200);
+    let compiled = compile();
+    set_mode(0o600);
+    assert_eq!(compiled.code, Some(0), "{compiled:?}");
+    assert_eq!(fs::read(&output).expect("the file is readable"), expected);
 }
 
 #[test]
-fn check_accepts_stdin_and_reports_its_source() {
-    let directory = temporary_directory("check-stdin");
-    fs::write(directory.join("words.txt"), "correct\n").expect("dictionary fixture is written");
+fn check_reads_words_files_and_the_standard_input() {
+    let project = Project::new(&[
+        ("words.txt", "Café\nStraße\n-ish\n--file=x\n"),
+        ("first.txt", "Café, Straße!\n"),
+        ("second.txt", "Café\nCafé, Strasse!\n"),
+    ]);
+    let check = "check --dictionary words.txt";
 
-    let output = run_with_stdin(
-        &directory,
-        &["check", "--dictionary", "words.txt", "--file", "-"],
-        "correct mispelt\n",
-    );
-
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8(output.stdout).expect("stdout is UTF-8"),
-        "-:1:9: misspelled: mispelt\n"
-    );
-    assert_eq!(output.stderr, b"");
-
-    fs::remove_dir_all(directory).expect("temporary fixture is removed");
-}
-
-#[test]
-fn malformed_compiled_files_are_findings() {
-    let directory = temporary_directory("malformed-compiled");
-    fs::write(directory.join("words.flex"), "not compiled").expect("fixture is written");
-
-    let validated = run_in(
-        &directory,
-        &["validate", "--format", "json", "--compiled", "words.flex"],
-    );
-    assert_eq!(validated.status.code(), Some(1));
-    assert_eq!(
-        json_lines(&validated),
-        [
-            serde_json::json!({
-                "type": "diagnostic",
-                "command": "validate",
-                "path": "words.flex",
-                "line": null,
-                "message": "compiled dictionary header is truncated (12 bytes)",
-                "tolerable": false,
-            }),
-            serde_json::json!({
-                "type": "validation",
-                "path": "words.flex",
-                "status": "invalid",
-            }),
-        ]
-    );
-    let missing = run_in(&directory, &["validate", "--compiled", "missing.flex"]);
-    assert_eq!(missing.status.code(), Some(3));
-
-    fs::remove_dir_all(directory).expect("temporary fixture is removed");
-}
-
-#[test]
-fn check_reuses_one_dictionary_for_multiple_files() {
-    let directory = temporary_directory("check-multiple-files");
-    fs::write(directory.join("words.txt"), "correct\n").expect("dictionary fixture is written");
-    fs::write(directory.join("first.txt"), "correct\n").expect("first input is written");
-    fs::write(directory.join("second.txt"), "mispelt\n").expect("second input is written");
-    fs::write(directory.join("third.txt"), "correct\n").expect("third input is written");
-
-    let output = run_in(
-        &directory,
-        &[
-            "check",
-            "--dictionary",
-            "words.txt",
-            "--file",
-            "first.txt",
-            "--file",
-            "second.txt",
-            "third.txt",
-        ],
-    );
-
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8(output.stdout).expect("stdout is UTF-8"),
-        "second.txt:1:1: misspelled: mispelt\n"
-    );
-    assert_eq!(output.stderr, b"");
-
-    fs::remove_dir_all(directory).expect("temporary fixture is removed");
-}
-
-#[test]
-fn check_accepts_option_shaped_words_after_the_option_separator() {
-    let directory = temporary_directory("check-option-separator");
-    fs::write(directory.join("words.txt"), "-ish\n--file=x\n")
-        .expect("dictionary fixture is written");
-
+    // With another form of the last letter.
+    project
+        .run(&format!("{check} Cafe\u{301}"))
+        .assert(0, "accepted: Cafe\u{301}\n");
     for word in ["-ish", "--file=x"] {
-        let output = run_in(
-            &directory,
-            &["check", "--dictionary", "words.txt", "--", word],
-        );
-
-        assert!(output.status.success());
-        assert_eq!(
-            String::from_utf8(output.stdout).expect("stdout is UTF-8"),
-            format!("accepted: {word}\n")
-        );
-        assert_eq!(output.stderr, b"");
+        project
+            .run(&format!("{check} -- {word}"))
+            .assert(0, &format!("accepted: {word}\n"));
     }
-
-    fs::remove_dir_all(directory).expect("temporary fixture is removed");
+    project
+        .run(&format!("{check} --file first.txt"))
+        .assert(0, "");
+    project
+        .run(&format!("{check} --file first.txt second.txt first.txt"))
+        .assert(1, "second.txt:2:7: misspelled: Strasse\n");
+    project
+        .run_with_input(&format!("{check} --file -"), "Straße mispelt\n")
+        .assert(1, "-:1:8: misspelled: mispelt\n");
+    for files in ["--file - -", "--file - --file first.txt -"] {
+        project
+            .run(&format!("{check} {files}"))
+            .assert_failure(2, &["error: the standard input can only be read once"]);
+    }
 }
 
 #[test]
-fn machine_readable_check_and_suggest_emit_json_lines() {
-    let directory = temporary_directory("json-output");
-    fs::write(
-        directory.join("words.txt"),
-        "correct\nreceive\nrecipe\nquo\"te\n",
-    )
-    .expect("dictionary fixture is written");
-    let checked = run_in(
-        &directory,
-        &[
-            "check",
-            "--format=json",
-            "--dictionary",
-            "words.txt",
-            "quo\"te",
-        ],
-    );
-    assert!(checked.status.success());
+fn check_and_suggest_write_json() {
+    let project = Project::new(&[("words.txt", "correct\nreceive\nrecipe\nquo\"te\n")]);
+    let checked = project.run("check --format=json --dictionary words.txt quo\"te");
+    assert_eq!(checked.code, Some(0));
     assert_eq!(
-        json_lines(&checked),
-        vec![serde_json::json!({
+        checked.json(),
+        [json!({
             "type": "word",
             "command": "check",
             "word": "quo\"te",
@@ -421,227 +427,396 @@ fn machine_readable_check_and_suggest_emit_json_lines() {
         })]
     );
 
-    let suggested = run_in(
-        &directory,
-        &[
-            "suggest",
-            "--format",
-            "json",
-            "--dictionary",
-            "words.txt",
-            "recieve",
-        ],
-    );
-    assert!(suggested.status.success());
-    let suggestions = json_lines(&suggested);
-    assert!(suggestions.iter().any(|record| {
-        *record == serde_json::json!({ "type": "suggestion", "word": "receive" })
-    }));
+    let suggested = project.run("suggest --format json --dictionary words.txt recieve");
+    assert_eq!(suggested.code, Some(0));
+    let suggestions = suggested.json();
     assert_eq!(
-        suggestions.last().expect("summary exists"),
-        &serde_json::json!({
+        suggestions.first(),
+        Some(&json!({ "type": "suggestion", "word": "receive" }))
+    );
+    assert_eq!(
+        suggestions.last(),
+        Some(&json!({
             "type": "suggestion-summary",
             "word": "recieve",
             "completeness": "complete",
             "complete": true,
-        })
+        }))
     );
-
-    fs::remove_dir_all(directory).expect("temporary fixture is removed");
 }
 
 #[test]
-fn machine_readable_analyze_and_validate_emit_json_lines() {
-    let directory = temporary_directory("json-analysis-validation");
-    fs::write(directory.join("words.txt"), "correct\n").expect("dictionary fixture is written");
-    fs::write(directory.join("source.txt"), "mispelt\n").expect("source fixture is written");
-    fs::write(
-        directory.join("invalid.aff"),
-        "SET UTF-8\nICONV 1\nICONV only-source\n",
-    )
-    .expect("affix fixture is written");
-    fs::write(directory.join("invalid.dic"), "1\ncorrect\n")
-        .expect("Hunspell dictionary fixture is written");
-
-    let analyzed = run_in(
-        &directory,
-        &[
-            "analyze",
-            "--format",
-            "json",
-            "--dictionary",
-            "words.txt",
-            "source.txt",
-        ],
-    );
-    assert_eq!(analyzed.status.code(), Some(1));
-    assert_eq!(
-        json_lines(&analyzed),
-        vec![serde_json::json!({
-            "type": "finding",
-            "kind": "spelling",
-            "command": "analyze",
-            "path": "source.txt",
-            "line": 1,
-            "column": 1,
-            "word": "mispelt",
-            "suggestions": [],
-        })]
-    );
-
-    let suggested = run_in(
-        &directory,
-        &[
-            "analyze",
-            "--suggest",
-            "--format",
-            "json",
-            "--dictionary",
-            "words.txt",
-            "source.txt",
-        ],
-    );
-    assert_eq!(json_lines(&suggested)[0]["completeness"], "complete");
-
-    let validated = run_in(
-        &directory,
-        &["validate", "--format", "json", "invalid.aff", "invalid.dic"],
-    );
-    assert_eq!(validated.status.code(), Some(1));
-    let validation = json_lines(&validated);
-    let diagnostic = validation.first().expect("diagnostic exists");
-    assert_eq!(diagnostic["type"], "diagnostic");
-    assert_eq!(diagnostic["path"], "invalid.aff");
-    assert_eq!(diagnostic["line"], 3);
-    assert_eq!(diagnostic["tolerable"], false);
-    assert_eq!(
-        validation.last().expect("validation result exists"),
-        &serde_json::json!({
-            "type": "validation",
-            "path": "invalid.dic",
-            "status": "invalid",
-        })
-    );
-
-    fs::remove_dir_all(directory).expect("temporary fixture is removed");
+fn all_dictionaries_contribute_suggestions() {
+    let project = Project::new(&[
+        ("words.txt", "receive\n"),
+        ("more.txt", "deceive\n"),
+        ("en.aff", "SET UTF-8\nREP 1\nREP iev eiv\n"),
+        ("en.dic", "1\nreceiver\n"),
+        ("de.aff", "SET UTF-8\nREP 1\nREP hc ch\n"),
+        ("de.dic", "1\nSuche\n"),
+    ]);
+    project.run("compile --dictionary more.txt -o more.flexdic");
+    let dictionaries =
+        "--dictionary words.txt --compiled more.flexdic --hunspell en.aff --hunspell de.aff";
+    for (word, suggestion) in [
+        ("recieve", "receive"),
+        ("decieve", "deceive"),
+        ("reciever", "receiver"),
+        ("Suhce", "Suche"),
+    ] {
+        project
+            .run(&format!("check {dictionaries} {suggestion}"))
+            .assert(0, &format!("accepted: {suggestion}\n"));
+        let suggested = project.run(&format!("suggest {dictionaries} {word}"));
+        assert_eq!(suggested.code, Some(0));
+        let mut lines = suggested.stdout.lines();
+        let line = format!("suggestion: {suggestion}");
+        assert!(lines.any(|actual| actual == line), "{suggested:?}");
+    }
 }
 
 #[test]
-fn workspace_user_words_round_trip_across_cli_processes() {
-    let directory = temporary_directory("workspace-user-dictionary");
-    fs::write(directory.join("source.txt"), "projectterm\n").expect("source fixture is written");
+fn suggestions_can_be_limited() {
+    let project = Project::new(&[("words.txt", "cat\ncot\ncut\n")]);
+    let suggest = "suggest --dictionary words.txt";
+    project
+        .run(&format!("{suggest} cxt"))
+        .assert(0, "suggestion: cat\nsuggestion: cot\nsuggestion: cut\n");
+    project
+        .run(&format!("{suggest} --max-results 1 cxt"))
+        .assert(0, "suggestion: cat\n");
+}
 
-    let added = run_in(&directory, &["dictionary", "add-word", "projectterm"]);
-    assert!(added.status.success());
-    let added_stdout = String::from_utf8(added.stdout).expect("stdout is UTF-8");
-    let added_path = added_stdout
-        .strip_prefix("added: ")
-        .expect("the add command reports its path")
-        .trim();
-    assert_eq!(
-        std::path::Path::new(added_path).file_name(),
-        Some(std::ffi::OsStr::new("words.txt"))
+#[test]
+fn analyze_reports_findings_as_text_and_json() {
+    let project = Project::new(&[("words.txt", "receive\n"), ("source.txt", "recieve\n")]);
+    let analyze = "analyze --dictionary words.txt source.txt";
+    project
+        .run(analyze)
+        .assert(1, "source.txt:1:1: misspelled: recieve\n");
+    project.run(&format!("{analyze} --suggest")).assert(
+        1,
+        "source.txt:1:1: misspelled: recieve\nsource.txt:1:1: suggestion: receive\n",
     );
-    assert!(added_path.contains(".ferrolex"));
+    let mut finding = json!({
+        "type": "finding",
+        "kind": "spelling",
+        "command": "analyze",
+        "path": "source.txt",
+        "line": 1,
+        "column": 1,
+        "word": "recieve",
+        "suggestions": [],
+    });
+    let analyzed = project.run(&format!("{analyze} --format json"));
+    assert_eq!(analyzed.json(), [finding.clone()]);
+    finding["suggestions"] = json!(["receive"]);
+    finding["completeness"] = "complete".into();
+    let analyzed = project.run(&format!("{analyze} --format json --suggest"));
+    assert_eq!(analyzed.json(), [finding]);
+}
 
-    let checked = run_in(&directory, &["check", "projectterm"]);
-    assert!(checked.status.success());
-    assert_eq!(
-        String::from_utf8(checked.stdout).expect("stdout is UTF-8"),
-        "accepted: projectterm\n"
-    );
+#[test]
+fn analyze_follows_the_project_configuration() {
+    let project = Project::new(&[
+        ("config/words.txt", "Auth\n"),
+        (
+            "config/ferrolex.conf",
+            "dictionary = words.txt\n\
+             ignore-word = Ferrolex\n\
+             ignore-pattern = ^generated_[a-z]+$\n\
+             single-letter-prefix = separate\n",
+        ),
+        ("source.txt", "Ferrolex OAuth generated_token\n"),
+        ("invalid.conf", "ignore-pattern = [\n"),
+    ]);
+    project
+        .run("analyze --config config/ferrolex.conf source.txt")
+        .assert(0, "");
+    project
+        .run("analyze --config invalid.conf --dictionary config/words.txt source.txt")
+        .assert_failure(
+            3,
+            &["error: invalid project configuration `invalid.conf`: "],
+        );
+}
 
-    let suggested = run_in(&directory, &["suggest", "projecttrm"]);
-    assert!(suggested.status.success());
+#[test]
+fn analyze_follows_directives_in_comments() {
+    let ignored = "<!-- ferrolex:ignore typo -->\ntypo\n";
+    let project = Project::new(&[
+        ("words.txt", "known\n"),
+        ("page.md", ignored),
+        ("page.txt", ignored),
+        ("malformed.md", "<!-- ferrolex:ignore -->\n"),
+    ]);
+    for arguments in ["page.md", "page.txt --comment-syntax html"] {
+        project
+            .run(&format!("analyze --dictionary words.txt {arguments}"))
+            .assert(0, "");
+    }
+    project
+        .run("analyze --dictionary words.txt malformed.md")
+        .assert(
+            1,
+            "malformed.md:1:1: malformed directive: missing-ignored-words\n",
+        );
+}
+
+#[test]
+fn analyze_selects_files_by_their_names() {
+    let project = Project::new(&[
+        ("words.txt", "known\n"),
+        ("src/.ignore", "generated.rs\n"),
+        ("src/generated.rs", "typo"),
+        ("src/lib.rs", "typo"),
+        ("src/notes.md", "typo"),
+        ("src/tests.rs", "typo"),
+    ]);
+    for (arguments, names) in [
+        ("", ["lib.rs", "notes.md", "tests.rs"].as_slice()),
+        ("--include *.rs", &["lib.rs", "tests.rs"]),
+        ("--exclude *.md --exclude tests.*", &["lib.rs"]),
+        ("--include *.rs --exclude tests.*", &["lib.rs"]),
+        (
+            "--no-ignore --include *.rs",
+            &["generated.rs", "lib.rs", "tests.rs"],
+        ),
+    ] {
+        let analyzed = project.run(&format!(
+            "analyze --dictionary words.txt --format json {arguments} src"
+        ));
+        assert_eq!(analyzed.code, Some(1), "{analyzed:?}");
+        let findings = analyzed.json();
+        let paths = findings
+            .iter()
+            .map(|finding| finding["path"].as_str().expect("a path is text"));
+        let names = names
+            .iter()
+            .map(|name| Path::new("src").join(name).display().to_string());
+        assert_eq!(
+            paths.collect::<Vec<_>>(),
+            names.collect::<Vec<_>>(),
+            "{arguments}"
+        );
+    }
+}
+
+#[test]
+fn analyze_skips_metadata_and_files_without_text() {
+    let project = Project::new(&[
+        ("words.txt", b"correct\n".as_slice()),
+        ("src/.git/index", b"mispelt"),
+        ("src/binary.bin", b"\xff"),
+        ("src/source.txt", b"mispelt"),
+    ]);
+    let analyzed = project.run("analyze --dictionary words.txt src");
+    assert_eq!(analyzed.code, Some(1));
+    let source = Path::new("src").join("source.txt");
+    let finding = format!("{}:1:1: misspelled: mispelt\n", source.display());
+    assert_eq!(analyzed.stdout, finding);
     assert!(
-        String::from_utf8(suggested.stdout)
-            .expect("stdout is UTF-8")
-            .contains("suggestion: projectterm")
+        analyzed.stderr.contains("skipping non-UTF-8 input"),
+        "{analyzed:?}"
     );
-
-    let analyzed = run_in(&directory, &["analyze", "source.txt"]);
-    assert!(analyzed.status.success());
-    assert_eq!(analyzed.stdout, b"");
-
-    fs::remove_dir_all(directory).expect("temporary fixture is removed");
 }
 
 #[test]
-fn global_user_words_are_loaded_outside_the_creating_workspace() {
-    let config_home = temporary_directory("global-user-config");
-    let first_workspace = temporary_directory("global-user-first-workspace");
-    let second_workspace = temporary_directory("global-user-second-workspace");
+fn words_of_a_project_are_known_in_its_directory() {
+    let project = Project::new(&[("source.txt", "projectterm\n")]);
+    let path = Path::new(".").join(".ferrolex/words.txt");
+    let path = path.display();
+    project
+        .run("dictionary add-word projectterm")
+        .assert(0, &format!("added: {path}\n"));
+    project
+        .run("dictionary add-word projectterm")
+        .assert(0, &format!("already present: {path}\n"));
 
-    let added = run_with_config_home(
-        &first_workspace,
-        &config_home,
-        &["dictionary", "add-word", "--global", "globalterm"],
-    );
-    assert!(added.status.success());
+    project
+        .run("check projectterm")
+        .assert(0, "accepted: projectterm\n");
+    project
+        .run("suggest projecttrm")
+        .assert(0, "suggestion: projectterm\n");
+    project.run("analyze source.txt").assert(0, "");
+}
 
-    let checked = run_with_config_home(&second_workspace, &config_home, &["check", "globalterm"]);
-    assert!(checked.status.success());
-    assert_eq!(
-        String::from_utf8(checked.stdout).expect("stdout is UTF-8"),
-        "accepted: globalterm\n"
-    );
+#[test]
+fn global_words_are_known_everywhere() {
+    let project = Project::new(NO_FILES);
+    let other = Project::new(NO_FILES);
+    let added = project.run("dictionary add-word --global globalterm");
+    assert_eq!(added.code, Some(0), "{added:?}");
 
-    fs::remove_dir_all(config_home).expect("temporary fixture is removed");
-    fs::remove_dir_all(first_workspace).expect("temporary fixture is removed");
-    fs::remove_dir_all(second_workspace).expect("temporary fixture is removed");
+    let mut check = other.command(&["check", "globalterm"]);
+    finish(check.env("XDG_CONFIG_HOME", project.path("config")))
+        .assert(0, "accepted: globalterm\n");
+    assert_eq!(other.run("check globalterm").code, Some(2));
 }
 
 #[test]
 fn hunspell_dictionaries_are_loaded_from_their_files() {
-    let directory = temporary_directory("hunspell");
-    let affix = "SET UTF-8\nTRY o\nSFX S N 1\nSFX S 0 s .\n";
-    fs::write(directory.join("en.aff"), affix).expect("affix fixture is written");
-    fs::write(directory.join("en.dic"), "1\nword/S\n").expect("dictionary fixture is written");
-    let stdout = |arguments: &[&str]| {
-        let output = run_in(&directory, arguments);
-        assert!(output.status.success());
-        assert_eq!(output.stderr, b"");
-        String::from_utf8(output.stdout).expect("stdout is UTF-8")
-    };
-
-    assert_eq!(
-        stdout(&["check", "--hunspell", "en.aff", "words"]),
-        "accepted: words\n"
-    );
-    assert_eq!(
-        stdout(&["suggest", "--hunspell", "en.aff", "wrods"]),
-        "suggestion: words\n"
-    );
-    assert_eq!(
-        stdout(&["explain", "--hunspell", "en.aff", "words"]),
-        "status: accepted\nword: words\n  stem: word\n  suffix: flag=S strip=\"\" add=\"s\"\n"
-    );
-    assert_eq!(stdout(&["validate", "en.aff", "en.dic"]), "valid: en.dic\n");
-
-    fs::remove_dir_all(directory).expect("temporary fixture is removed");
+    let project = Project::new(&[
+        ("en.aff", "SET UTF-8\nTRY o\nSFX S N 1\nSFX S 0 s .\n"),
+        ("en.dic", "1\nword/S\n"),
+        ("source.txt", "words\n"),
+    ]);
+    for (arguments, stdout) in [
+        ("check --hunspell en.aff words", "accepted: words\n"),
+        ("suggest --hunspell en.aff wrods", "suggestion: words\n"),
+        ("analyze --hunspell en.aff source.txt", ""),
+        (
+            "explain --hunspell en.aff words",
+            "status: accepted\nword: words\n  stem: word\n  \
+             suffix: flag=S strip=\"\" add=\"s\"\n",
+        ),
+        ("validate en.aff en.dic", "valid: en.dic\n"),
+    ] {
+        project.run(arguments).assert(0, stdout);
+    }
 }
 
 #[test]
-fn malformed_hunspell_files_are_an_operational_failure() {
-    let directory = temporary_directory("strict-import");
-    let aff_path = directory.join("invalid.aff");
-    let dic_path = directory.join("invalid.dic");
-    fs::write(&aff_path, "SET UTF-8\nICONV 1\nICONV only-source\n")
-        .expect("affix fixture is written");
-    fs::write(&dic_path, "1\nword\n").expect("dictionary fixture is written");
-
-    let output = run(&[
-        "check",
-        "--hunspell",
-        aff_path.to_str().expect("temporary path is UTF-8"),
-        "word",
+fn invalid_hunspell_dictionaries_are_a_finding_only_for_validate() {
+    let project = Project::new(&[
+        ("en.aff", "SET UTF-8\nICONV 1\nICONV only-source\n"),
+        ("en.dic", "1\nword\n"),
     ]);
+    project.run("check --hunspell en.aff word").assert_failure(
+        3,
+        &["error: invalid Hunspell dictionary `en.aff`: affix file, line 3: "],
+    );
 
-    assert_eq!(output.status.code(), Some(3));
-    assert!(output.stdout.is_empty(), "no partial dictionary is queried");
-    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
-    assert!(stderr.contains("could not load Hunspell dictionary"));
-    assert!(stderr.contains("affix file, line 3"));
+    let validated = project.run("validate en.aff en.dic");
+    assert_eq!(validated.code, Some(1));
+    assert!(validated.stdout.starts_with("en.aff:3: "), "{validated:?}");
 
-    fs::remove_dir_all(directory).expect("temporary fixture is removed");
+    let validated = project.run("validate --format json en.aff en.dic");
+    assert_eq!(validated.code, Some(1));
+    let [problem, result] = &validated.json()[..] else {
+        panic!("there are two records: {validated:?}");
+    };
+    assert_eq!(problem["type"], "diagnostic");
+    assert_eq!(problem["path"], "en.aff");
+    assert_eq!(problem["line"], 3);
+    assert_eq!(problem["tolerable"], false);
+    assert_eq!(
+        *result,
+        json!({ "type": "validation", "path": "en.dic", "status": "invalid" })
+    );
+}
+
+#[test]
+fn slightly_malformed_hunspell_dictionaries_need_tolerance() {
+    let project = Project::new(&[
+        ("en.aff", "SET UTF-8\nREP 1\nREP a b\nREP c d\n"),
+        ("en.dic", "1\nword\n"),
+    ]);
+    let hint = "hint: `--tolerant` accepts the files\n";
+    project
+        .run("check --hunspell en.aff word")
+        .assert_failure(3, &[hint]);
+    let validated = project.run("validate en.aff en.dic");
+    assert_eq!(validated.code, Some(1));
+    assert!(validated.stdout.ends_with(hint), "{validated:?}");
+
+    project
+        .run("check --hunspell en.aff --tolerant word")
+        .assert(0, "accepted: word\n");
+    project
+        .run("validate --tolerant en.aff en.dic")
+        .assert(0, "valid: en.dic\n");
+}
+
+#[test]
+fn hunspell_dictionaries_use_the_declared_charset() {
+    let words = b"1\ncaf\xe9\n".as_slice();
+    let project = Project::new(&[
+        ("latin.aff", b"SET ISO-8859-1\n".as_slice()),
+        ("latin.dic", words),
+        ("unknown.aff", b"SET unknown\n"),
+        ("unknown.dic", words),
+    ]);
+    project
+        .run("validate latin.aff latin.dic")
+        .assert(0, "valid: latin.dic\n");
+    project
+        .run("check --hunspell latin.aff café")
+        .assert(0, "accepted: café\n");
+    assert_eq!(
+        project.run("validate unknown.aff unknown.dic").code,
+        Some(1)
+    );
+}
+
+#[test]
+fn malformed_compiled_word_lists_are_a_finding_only_for_validate() {
+    let project = Project::new(&[("words.flexdic", "not compiled")]);
+    let validated = project.run("validate --format json --compiled words.flexdic");
+    assert_eq!(validated.code, Some(1));
+    assert_eq!(
+        validated.json(),
+        [
+            json!({
+                "type": "diagnostic",
+                "command": "validate",
+                "path": "words.flexdic",
+                "line": null,
+                "message": "compiled dictionary header is truncated (12 bytes)",
+                "tolerable": false,
+            }),
+            json!({ "type": "validation", "path": "words.flexdic", "status": "invalid" }),
+        ]
+    );
+    for arguments in ["inspect words.flexdic", "check --compiled words.flexdic a"] {
+        project.run(arguments).assert_failure(
+            3,
+            &["error: invalid compiled word list `words.flexdic`: compiled dictionary header"],
+        );
+    }
+    project
+        .run("validate --compiled missing.flexdic")
+        .assert_failure(3, &["could not read `missing.flexdic`"]);
+}
+
+#[test]
+fn oversized_compiled_word_lists_are_not_read() {
+    let project = Project::new(&[("words.flexdic", "")]);
+    fs::File::options()
+        .write(true)
+        .open(project.path("words.flexdic"))
+        .and_then(|file| file.set_len((128 << 20) + 1))
+        .expect("the file can grow");
+    project
+        .run("check --compiled words.flexdic word")
+        .assert_failure(3, &["exceeds the 128 MiB"]);
+}
+
+/// Loading checks only the header and the checksum, validating checks everything.
+#[test]
+fn validate_checks_the_whole_compiled_word_list() {
+    let project = Project::new(&[("words.txt", "word\n")]);
+    project.run("compile --dictionary words.txt -o words.flexdic");
+    let mut bytes = fs::read(project.path("words.flexdic")).expect("the file is readable");
+    let data_offset = u64::from_le_bytes(bytes[40..48].try_into().expect("eight bytes"));
+    bytes[usize::try_from(data_offset).expect("a small file")] = 0xff;
+    refresh_checksum(&mut bytes);
+    project.write("words.flexdic", bytes);
+
+    assert_eq!(project.run("inspect words.flexdic").code, Some(0));
+    project
+        .run("validate --compiled words.flexdic")
+        .assert(1, "words.flexdic: word 0 is not valid UTF-8\n");
+}
+
+fn refresh_checksum(bytes: &mut [u8]) {
+    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    bytes[16..24].fill(0);
+    let checksum = bytes.iter().fold(OFFSET_BASIS, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(PRIME)
+    });
+    bytes[16..24].copy_from_slice(&checksum.to_le_bytes());
 }

@@ -1,21 +1,31 @@
 # Command-line workflow
 
-Use `ferrolex --help` for the command synopsis and `ferrolex --version` (or
-`-V`) to report the installed version. Long options that accept a value support
-both `--option value` and `--option=value` forms.
+`ferrolex --help` lists the commands, and `ferrolex COMMAND --help` describes one of them
+with examples. `ferrolex --version` prints the installed version. Options accept their value
+as `--option value` and as `--option=value`. Words and paths that begin with a hyphen come
+after `--`.
+
+`check --file PATH...` accepts several files: all paths up to the next option belong to it.
+After another option, `--file` is needed again, as in
+`--file README.md --format json --file CHANGELOG.md`. `check --file=PATH` accepts exactly
+one file, also if its name begins with a hyphen; every further file needs its own `--file`.
+The path `-` stands for the standard input and is allowed once.
 
 ## Exit status
 
 - `0`: the command completed successfully; `check` found no misspelling.
-- `1`: `check` or `analyze` found a misspelling, or a dictionary is malformed.
-- `2`: the command invocation is invalid. The diagnostic is followed by the
-  usage synopsis on standard error.
-- `3`: an operational failure occurred, such as a missing input file, a failed
-  download, or a download without [online services](online-services.md). The diagnostic is written to standard
-  error without a usage dump.
+- `1`: `check` or `analyze` found a problem, or `validate` found an invalid dictionary.
+- `2`: the command line is invalid, or something is missing from it, such as a dictionary.
+- `3`: an operational failure occurred, such as a missing input file, a malformed dictionary
+  for another command than `validate`, a failed download, or a download without
+  [online services](online-services.md).
 
-Normal findings are written to standard output so callers can process them;
-usage and operational diagnostics are written to standard error.
+Normal findings are written to standard output so callers can process them. For the exit
+statuses 2 and 3, standard error has a line that begins with `error: ` and names the problem
+and its causes. A line that begins with `hint: ` says what may help. There are two
+exceptions: without a command, such as `ferrolex` or `ferrolex dictionary`, standard error
+has the help instead. And if the reader of the output goes away, as in `ferrolex … | head`,
+the exit status is 3 without a message.
 
 ## Output formats
 
