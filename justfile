@@ -31,6 +31,10 @@ gate: quick
 coverage:
     cargo +{{toolchain}} llvm-cov --workspace --all-features --fail-under-lines {{coverage_min_lines}}
 
+# Look for breaking API changes that no commit announces; needs cargo-semver-checks.
+public-api base="origin/main":
+    scripts/check-public-api.sh {{base}}
+
 # Re-render the generated README surfaces. Needs Node.js and network access: the
 # family block comes from the pinned Ferramenta registry, so this stays out of
 # `gate`. See CONTRIBUTING.md#readme-family-block.
