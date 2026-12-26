@@ -11,7 +11,7 @@ checker.suggest('speling').suggestions // ['spelling', …]
 ```
 
 `new SpellChecker(text)` creates a checker from a plain word list. The package contains no
-dictionaries and downloads none. You can get 24 reviewed ones as ZIP archives from
+dictionaries and downloads none. You can get 23 reviewed ones as ZIP archives from
 [ferrolex.dev](https://ferrolex.dev/guide/dictionaries/).
 
 Supported prebuilt targets cover Linux x64/arm64 glibc and musl, macOS arm64,
