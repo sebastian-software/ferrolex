@@ -189,11 +189,7 @@ jobs:
       - uses: taiki-e/install-action@1ed6d7be6168f6c9046541087ff549b6bc581fdf # v2.87.2
         with:
           tool: cargo-fuzz
-      - run: |
-          host_target="$(rustc --version --verbose | sed -n 's/^host: //p')"
-          for target in hunspell_import compiled_loader suggestion_input compound_evaluation analyze_source project_config word_list; do
-            cargo fuzz run "$target" --target "$host_target" -- -runs=256
-          done
+      - run: scripts/fuzz-smoke.sh
 
   fuzz-scheduled:
     name: Sustained fuzz (${{ matrix.target }})

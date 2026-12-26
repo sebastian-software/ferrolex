@@ -35,15 +35,17 @@ from mixed sources, load compiled word lists, and parse word lists, source files
 project configurations. Minimize every finding and add it to the corpus of its target
 before fixing it.
 
+A target has to reach the code behind the first checks. Random bytes never have the right
+checksum, for example, so the target for compiled word lists also repairs the header of its
+input. If you add a target, look at the coverage that the fuzzer reports as `cov:`.
+
 Run a short local smoke pass with:
 
 ```sh
 fuzz_toolchain=$(python3 scripts/fuzz-toolchain.py)
 rustup toolchain install "$fuzz_toolchain" --profile minimal
 cargo +"$fuzz_toolchain" install cargo-fuzz --locked
-for target in hunspell_import compiled_loader suggestion_input compound_evaluation analyze_source project_config word_list; do
-  cargo +"$fuzz_toolchain" fuzz run "$target" -- -runs=256
-done
+scripts/fuzz-smoke.sh
 ```
 
 For an investigation, run one target without `-runs` and stop it manually. CI
