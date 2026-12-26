@@ -408,6 +408,7 @@ name = "ferrolex-code"
 version = "0.5.0"
 dependencies = [
  "ferrolex-core",
+ "proptest",
  "regex",
  "unicode-normalization",
 ]

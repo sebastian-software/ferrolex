@@ -2,7 +2,8 @@
 
 use std::ops::Range;
 
-use unicode_normalization::char::canonical_combining_class;
+use unicode_normalization::UnicodeNormalization as _;
+use unicode_normalization::char::{decompose_canonical, is_combining_mark};
 
 /// A source segment produced by [`split_identifier`].
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -25,7 +26,7 @@ impl<'source> IdentifierSegment<'source> {
         self.range.clone()
     }
 
-    /// Returns whether this segment contains only Unicode decimal digits.
+    /// Returns whether this segment contains only Unicode numbers.
     #[must_use]
     pub fn is_number(&self) -> bool {
         self.is_number
@@ -62,7 +63,9 @@ impl IdentifierSplitConfig {
 ///
 /// Separators, symbols, and digit-to-letter boundaries terminate a segment.
 /// Lowercase-to-uppercase and acronym-to-word boundaries create segments as
-/// well. The returned text is borrowed from `identifier` without normalization.
+/// well. Combining marks belong to the character before them, so composed and
+/// decomposed text is split at the same places. The returned text is borrowed
+/// from `identifier` without normalization.
 #[must_use]
 pub fn split_identifier(
     identifier: &str,
@@ -95,6 +98,7 @@ impl Segments<'_> {
     fn segment_end(&self, start: usize) -> usize {
         let mut characters = self.identifier[start..self.run_end]
             .char_indices()
+            .filter_map(|(offset, character)| Some((offset, base_character(character)?)))
             .peekable();
         let mut previous = None;
         while let Some((offset, current)) = characters.next() {
@@ -142,20 +146,22 @@ impl<'source> Iterator for Segments<'source> {
 
 /// Finds the next letters and digits without a separator between them.
 fn next_run(text: &str, position: usize) -> Option<Range<usize>> {
-    let is_part = |character: char| is_word_character(character) || character.is_numeric();
-    let start = position + text[position..].find(is_part)?;
+    // A mark at the beginning belongs to the separator before it, as in a decomposed "≠".
+    let start = position + text[position..].find(is_letter_or_digit)?;
     let mut characters = text[start..].char_indices().peekable();
     let mut follows_letter = false;
     while let Some((offset, character)) = characters.next() {
         let is_inner_apostrophe = matches!(character, '\'' | '’')
-            && characters
-                .peek()
-                .is_some_and(|(_, next)| next.is_alphabetic());
+            && characters.peek().is_some_and(|(_, next)| is_letter(*next));
         let is_inner_joiner = follows_letter && is_joiner(character);
-        if !is_part(character) && !is_inner_apostrophe && !is_inner_joiner {
+        let is_part = is_letter_or_digit(character) || is_combining_mark(character);
+        if !is_part && !is_inner_apostrophe && !is_inner_joiner {
             return Some(start..start + offset);
         }
-        follows_letter = is_word_character(character) || is_inner_joiner;
+        // A mark belongs to the character before it, which can also be a digit.
+        if !is_combining_mark(character) {
+            follows_letter = is_letter(character) || is_inner_joiner;
+        }
     }
     Some(start..text.len())
 }
@@ -169,16 +175,53 @@ fn is_boundary(previous: char, current: char, next: Option<char>) -> bool {
 }
 
 fn is_uppercase_letter(text: &str) -> bool {
-    let mut characters = text.chars();
+    let mut characters = base_characters(text);
     characters.next().is_some_and(char::is_uppercase) && characters.next().is_none()
 }
 
 fn is_number(text: &str) -> bool {
-    text.chars().all(char::is_numeric)
+    let mut characters = base_characters(text).peekable();
+    characters.peek().is_some() && characters.all(char::is_numeric)
+}
+
+/// The characters that decide on the case and the boundaries of a word.
+///
+/// Combining marks and joiners are left out, and composed letters are replaced by
+/// their base letter. So the result is the same for composed and decomposed text,
+/// except for letters without a case.
+pub(crate) fn base_characters(text: &str) -> impl Iterator<Item = char> {
+    text.chars().filter_map(base_character)
+}
+
+fn base_character(character: char) -> Option<char> {
+    if is_combining_mark(character) || is_joiner(character) {
+        return None;
+    }
+    let mut base = None;
+    decompose_canonical(character, |part| {
+        base.get_or_insert(part);
+    });
+    base
+}
+
+/// The length of a word as a reader counts it, no matter how it is encoded.
+pub(crate) fn letter_count(word: &str) -> usize {
+    word.nfc()
+        .filter(|character| !is_combining_mark(*character) && !is_joiner(*character))
+        .count()
+}
+
+/// Some combining marks, such as vowel signs, also count as alphabetic in Unicode.
+fn is_letter(character: char) -> bool {
+    character.is_alphabetic() && !is_combining_mark(character)
+}
+
+pub(crate) fn is_letter_or_digit(character: char) -> bool {
+    is_letter(character) || character.is_numeric()
 }
 
 pub(crate) fn is_word_character(character: char) -> bool {
-    character.is_alphabetic() || canonical_combining_class(character) != 0
+    character.is_alphabetic() || is_combining_mark(character)
 }
 
 /// The zero-width non-joiner and joiner control how the letters around them connect.

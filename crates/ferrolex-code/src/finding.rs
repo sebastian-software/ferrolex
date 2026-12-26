@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use crate::identifier::base_characters;
 use crate::{DirectiveDiagnostic, TokenClass};
 
 /// The result of a complete document analysis.
@@ -90,13 +91,13 @@ impl<'source> Finding<'source> {
 
 /// Changes the capitalization of `text` to that of `model`, unless that is mixed.
 fn with_casing_of(model: &str, text: &str) -> String {
-    if model.chars().all(char::is_lowercase) {
+    if base_characters(model).all(char::is_lowercase) {
         return text.to_lowercase();
     }
-    if model.chars().all(char::is_uppercase) {
+    if base_characters(model).all(char::is_uppercase) {
         return text.to_uppercase();
     }
-    let mut model = model.chars();
+    let mut model = base_characters(model);
     let is_title_case =
         model.next().is_some_and(char::is_uppercase) && model.all(char::is_lowercase);
     let mut characters = text.chars();
