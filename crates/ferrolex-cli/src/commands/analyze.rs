@@ -30,7 +30,7 @@ fn load_project_config(command: &AnalyzeCommand) -> Result<Option<ProjectConfig>
         .as_ref()
         .map(|path| {
             let text = fs::read_to_string(path).map_err(CliError::read(path))?;
-            ProjectConfig::from_text(&text).map_err(|source| CliError::ProjectConfig {
+            text.parse().map_err(|source| CliError::ProjectConfig {
                 path: path.clone(),
                 source,
             })
@@ -69,7 +69,7 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
     if let Some(config) = &project {
         builder = builder
             .project_config(config)
-            .map_err(|source| CliError::AnalyzerConfig {
+            .map_err(|source| CliError::IgnorePattern {
                 path: command.config.clone().expect("project has a config path"),
                 source,
             })?;

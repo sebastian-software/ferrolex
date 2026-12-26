@@ -28,7 +28,7 @@ mod identifier;
 mod tests;
 mod token;
 
-pub use analyzer::{Analyzer, AnalyzerBuilder, AnalyzerConfigError};
+pub use analyzer::{Analyzer, AnalyzerBuilder, IgnorePatternError};
 pub use config::{ProjectConfig, ProjectConfigError};
 pub use document::{CommentSyntax, DirectiveDiagnostic, DirectiveProblem, Document};
 pub use finding::{Analysis, Finding};
