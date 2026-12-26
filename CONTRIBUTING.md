@@ -100,8 +100,10 @@ just gate
 configuration promoted to errors, and focused product-crate tests. `gate`
 adds the workspace documentation and tests, benchmark compilation, cargo-deny,
 release-contract checks, and package validation. It intentionally does not download
-dictionaries, install tools, access registries, or require publishing credentials; those
-network- and credential-dependent workflows remain explicit.
+dictionaries, install tools, or require publishing credentials; those network- and
+credential-dependent workflows remain explicit. Only Cargo downloads the dependencies in
+`Cargo.lock` that it does not have yet, before it builds the workspace. The package
+validation then builds every crate offline from the files in its package.
 
 External and internal dependency versions are declared once in the root
 `[workspace.dependencies]` table. Member manifests inherit those entries so a

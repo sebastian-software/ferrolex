@@ -18,7 +18,7 @@ gate: quick
     cargo deny check
     python3 scripts/workspace-rust-version.py --check
     python3 scripts/check-release-version-contract.py
-    python3 scripts/publish-crates.py --check
+    CARGO_NET_OFFLINE=true python3 scripts/publish-crates.py --check
     python3 scripts/mirror-readme-footer.py --check
 
 # The line-coverage gate exactly as CI enforces it. Stays out of `gate` because
