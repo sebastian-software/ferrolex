@@ -1,6 +1,6 @@
 [package]
 name = "ferrolex-dictionaries"
-version = "0.5.0"
+version = "0.6.0"
 description = "Catalog of reviewed dictionaries for ferrolex and a cache for their files"
 authors.workspace = true
 edition.workspace = true
