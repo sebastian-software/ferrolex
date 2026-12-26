@@ -11,3 +11,4 @@ app/routes/guide/
 app/routes/reference/
 app/routes/evidence/
 app/routes/changelog.md
+app/routes/privacy.md

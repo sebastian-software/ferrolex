@@ -66,6 +66,7 @@ export default function Root() {
           <a href="https://github.com/sebastian-software/ferrolex">GitHub</a>
           <a href="https://github.com/sebastian-software/ferrolex/releases">Releases</a>
           <a href="https://ardo-docs.dev">Built with Ardo</a>
+          <a href="/privacy/">Privacy of Ferrolex</a>
         </>
       }
     />

@@ -23,6 +23,7 @@ export const documents = [
     title: "Online services",
     section: "guide",
   },
+  { source: "docs/privacy.md", path: "privacy", title: "Privacy", section: "guide" },
   {
     source: "docs/compatibility.md",
     path: "evidence/compatibility",

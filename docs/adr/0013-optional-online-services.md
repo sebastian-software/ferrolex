@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-25
-- Last updated: 2026-12-25
+- Last updated: 2026-12-26
 - Deciders: Sebastian Werner
 
 ## Context
@@ -61,8 +61,10 @@ delivery have to work in the same way in all our tools.
   the archives directly.
 - Every command and locale needs an entry in the event catalog of app-tracking, and
   ferrolex needs a release of app-tracking with this entry. A test checks that.
-- The privacy notice of Sebastian Software has to cover ferrolex before a release asks its
-  users.
+- ferrolex has its own [privacy notice](../privacy.md), which is also on the website. It only
+  describes what is special about ferrolex and links to the notice of app-tracking for the rest.
+  A release that asks its users needs both notices online. A change to what ferrolex sends or
+  loads has to update its notice.
 - The command-line tool gets more dependencies. The library crates do not.
 
 ## Validation and review triggers
@@ -73,4 +75,5 @@ delivery have to work in the same way in all our tools.
 ## References
 
 - [Online services](../online-services.md)
+- [Privacy](../privacy.md)
 - [ADR-0007](0007-dictionary-distribution.md): catalog and archives
