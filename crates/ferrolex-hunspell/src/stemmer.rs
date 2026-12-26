@@ -27,7 +27,7 @@ use std::ops::ControlFlow;
 use crate::affix_condition::AffixKind;
 use crate::affix_trie::AffixNode;
 use crate::chars::{is_lower, to_upper};
-use crate::dictionary::{AffixId, Dictionary};
+use crate::dictionary::{AffixId, Dictionary, StripId};
 use crate::flag_enumerator::FlagSetId;
 use crate::flags::{Flag, SpecialFlag};
 use crate::timeout::{self, Checked, Stopped, TimeLimit};
@@ -72,7 +72,7 @@ impl StemCandidate<'_, '_> {
 
 /// The strip text and the result of the last lookup. Many affixes with the same text
 /// also have the same strip text, so that they lead to the same word.
-type LastLookup<'d> = Cell<Option<(u16, Option<Forms<'d>>)>>;
+type LastLookup<'d> = Cell<Option<(StripId, Option<Forms<'d>>)>>;
 
 impl<'d> StrippedWord<'_, 'd> {
     /// The dictionary entries for the word.

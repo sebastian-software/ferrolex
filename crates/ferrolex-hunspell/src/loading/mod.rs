@@ -36,7 +36,7 @@ use crate::affix_trie::AffixTrie;
 use crate::chars::is_blank;
 use crate::check_compound_pattern::CheckCompoundPattern;
 use crate::decoding::Charset;
-use crate::dictionary::{Affix, AffixId, Dictionary, InputCleaning};
+use crate::dictionary::{Affix, AffixId, ConditionId, Dictionary, InputCleaning, StripId};
 use crate::directives::Directives;
 use crate::error::{ImportError, SourceFile};
 use crate::flag_enumerator::{FlagEnumerator, FlagSetId};
@@ -103,8 +103,8 @@ struct Loader {
     morph_aliases: Aliases,
     /// The known flags of affixes that are written as an alias.
     continuation_classes: FxHashMap<(AffixKind, FlagParsing, AliasIndex), FlagSetId>,
-    condition_ids: HashMap<String, u16>,
-    strip_ids: HashMap<String, u16>,
+    condition_ids: HashMap<String, ConditionId>,
+    strip_ids: HashMap<String, StripId>,
     flags: FlagEnumerator,
     has_custom_morph_data: bool,
     /// How much memory the rules from `ph:` fields need, in characters.
@@ -138,8 +138,8 @@ pub(crate) fn load(
         aliases: Aliases::default(),
         morph_aliases: Aliases::default(),
         continuation_classes: FxHashMap::default(),
-        condition_ids: HashMap::from([(ALWAYS_TRUE_KEY.to_owned(), 0)]),
-        strip_ids: HashMap::from([(String::new(), 0)]),
+        condition_ids: HashMap::from([(ALWAYS_TRUE_KEY.to_owned(), ConditionId::ALWAYS_TRUE)]),
+        strip_ids: HashMap::from([(String::new(), StripId::EMPTY)]),
         flags: FlagEnumerator::new(),
         has_custom_morph_data: false,
         phonetic_rules_size: 0,

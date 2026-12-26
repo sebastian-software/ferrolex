@@ -34,14 +34,31 @@ use crate::word_storage::{Forms, Joined, WordStorage};
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) struct AffixId(pub(crate) u32);
 
+/// The number of a strip text, see [`Dictionary::strip_text`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct StripId(pub(crate) u16);
+
+impl StripId {
+    pub(crate) const EMPTY: Self = Self(0);
+}
+
+/// The position of a condition in [`Dictionary::conditions`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ConditionId(pub(crate) u16);
+
+impl ConditionId {
+    /// The condition that accepts everything.
+    pub(crate) const ALWAYS_TRUE: Self = Self(0);
+}
+
 /// The data of one affix rule.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Affix {
     pub(crate) flag: Flag,
-    /// Index of the strip text.
-    pub(crate) strip: u16,
-    /// Index of the condition in [`Dictionary::conditions`].
-    pub(crate) condition: u16,
+    /// The text that the rule removes from the stem.
+    pub(crate) strip: StripId,
+    /// What the stem has to look like.
+    pub(crate) condition: ConditionId,
     /// Whether the affix can be combined with one of the other kind.
     pub(crate) is_cross_product: bool,
     /// The flags in the continuation class.
@@ -62,8 +79,8 @@ pub(crate) struct Dictionary {
     pub(crate) suffixes: AffixTrie,
     pub(crate) affixes: Vec<Affix>,
     /// All condition checks used by prefixes and suffixes. They are typically
-    /// re-used across many rules, so they are deduplicated. The first one is always
-    /// true.
+    /// re-used across many rules, so they are deduplicated. The first one is
+    /// [`ConditionId::ALWAYS_TRUE`].
     pub(crate) conditions: Vec<AffixCondition>,
     /// The unique strip texts in one array, and where each of them starts.
     pub(crate) strip_data: Vec<char>,
@@ -110,14 +127,15 @@ impl Dictionary {
         self.strip_text(affix.strip)
     }
 
-    pub(crate) fn strip_text(&self, strip: u16) -> &[char] {
-        let strip = usize::from(strip);
+    pub(crate) fn strip_text(&self, strip: StripId) -> &[char] {
+        let strip = usize::from(strip.0);
         &self.strip_data[self.strip_offsets[strip]..self.strip_offsets[strip + 1]]
     }
 
     /// The condition of an affix rule, or `None` if it accepts everything.
     pub(crate) fn condition(&self, affix: &Affix) -> Option<&AffixCondition> {
-        (affix.condition != 0).then(|| &self.conditions[usize::from(affix.condition)])
+        (affix.condition != ConditionId::ALWAYS_TRUE)
+            .then(|| &self.conditions[usize::from(affix.condition.0)])
     }
 
     /// Whether a flag set contains a flag. No set contains the flag of a directive that
