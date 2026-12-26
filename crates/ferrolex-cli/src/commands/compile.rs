@@ -28,7 +28,8 @@ pub(crate) fn compile(command: &CompileCommand) -> Result<RunOutcome, CliError> 
             "frequency-annotated words".to_owned(),
         )
     } else {
-        let dictionary = WordList::from_text(Normalization::Exact, &text);
+        let dictionary = WordList::from_text(Normalization::Exact, &text)
+            .map_err(CliError::InvalidDictionary)?;
         eprintln!("building word-list artifact...");
         (
             compile_words(dictionary.words()).map_err(CliError::CompileDictionary)?,

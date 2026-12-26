@@ -8,12 +8,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
-use ferrolex_core::{Normalization, UserDictionary, WordList};
+use ferrolex_core::{Dictionary as _, Normalization, UserDictionary, WordList};
 
 use crate::error::CliError;
 use crate::output::{RunOutcome, print_line};
 
 pub(crate) const STALE_TEMPORARY_FILE_AGE: Duration = Duration::from_hours(1);
+
+const NORMALIZATION: Normalization = Normalization::Nfc;
 
 /// More links in a row are probably a circle.
 const MAX_LINKS: usize = 40;
@@ -40,12 +42,16 @@ pub(crate) fn load_user_dictionaries() -> Result<Vec<WordList>, CliError> {
     let mut dictionaries = Vec::new();
     for path in paths {
         match fs::read_to_string(&path) {
-            Ok(text) => dictionaries.push(WordList::from_text(Normalization::Nfc, &text)),
+            Ok(text) => dictionaries.push(parse(&text)?),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(source) => return Err(CliError::ReadDictionary { path, source }),
         }
     }
     Ok(dictionaries)
+}
+
+fn parse(text: &str) -> Result<WordList, CliError> {
+    WordList::from_text(NORMALIZATION, text).map_err(CliError::InvalidDictionary)
 }
 
 /// Adds a word at the end of the file. Everything else in it stays as it is.
@@ -65,16 +71,15 @@ pub(crate) fn add_word(word: &str, path: &Path) -> Result<RunOutcome, CliError> 
             });
         }
     };
-    let addition = UserDictionary::new(Normalization::Nfc);
+    let addition = UserDictionary::new(NORMALIZATION);
     addition.insert(word).map_err(CliError::InvalidUserWord)?;
-    let is_new = UserDictionary::from_text(Normalization::Nfc, &text)
-        .insert(word)
-        .map_err(CliError::InvalidUserWord)?;
+    let addition = addition.to_text();
+    let is_new = !parse(&text)?.contains(addition.trim_end());
     if is_new {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str(&addition.to_text());
+        text.push_str(&addition);
         atomic_write(&target, &text)?;
     }
     print_line(format_args!(

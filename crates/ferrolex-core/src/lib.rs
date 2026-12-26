@@ -26,5 +26,5 @@ pub use candidate_index::CandidateIndex;
 pub use candidate_source::CandidateSource;
 pub use composition::{Checker, CheckerBuilder};
 pub use lexicon::{Dictionary, Normalization, WordList, WordListError, contains_normalized};
-pub use overlay::UserDictionary;
+pub use overlay::{UserDictionary, UserDictionaryError, UserWordError};
 pub use suggestion::{Completeness, DEFAULT_SUGGESTION_TIME_LIMIT, SuggestionSource, Suggestions};

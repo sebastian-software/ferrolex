@@ -8,6 +8,10 @@ export declare class SpellChecker {
    * Blank lines and lines whose first non-whitespace character is `#` are
    * ignored. Leading and trailing line whitespace is removed; internal
    * whitespace and inline `#` characters remain part of a word.
+   *
+   * # Errors
+   *
+   * Throws an error when the words take up more than 4 GiB.
    */
   constructor(words: string, options?: CheckerOptions | undefined | null)
   /**
@@ -50,10 +54,7 @@ export declare class SpellChecker {
   /**
    * Removes one word from the live user-dictionary overlay.
    *
-   * # Errors
-   *
-   * Returns an error when the word is empty, a comment entry, or contains a
-   * line break.
+   * Returns whether the word was there.
    */
   removeUserWord(word: string): boolean
   /** Returns the current user-dictionary words in deterministic order. */

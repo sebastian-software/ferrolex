@@ -8,7 +8,7 @@ use ferrolex::{
 
 fn main() -> Result<(), Box<dyn Error>> {
     let hunspell = import(b"SET UTF-8\n", b"1\nferrolex\n")?;
-    let user = UserDictionary::from_text(Normalization::Nfc, "workspace-term\n");
+    let user = UserDictionary::from_text(Normalization::Nfc, "workspace-term\n")?;
     let project = WordList::new(["project-term"])?;
     let checker = Checker::builder()
         .dictionary(hunspell)
