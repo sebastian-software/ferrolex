@@ -67,13 +67,6 @@ const PROJECTS: &[(&str, &str)] = &[
     ("ko_KR", "https://github.com/spellcheck-ko/hunspell-dict-ko"),
 ];
 
-/// What the archives with the sources do not contain.
-const SOURCE_REMARKS: &[(&str, &str)] = &[(
-    "de_DE",
-    "The words that \"frami\" adds are not in there. We know no other source for them than\n\
-     this dictionary.",
-)];
-
 fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
@@ -302,10 +295,6 @@ fn readme(source: LibreOfficeDictionary) -> String {
             text += "\n";
         }
         text += "\n";
-    }
-    if let Some(remark) = values(SOURCE_REMARKS, locale) {
-        text += remark;
-        text += "\n\n";
     }
     let license = source.license_spdx_expression();
     text += "License: ";
