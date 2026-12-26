@@ -476,7 +476,7 @@ fn conditions_that_take_very_long_to_check() {
     let removed = repeated(127);
     let condition = format!(".*{}", "(a?){127}".repeat(12));
     let affix = format!("SFX A Y 1\nSFX A {removed} x {condition}\n");
-    assert!(import(affix.as_bytes(), b"1\nz\n").is_err());
+    import(affix.as_bytes(), b"1\nz\n").unwrap_err();
 }
 
 #[test]
@@ -524,10 +524,10 @@ fn many_pronunciations() {
     let _ = load("", &format!("1\nA{long}{}\n", " ph:b".repeat(10_000)));
     let _ = load("", &format!("1\nA{long}{}\n", " ph:a->b".repeat(10_000)));
     let words = format!("1\n{}{}\n", repeated(250), " ph:b".repeat(100_000));
-    assert!(import(b"", words.as_bytes()).is_err());
+    import(b"", words.as_bytes()).unwrap_err();
 
     // Every entry would get all pronunciations of the alias.
     let affix = format!("AM 1\nAM {}\n", "ph:b ".repeat(10_000));
     let words = "a\t1\n".repeat(10_000);
-    assert!(import(affix.as_bytes(), format!("1\n{words}").as_bytes()).is_err());
+    import(affix.as_bytes(), format!("1\n{words}").as_bytes()).unwrap_err();
 }

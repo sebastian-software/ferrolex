@@ -105,9 +105,11 @@ impl SuggestibleEntryCache {
         max_length: usize,
         mut processor: impl FnMut(CachedEntry<'c>) -> Result<(), E>,
     ) -> Result<(), E> {
-        let end = self.sections.len().min(max_length + 1);
-        for length in min_length.max(1)..end {
-            let section = &self.sections[length];
+        let sections = self.sections.iter().enumerate();
+        for (length, section) in sections
+            .take(max_length.saturating_add(1))
+            .skip(min_length.max(1))
+        {
             let roots = section.roots.chunks_exact(length);
             let entries = section.entries.iter();
             for ((entry, root), &char_set) in entries.zip(roots).zip(&section.char_sets) {

@@ -35,8 +35,8 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
         assert!(dictionary.aff_url().starts_with("https://"));
         assert!(dictionary.dic_url().starts_with("https://"));
         assert!(dictionary.license_notice_url().starts_with("https://"));
-        assert!(!dictionary.license_spdx_expression().is_empty());
-        assert!(!dictionary.license_label().is_empty());
+        assert_ne!(dictionary.license_spdx_expression(), "");
+        assert_ne!(dictionary.license_label(), "");
         let manifest = dictionary.manifest().expect("catalog digest is valid");
         assert_eq!(manifest.locale(), locale);
         assert_eq!(manifest.revision(), LIBREOFFICE_REVISION);

@@ -87,12 +87,7 @@ fn avoids_duplicate_nfc_lookups_without_hiding_live_updates() {
 
     let normalized = CountingDictionary::new("café");
     let analyzer = Analyzer::builder(&normalized).build();
-    assert!(
-        analyzer
-            .check(&Document::new("cafe\u{301}"))
-            .findings()
-            .is_empty()
-    );
+    assert_eq!(analyzer.check(&Document::new("cafe\u{301}")).findings(), []);
     assert_eq!(normalized.lookups.load(Ordering::Relaxed), 2);
 
     let changing = ChangingDictionary {
@@ -190,7 +185,7 @@ fn checks_composed_and_decomposed_identifiers_alike() {
         let decomposed: String = source.nfd().collect();
         assert_eq!(words(&decomposed), words(source), "{source}");
     }
-    assert!(words("cafe\u{301}Word").is_empty());
+    assert_eq!(words("cafe\u{301}Word"), [""; 0]);
     assert_eq!(words("cafe\u{301}Wrod"), ["Wrod"]);
     // The mark belongs to the operator, so a suggestion must not replace it.
     // Unicode counts some of these marks as alphabetic.
@@ -247,7 +242,7 @@ fn project_configuration_round_trips_and_changes_analysis() {
         .build();
     let analysis = analyzer.check(&Document::new("Ferrolex generated_token OAuth"));
 
-    assert!(analysis.findings().is_empty());
+    assert_eq!(analysis.findings(), []);
     assert_eq!(config.include_patterns().collect::<Vec<_>>(), ["**/*.rs"]);
     assert_eq!(config.exclude_patterns().collect::<Vec<_>>(), ["target/**"]);
 }
@@ -385,7 +380,7 @@ fn ignores_default_machine_tokens_and_full_regex_matches() {
         .build();
     let source = "https://example.com maintainer@example.com 0xdeadbeef crates/ferrolex-code/src/lib.rs QXV0aGVudGljYXRpb25Qcm92aWRlcg== generated_value";
 
-    assert!(analyzer.check(&Document::new(source)).findings().is_empty());
+    assert_eq!(analyzer.check(&Document::new(source)).findings(), []);
 }
 
 #[test]
@@ -400,7 +395,7 @@ fn accepts_words_of_the_dictionary_that_look_like_hashes() {
         words.collect::<Vec<_>>()
     };
 
-    assert!(findings(&Analyzer::builder(&dictionary).build()).is_empty());
+    assert_eq!(findings(&Analyzer::builder(&dictionary).build()), [""; 0]);
     let strict = Analyzer::builder(&dictionary)
         .check_class(TokenClass::Hash)
         .build();
@@ -444,12 +439,7 @@ fn anchors_ignore_patterns_before_compilation() {
         .expect("pattern is valid")
         .build();
 
-    assert!(
-        analyzer
-            .check(&Document::new("foobar"))
-            .findings()
-            .is_empty()
-    );
+    assert_eq!(analyzer.check(&Document::new("foobar")).findings(), []);
 }
 
 #[test]
@@ -488,7 +478,7 @@ fn directives_in_trailing_comments_are_ignored() {
     let analysis =
         analyzer.check(&Document::new(source).with_comment_syntax(CommentSyntax::line("//")));
 
-    assert!(analysis.directive_diagnostics().is_empty());
+    assert_eq!(analysis.directive_diagnostics(), []);
     assert!(
         analysis
             .findings()
@@ -503,11 +493,11 @@ fn recognizes_html_comment_directives() {
     let analyzer = Analyzer::builder(&dictionary).build();
     let source = "<!-- ferrolex:ignore typo -->\ntypo";
 
-    assert!(
+    assert_eq!(
         analyzer
             .check(&Document::new(source).with_comment_syntax(CommentSyntax::Html))
-            .findings()
-            .is_empty()
+            .findings(),
+        []
     );
 }
 
@@ -538,11 +528,9 @@ fn project_overlay_participates_in_code_analysis_immediately() {
         .build();
     let analyzer = Analyzer::builder(&checker).build();
 
-    assert!(
-        analyzer
-            .check(&Document::new("FerrolexProject"))
-            .findings()
-            .is_empty()
+    assert_eq!(
+        analyzer.check(&Document::new("FerrolexProject")).findings(),
+        []
     );
 }
 

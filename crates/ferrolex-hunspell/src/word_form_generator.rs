@@ -616,6 +616,6 @@ mod tests {
     fn ignores_entries_with_the_flag_0() {
         let affix = "FLAG num\nSFX 0 N 1\nSFX 0 0 x .\nSFX 1 N 1\nSFX 1 0 y .\n";
         assert_eq!(forms(affix, "1\na/1\n"), ["a", "ay"]);
-        assert!(forms(affix, "1\na/0,1\n").is_empty());
+        assert_eq!(forms(affix, "1\na/0,1\n"), [""; 0]);
     }
 }

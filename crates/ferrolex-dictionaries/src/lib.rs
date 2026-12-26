@@ -59,7 +59,6 @@
 //! ```
 
 #![forbid(unsafe_code)]
-#![warn(missing_docs)]
 
 mod cache_file;
 mod catalog;

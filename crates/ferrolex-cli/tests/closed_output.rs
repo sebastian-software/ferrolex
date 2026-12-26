@@ -1,3 +1,5 @@
+//! The behavior when nobody reads the output any more.
+
 use std::fs;
 use std::process::{Child, Command, Stdio};
 

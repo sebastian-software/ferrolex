@@ -15,7 +15,6 @@
 //! ```
 
 #![forbid(unsafe_code)]
-#![warn(missing_docs)]
 
 mod similar_words;
 
@@ -84,8 +83,7 @@ impl<'dictionary, D: Dictionary + ?Sized> Suggester<'dictionary, D> {
         let mut similar = self
             .dictionary
             .as_candidate_source()
-            .map(|source| similar_words(source, word))
-            .unwrap_or_default();
+            .map_or_default(|source| similar_words(source, word));
         similar.truncate(self.options.max_results.unwrap_or(DEFAULT_SIMILAR_WORDS));
         // They are sorted by distance.
         let distant = similar.split_off(similar.partition_point(|word| word.distance <= 1));
@@ -188,7 +186,7 @@ mod tests {
         let suggestions = Suggester::new(&checker, at_most(1)).suggest("wrod");
         assert_eq!(suggestions.words, ["word"]);
         let suggestions = Suggester::new(&checker, at_most(0)).suggest("wrod");
-        assert!(suggestions.words.is_empty());
+        assert_eq!(suggestions.words, [""; 0]);
     }
 
     #[test]

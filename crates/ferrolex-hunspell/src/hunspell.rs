@@ -160,7 +160,7 @@ impl<'d> Hunspell<'d> {
     }
 
     pub(crate) fn into_findings(self) -> Vec<Finding> {
-        self.findings.map(RefCell::into_inner).unwrap_or_default()
+        self.findings.map_or_default(RefCell::into_inner)
     }
 
     fn record(&self, finding: impl FnOnce() -> Finding) {

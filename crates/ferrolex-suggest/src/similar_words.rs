@@ -224,17 +224,17 @@ mod tests {
 
     #[test]
     fn the_word_itself_is_not_suggested() {
-        assert!(find(&["Hello"], "Hello").is_empty());
+        assert_eq!(find(&["Hello"], "Hello"), [""; 0]);
         assert_eq!(find(&["hallo", "hello"], "hello"), ["hallo"]);
     }
 
     #[test]
     fn empty_and_very_long_words_get_no_suggestions() {
-        assert!(find(&["a"], "").is_empty());
+        assert_eq!(find(&["a"], ""), [""; 0]);
         let long = "a".repeat(MAX_CHARS + 1);
-        assert!(find(&[&long, &long[1..]], &long).is_empty());
+        assert_eq!(find(&[&long, &long[1..]], &long), [""; 0]);
         // The dot of the lower-case letter counts as a character of its own.
-        assert!(find(&["word"], &"İ".repeat(MAX_CHARS)).is_empty());
+        assert_eq!(find(&["word"], &"İ".repeat(MAX_CHARS)), [""; 0]);
     }
 
     proptest! {

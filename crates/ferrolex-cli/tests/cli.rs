@@ -1,3 +1,5 @@
+//! Runs the command line tool as a process.
+
 use std::fs;
 use std::io::Write as _;
 use std::process::{Command, Output, Stdio};
@@ -230,7 +232,7 @@ fn check_accepts_stdin_and_reports_its_source() {
         String::from_utf8(output.stdout).expect("stdout is UTF-8"),
         "-:1:9: misspelled: mispelt\n"
     );
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, b"");
 
     fs::remove_dir_all(directory).expect("temporary fixture is removed");
 }
@@ -296,7 +298,7 @@ fn check_reuses_one_dictionary_for_multiple_files() {
         String::from_utf8(output.stdout).expect("stdout is UTF-8"),
         "second.txt:1:1: misspelled: mispelt\n"
     );
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, b"");
 
     fs::remove_dir_all(directory).expect("temporary fixture is removed");
 }
@@ -318,7 +320,7 @@ fn check_accepts_option_shaped_words_after_the_option_separator() {
             String::from_utf8(output.stdout).expect("stdout is UTF-8"),
             format!("accepted: {word}\n")
         );
-        assert!(output.stderr.is_empty());
+        assert_eq!(output.stderr, b"");
     }
 
     fs::remove_dir_all(directory).expect("temporary fixture is removed");
@@ -493,7 +495,7 @@ fn workspace_user_words_round_trip_across_cli_processes() {
 
     let analyzed = run_in(&directory, &["analyze", "source.txt"]);
     assert!(analyzed.status.success());
-    assert!(analyzed.stdout.is_empty());
+    assert_eq!(analyzed.stdout, b"");
 
     fs::remove_dir_all(directory).expect("temporary fixture is removed");
 }
@@ -532,7 +534,7 @@ fn hunspell_dictionaries_are_loaded_from_their_files() {
     let stdout = |arguments: &[&str]| {
         let output = run_in(&directory, arguments);
         assert!(output.status.success());
-        assert!(output.stderr.is_empty());
+        assert_eq!(output.stderr, b"");
         String::from_utf8(output.stdout).expect("stdout is UTF-8")
     };
 

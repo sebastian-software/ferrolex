@@ -50,11 +50,11 @@ fn suggestion_time_limit() {
 
     let suggester = Suggester::new(&dictionary);
     let output = suggester.suggest(&word, Some(Duration::from_millis(10)));
-    assert!(output.words.is_empty());
+    assert_eq!(output.words, [""; 0]);
     assert!(output.is_stopped);
 
     let output = suggester.suggest(&word[..5], None);
-    assert!(output.words.is_empty());
+    assert_eq!(output.words, [""; 0]);
     assert!(!output.is_stopped);
 }
 
