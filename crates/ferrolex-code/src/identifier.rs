@@ -212,7 +212,7 @@ pub(crate) fn letter_count(word: &str) -> usize {
 }
 
 /// Some combining marks, such as vowel signs, also count as alphabetic in Unicode.
-fn is_letter(character: char) -> bool {
+pub(crate) fn is_letter(character: char) -> bool {
     character.is_alphabetic() && !is_combining_mark(character)
 }
 

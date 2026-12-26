@@ -145,7 +145,7 @@ fn separated_prefixes_make_a_token_an_identifier() {
 proptest! {
     #[test]
     fn composed_and_decomposed_identifiers_have_the_same_parts(
-        identifier in "[aéßжйÉÖAЙᾍ값1٣_≠\u{338}\u{200d}]{0,12}",
+        identifier in "[aéßжйÉÖAЙᾍ값का1٣_≠\u{338}\u{345}\u{200d}]{0,12}",
         prefix in prop::sample::select(&[SingleLetterPrefix::Join, SingleLetterPrefix::Separate]),
     ) {
         let config = IdentifierSplitConfig::with_single_letter_prefix(prefix);
@@ -193,7 +193,27 @@ fn checks_composed_and_decomposed_identifiers_alike() {
     assert!(words("cafe\u{301}Word").is_empty());
     assert_eq!(words("cafe\u{301}Wrod"), ["Wrod"]);
     // The mark belongs to the operator, so a suggestion must not replace it.
-    assert_eq!(words("Word=\u{338}Wrod"), ["Wrod"]);
+    // Unicode counts some of these marks as alphabetic.
+    for separator in ["=\u{338}", "_\u{345}", "=\u{5b0}"] {
+        assert_eq!(words(&format!("Word{separator}Wrod")), ["Wrod"]);
+    }
+}
+
+#[test]
+fn vowel_signs_belong_to_the_letter_before_them() {
+    let split = |identifier| -> Vec<_> {
+        split_identifier(identifier, IdentifierSplitConfig::default())
+            .iter()
+            .map(IdentifierSegment::text)
+            .collect()
+    };
+    assert_eq!(split("foo\u{93f}Word"), ["foo\u{93f}", "Word"]);
+
+    // One letter with a vowel sign is shorter than the minimum length.
+    let dictionary = WordList::new(["Word"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary).build();
+    assert!(analyzer.check_identifier("Word_का").findings().is_empty());
+    assert_eq!(analyzer.check_identifier("Word_काम").findings().len(), 1);
 }
 
 #[test]
@@ -385,6 +405,35 @@ fn accepts_words_of_the_dictionary_that_look_like_hashes() {
         .check_class(TokenClass::Hash)
         .build();
     assert_eq!(findings(&strict), ["deadbeef2"]);
+}
+
+#[test]
+fn leaves_punctuation_after_a_word_out_of_its_token() {
+    let dictionary = WordList::new(["deadbeef1"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary).build();
+    let source = "deadbeef1. deadbeef1: deadbeef2: (see example.com). .typo: typo(). \
+                  deadbeef1… deadbeef1。 „deadbeef1” «cafe\u{301}» 👩\u{200d}💻 ❤\u{fe0f} \
+                  deadbeef1\u{200d}… __generated__\u{5b0}。";
+
+    let analysis = analyzer.check(&Document::new(source));
+    let findings: Vec<_> = analysis
+        .findings()
+        .iter()
+        .map(|finding| (finding.token(), finding.class()))
+        .collect();
+
+    assert_eq!(
+        findings,
+        [
+            ("see", TokenClass::NaturalWord),
+            (".typo", TokenClass::Unknown),
+            ("typo", TokenClass::NaturalWord),
+            ("cafe\u{301}", TokenClass::NaturalWord),
+        ]
+    );
+    for finding in analysis.findings() {
+        assert_eq!(&source[finding.token_range()], finding.token());
+    }
 }
 
 #[test]
