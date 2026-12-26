@@ -79,7 +79,8 @@ as full-token matches, including alternations.
 Findings always retain the original source token and UTF-8 byte range. Before a
 dictionary lookup, ferrolex also tries its NFC form; this recognizes decomposed
 (NFD) text without rewriting source or silently changing a replacement range.
-Combining marks remain attached to their base letters, and straight or curly
+Combining marks remain attached to their base letters and don't change how an
+identifier is split or classified. Straight or curly
 apostrophes between letters remain part of prose words such as `don't` and
 `l’esprit`. So do the zero-width joiner and non-joiner, which Persian and several Indian
 languages use inside words. A word with them is also accepted if the dictionary has it

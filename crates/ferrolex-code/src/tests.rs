@@ -1,6 +1,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ferrolex_core::{Checker, Dictionary, Normalization, UserDictionary, WordList};
+use proptest::prelude::*;
+use unicode_normalization::UnicodeNormalization as _;
 
 use crate::{
     Analyzer, CommentSyntax, DirectiveProblem, Document, IdentifierSegment, IdentifierSplitConfig,
@@ -140,6 +142,73 @@ fn separated_prefixes_make_a_token_an_identifier() {
     );
 }
 
+proptest! {
+    #[test]
+    fn composed_and_decomposed_identifiers_have_the_same_parts(
+        identifier in "[aéßжйÉÖAЙᾍ값1٣_≠\u{338}\u{200d}]{0,12}",
+        prefix in prop::sample::select(&[SingleLetterPrefix::Join, SingleLetterPrefix::Separate]),
+    ) {
+        let config = IdentifierSplitConfig::with_single_letter_prefix(prefix);
+        let describe = |identifier: &str| {
+            let segments: Vec<_> = split_identifier(identifier, config)
+                .iter()
+                .map(|segment| (segment.text().nfc().collect::<String>(), segment.is_number()))
+                .collect();
+            (segments, crate::token::classify(identifier, config))
+        };
+        let composed: String = identifier.nfc().collect();
+        let decomposed: String = identifier.nfd().collect();
+
+        prop_assert_eq!(describe(&composed), describe(&decomposed));
+    }
+}
+
+#[test]
+fn checks_composed_and_decomposed_identifiers_alike() {
+    let dictionary =
+        WordList::new(["café", "Word", "HTTP", "École", "ᾍδης"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary).build();
+    let words = |source: &str| -> Vec<String> {
+        let analysis = analyzer.check_identifier(source);
+        let words = analysis
+            .findings()
+            .iter()
+            .map(|finding| finding.word().nfc().collect());
+        words.collect()
+    };
+
+    for source in [
+        "caféWord",
+        "HTTPÉcole",
+        "é",
+        "caféWrod",
+        "ÉÉ",
+        "Word_값",
+        "caféᾍδης",
+        "Word≠Wrod",
+    ] {
+        let decomposed: String = source.nfd().collect();
+        assert_eq!(words(&decomposed), words(source), "{source}");
+    }
+    assert!(words("cafe\u{301}Word").is_empty());
+    assert_eq!(words("cafe\u{301}Wrod"), ["Wrod"]);
+    // The mark belongs to the operator, so a suggestion must not replace it.
+    assert_eq!(words("Word=\u{338}Wrod"), ["Wrod"]);
+}
+
+#[test]
+fn suggestions_keep_the_case_of_decomposed_words() {
+    let dictionary = WordList::new(["get"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary).build();
+    let suggest = |source: &str| {
+        let analysis = analyzer.check_identifier(source);
+        analysis.findings()[0].whole_identifier_suggestion("élan")
+    };
+
+    assert_eq!(suggest("getE\u{301}lna").as_deref(), Some("getÉlan"));
+    assert_eq!(suggest("get_E\u{301}LNA").as_deref(), Some("get_ÉLAN"));
+}
+
 #[test]
 fn project_configuration_round_trips_and_changes_analysis() {
     let config = ProjectConfig::from_text(
@@ -275,6 +344,16 @@ fn keeps_words_with_joiners_together() {
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].word(), "می\u{200c}خواهد");
     assert_eq!(&source[findings[0].range()], findings[0].word());
+}
+
+#[test]
+fn joiners_after_digits_separate_words() {
+    let dictionary = WordList::new(["OAuth"]).expect("test words are valid");
+    let analyzer = Analyzer::builder(&dictionary).build();
+    // The second digit has a mark, as in the keycap emoji.
+    let source = "1\u{200d}OAuth 1\u{20e3}\u{200d}OAuth";
+
+    assert_eq!(analyzer.check(&Document::new(source)).findings(), []);
 }
 
 #[test]

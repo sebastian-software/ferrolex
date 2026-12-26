@@ -8,7 +8,7 @@ use ferrolex_core::{Dictionary, contains_normalized};
 use regex::Regex;
 
 use crate::document::Directive;
-use crate::identifier::segments;
+use crate::identifier::{letter_count, segments};
 use crate::token::{RawToken, classify, raw_tokens};
 use crate::{
     Analysis, DirectiveDiagnostic, Document, Finding, IdentifierSplitConfig, ProjectConfig,
@@ -258,7 +258,7 @@ impl<'dictionary> Analyzer<'dictionary> {
         for (index, segment) in segments(token.text, config.identifier_split).enumerate() {
             let word = segment.text();
             if segment.is_number()
-                || word.chars().count() < config.minimum_word_length
+                || letter_count(word) < config.minimum_word_length
                 || is_ignored(word)
                 || contains_normalized(self.dictionary, word)
             {
