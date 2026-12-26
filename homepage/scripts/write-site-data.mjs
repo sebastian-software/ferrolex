@@ -20,7 +20,11 @@ for (const section of ["guide", "reference", "evidence"]) {
 for (const document of documents) {
   const source = await readFile(new URL(document.source, repository), "utf8");
   const body = source.startsWith("---\n") ? source.slice(source.indexOf("\n---\n") + 5) : source;
-  const content = rewriteLinks(body.replace(/^# .+\n/, ""), document.source);
+  const content = rewriteLinks(
+    // The badges of the README come from other servers, which would learn who visits the website.
+    body.replace(/^# .+\n/, "").replace(/<!-- mdtheme:badges:start -->[\s\S]*?:end -->\n/, ""),
+    document.source,
+  );
   const destination = new URL(`${document.path}.md`, routes);
   await mkdir(new URL(".", destination), { recursive: true });
   await writeFile(destination, `---\ntitle: ${JSON.stringify(document.title)}\n---\n${content}`);
