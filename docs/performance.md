@@ -59,8 +59,8 @@ reference/measure.sh target/compatibility/results/catalog
 
 - **Loading** happens once. Keep the dictionary instead of loading it again for every
   text. A dictionary can be used by several threads at the same time.
-- **The first suggestion** takes up to a tenth of a second longer, because it builds an
-  index of the dictionary.
+- **The first suggestion** takes up to 0.2 seconds longer, because it builds an index of
+  the dictionary. For most languages, it is less than 0.05 seconds.
 - **Single suggestions** can take much longer than the average, most of all for long
   words in languages with compounds, such as Dutch and German. By default, the search
   stops after 250 ms and returns what it has found. See

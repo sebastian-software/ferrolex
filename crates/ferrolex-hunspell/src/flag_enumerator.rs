@@ -24,7 +24,7 @@ use rustc_hash::FxHashMap;
 use crate::flags::Flag;
 
 /// The position of a flag set in a [`FlagLookup`].
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub(crate) struct FlagSetId(pub(crate) u32);
 
 impl FlagSetId {
