@@ -13,6 +13,10 @@ token and its UTF-8 byte range while applying the shared rules for Unicode
 letters, combining marks, apostrophes, joiners, and alphanumeric adjacency. Recognition
 is delegated to the caller-provided `ferrolex-core::Dictionary`.
 
+A word with hyphens is correct if the dictionary has it as a whole, such as "fazê-lo" or
+"COVID-19". Otherwise, or if it has more than eight parts, each part is a token of its own:
+for "well-knwon", the finding is "knwon".
+
 The crate deliberately does not parse Markdown, PO, source code, or any other
 format. A consuming tool remains responsible for selecting fields, preserving
 file/catalog coordinates, and applying its own ignore policy before passing a

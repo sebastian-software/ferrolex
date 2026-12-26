@@ -431,6 +431,25 @@ fn check_reads_words_files_and_the_standard_input() {
 }
 
 #[test]
+fn check_looks_up_hyphenated_words_as_a_whole() {
+    let project = Project::new(&[
+        // Only the suffix knows the letter ê and the pronoun.
+        ("pt.aff", "SET UTF-8\nSFX L Y 1\nSFX L er ê-lo er\n"),
+        ("pt.dic", "2\nfazer/L\nanti\n"),
+        ("text.txt", "fazê-lo anti-fazê-lo\nfazê faze-lo\n"),
+    ]);
+
+    project
+        .run("check --hunspell pt.aff --file text.txt")
+        .assert(
+            1,
+            "text.txt:2:1: misspelled: fazê\n\
+             text.txt:2:6: misspelled: faze\n\
+             text.txt:2:11: misspelled: lo\n",
+        );
+}
+
+#[test]
 fn check_and_suggest_write_json() {
     let project = Project::new(&[("words.txt", "correct\nreceive\nrecipe\nquo\"te\n")]);
     let checked = project.run("check --format=json --dictionary words.txt quo\"te");

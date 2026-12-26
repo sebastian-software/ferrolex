@@ -23,6 +23,12 @@ use std::ops::Range;
 use ferrolex_core::{Dictionary, contains_normalized};
 use unicode_normalization::char::is_combining_mark;
 
+/// The most parts of a hyphenated word that is looked up as a whole.
+///
+/// A Hunspell dictionary also tries every way to split the word, so its work grows much
+/// faster than the number of parts.
+const MAX_HYPHENATED_PARTS: usize = 8;
+
 /// A misspelled natural-language token and its byte range in the input text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Misspelling<'text> {
@@ -49,15 +55,31 @@ impl<'text> Misspelling<'text> {
 pub struct Misspellings<'dictionary, 'text> {
     dictionary: &'dictionary dyn Dictionary,
     tokens: WordTokens<'text>,
+    /// Where the last hyphenated word ends whose parts are checked on their own.
+    in_parts_until: usize,
 }
 
 impl<'text> Iterator for Misspellings<'_, 'text> {
     type Item = Misspelling<'text>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.tokens.find_map(|(range, word)| {
-            (!contains_normalized(self.dictionary, word)).then_some(Misspelling { word, range })
-        })
+        while let Some((range, word)) = self.tokens.next() {
+            let text = self.tokens.text;
+            if range.start >= self.in_parts_until {
+                let (whole, parts) = hyphenated_word(text, &range, self.in_parts_until);
+                if (2..=MAX_HYPHENATED_PARTS).contains(&parts)
+                    && contains_normalized(self.dictionary, &text[whole.clone()])
+                {
+                    self.tokens.next_byte = whole.end;
+                    continue;
+                }
+                self.in_parts_until = whole.end;
+            }
+            if !contains_normalized(self.dictionary, word) {
+                return Some(Misspelling { word, range });
+            }
+        }
+        None
     }
 }
 
@@ -69,6 +91,10 @@ impl<'text> Iterator for Misspellings<'_, 'text> {
 /// treated as part of an alphanumeric token and skipped, and so are the ordinal
 /// indicators in `1.º` and `2.ª`. All returned ranges are valid UTF-8 byte
 /// boundaries in `text`.
+///
+/// A word with hyphens, such as `arc-en-ciel` or `COVID-19`, is accepted if
+/// `dictionary` contains it as a whole. Otherwise, or if it has more than eight
+/// parts, each part is a token of its own.
 #[must_use]
 pub fn check_text<'dictionary, 'text>(
     dictionary: &'dictionary dyn Dictionary,
@@ -77,6 +103,7 @@ pub fn check_text<'dictionary, 'text>(
     Misspellings {
         dictionary,
         tokens: WordTokens::new(text),
+        in_parts_until: 0,
     }
 }
 
@@ -102,27 +129,11 @@ impl<'text> Iterator for WordTokens<'text> {
                 .char_indices()
                 .find(|(_, character)| is_letter(*character))?;
             let start = self.next_byte + start_offset;
-            let mut end = start + first_character.len_utf8();
-            let tail_start = end;
-            let mut characters = self.text[tail_start..].char_indices().peekable();
-
-            while let Some((offset, character)) = characters.next() {
-                let character_end = tail_start + offset + character.len_utf8();
-                if is_word_character(character) || is_joiner(character) {
-                    end = character_end;
-                    continue;
-                }
-
-                let next_is_letter = characters
-                    .peek()
-                    .is_some_and(|(_, next_character)| is_letter(*next_character));
-                if matches!(character, '\'' | '’') && next_is_letter {
-                    end = character_end;
-                    continue;
-                }
-
-                break;
-            }
+            let end = word_end(
+                self.text,
+                start + first_character.len_utf8(),
+                is_word_character,
+            );
 
             self.next_byte = end;
             if is_adjacent_to_numeric(self.text, start, end)
@@ -134,6 +145,49 @@ impl<'text> Iterator for WordTokens<'text> {
             return Some((start..end, &self.text[start..end]));
         }
     }
+}
+
+/// Returns where the word ends that continues at `start`: after the last character that
+/// `belongs` to it, including joiners and the apostrophes between letters.
+fn word_end(text: &str, start: usize, belongs: fn(char) -> bool) -> usize {
+    let mut characters = text[start..].char_indices().peekable();
+    while let Some((offset, character)) = characters.next() {
+        let is_inner_apostrophe = matches!(character, '\'' | '’')
+            && characters.peek().is_some_and(|&(_, next)| is_letter(next));
+        if !(belongs(character) || is_joiner(character) || is_inner_apostrophe) {
+            return start + offset;
+        }
+    }
+    text.len()
+}
+
+/// Returns the hyphenated word that contains `token`, and how many parts it has: only one if
+/// there is no hyphen next to the token. The other parts may contain digits.
+///
+/// The parts before the token are those that are not tokens because of their digits. None of
+/// them begins before `earliest_start`.
+fn hyphenated_word(
+    text: &str,
+    token: &Range<usize>,
+    earliest_start: usize,
+) -> (Range<usize>, usize) {
+    let belongs = |character| is_word_character(character) || character.is_numeric();
+    let mut whole = token.clone();
+    let mut parts = 1;
+    while let Some(before) = text[earliest_start..whole.start].strip_suffix('-')
+        && before.ends_with(belongs)
+    {
+        let part = before.trim_end_matches(|character| belongs(character) || is_joiner(character));
+        whole.start = earliest_start + part.len();
+        parts += 1;
+    }
+    while let Some(after) = text[whole.end..].strip_prefix('-')
+        && after.starts_with(|first| is_letter(first) || first.is_numeric())
+    {
+        whole.end = word_end(text, whole.end + 1, belongs);
+        parts += 1;
+    }
+    (whole, parts)
 }
 
 /// Some combining marks, such as vowel signs, also count as alphabetic in Unicode.
@@ -223,6 +277,66 @@ mod tests {
         let dictionary = WordList::new(["don't", "l’esprit"]).expect("test entries are valid");
 
         assert!(check_text(&dictionary, "don't l’esprit").next().is_none());
+    }
+
+    #[test]
+    fn accepts_hyphenated_words_that_the_dictionary_has_as_a_whole() {
+        let dictionary = WordList::new([
+            "fazê-lo",
+            "arc-en-ciel",
+            "l’arrière-grand",
+            "COVID-19",
+            "19e-eeuwse",
+            "24-7-winkel",
+        ])
+        .expect("test entries are valid");
+        let text = "fazê-lo, arc-en-ciel; l’arrière-grand COVID-19. 19e-eeuwse (24-7-winkel)";
+
+        assert!(check_text(&dictionary, text).next().is_none());
+    }
+
+    #[test]
+    fn checks_the_parts_of_other_hyphenated_words() {
+        let dictionary =
+            WordList::new(["well", "known", "fazê-lo"]).expect("test entries are valid");
+        let text = "well-known well-knwon known- -well well--known 2-fazê não-fazê-lo";
+
+        let misspellings: Vec<_> = check_text(&dictionary, text)
+            .map(|misspelling| (misspelling.range(), misspelling.word()))
+            .collect();
+
+        assert_eq!(
+            misspellings,
+            [
+                (16..21, "knwon"),
+                (49..54, "fazê"),
+                (55..59, "não"),
+                (60..65, "fazê"),
+                (66..68, "lo")
+            ]
+        );
+    }
+
+    #[test]
+    fn looks_up_a_rejected_hyphenated_word_only_once() {
+        let dictionary = CountingDictionary::new("");
+
+        assert_eq!(check_text(&dictionary, "a-b-c-d").count(), 4);
+        assert_eq!(dictionary.lookups.load(Ordering::Relaxed), 5);
+    }
+
+    #[test]
+    fn checks_only_the_parts_of_very_long_hyphenated_words() {
+        let accepted = CountingDictionary::new("a-b-c-d-e-f-g-h");
+        assert_eq!(check_text(&accepted, "a-b-c-d-e-f-g-h").count(), 0);
+
+        let too_long = CountingDictionary::new("a-b-c-d-e-f-g-h-i");
+        assert_eq!(check_text(&too_long, "a-b-c-d-e-f-g-h-i").count(), 9);
+        assert_eq!(too_long.lookups.load(Ordering::Relaxed), 9);
+
+        let digits = CountingDictionary::new("");
+        assert_eq!(check_text(&digits, "1-2-3-4-5-6-7-8-a").count(), 1);
+        assert_eq!(digits.lookups.load(Ordering::Relaxed), 1);
     }
 
     #[test]
