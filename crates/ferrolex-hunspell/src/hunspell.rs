@@ -91,13 +91,13 @@ pub(crate) struct Hunspell<'d> {
 #[derive(Clone, Debug)]
 pub(crate) enum Finding {
     Number(Vec<char>),
-    /// The case variant that was found, and the parts it consists of. There are
-    /// several parts if it is a compound.
-    Word(Vec<char>, Vec<FoundPart>),
+    /// The parts of the word. There are several if it is a compound.
+    Word(Vec<FoundPart>),
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct FoundPart {
+    /// The case variant that was found.
     pub(crate) text: Vec<char>,
     pub(crate) root: Root,
 }
@@ -134,8 +134,7 @@ impl CompoundPart<'_> {
             part = current.previous;
         }
         parts.reverse();
-        let text = parts.iter().flat_map(|part| &part.text).copied().collect();
-        Finding::Word(text, parts)
+        Finding::Word(parts)
     }
 }
 
@@ -210,7 +209,9 @@ impl<'d> Hunspell<'d> {
 
     fn spell_clean(&self, word: &[char]) -> Checked<bool> {
         if is_number(word) {
-            self.record(|| Finding::Number(word.to_vec()));
+            if !word.is_empty() {
+                self.record(|| Finding::Number(word.to_vec()));
+            }
             return Ok(true);
         }
         if let Some(root) = self.find_stem(word, None, WordContext::SimpleWord)? {
@@ -273,7 +274,7 @@ impl<'d> Hunspell<'d> {
         if is_accepted {
             self.record(|| {
                 let text = word.to_vec();
-                Finding::Word(text.clone(), vec![FoundPart { text, root }])
+                Finding::Word(vec![FoundPart { text, root }])
             });
         }
         is_accepted
@@ -673,8 +674,7 @@ impl<'d> Hunspell<'d> {
         let Some(findings) = &self.findings else {
             return;
         };
-        if let Some(Finding::Word(text, parts)) = findings.borrow_mut().last_mut() {
-            text.splice(0..0, part.iter().copied());
+        if let Some(Finding::Word(parts)) = findings.borrow_mut().last_mut() {
             let root = Root {
                 word: part.to_vec(),
                 flag_set: forms
@@ -737,7 +737,7 @@ impl<'d> Hunspell<'d> {
                             text: word.to_vec(),
                             root: Root::from(root),
                         };
-                        Finding::Word(word.to_vec(), vec![part])
+                        Finding::Word(vec![part])
                     });
                     ControlFlow::Break(SearchEnd::Settled)
                 } else {
@@ -838,7 +838,7 @@ pub(crate) fn find(word: &[char], text: &[char], start: usize) -> Option<usize> 
         .map(|position| start + position)
 }
 
-/// Whether the word consists of digits with single separators between them.
+/// Whether the word consists of nothing but digits with single separators between them.
 fn is_number(word: &[char]) -> bool {
     let mut position = 0;
     while let Some(c) = word.get(position) {

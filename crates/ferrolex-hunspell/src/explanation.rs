@@ -10,7 +10,7 @@ use crate::hunspell::{Finding, FoundPart, Hunspell, Root};
 #[non_exhaustive]
 pub enum Explanation {
     /// The word is correct. There is one piece, unless the word was split, for
-    /// example at a hyphen.
+    /// example at a hyphen. A text without a word, such as `.`, has no pieces.
     Accepted(Vec<AcceptedPiece>),
     /// The word is not correct.
     Rejected(Rejection),
@@ -100,7 +100,7 @@ fn to_string(text: &[char]) -> String {
 fn piece_of(dictionary: &Dictionary, finding: &Finding) -> AcceptedPiece {
     match finding {
         Finding::Number(text) => AcceptedPiece::Number(to_string(text)),
-        Finding::Word(_, parts) => match &parts[..] {
+        Finding::Word(parts) => match &parts[..] {
             [part] => AcceptedPiece::Word(derivation(dictionary, part)),
             parts => AcceptedPiece::Compound(
                 parts
@@ -191,4 +191,38 @@ fn rejection(dictionary: &Dictionary, word: &[char]) -> Rejection {
         return Rejection::NeedsAffix { stem };
     }
     Rejection::NotFound
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::import;
+
+    #[test]
+    fn a_split_word_has_several_pieces() {
+        let affix = b"COMPOUNDMIN 1\nCOMPOUNDRULE 1\nCOMPOUNDRULE DT\n";
+        let dictionary = import(affix, b"3\n1/D\nth/T\nfoo\n").unwrap();
+        let entry = |text: &str| Derivation {
+            word: text.to_owned(),
+            stem: text.to_owned(),
+            affixes: Vec::new(),
+        };
+        assert_eq!(
+            dictionary.explain("foo-12-1th."),
+            Explanation::Accepted(vec![
+                AcceptedPiece::Word(entry("foo")),
+                AcceptedPiece::Number("12".to_owned()),
+                AcceptedPiece::Compound(vec![entry("1"), entry("th")]),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_text_without_a_word_has_no_pieces() {
+        let dictionary = import(b"", b"1\nfoo\n").unwrap();
+        for text in ["", ".", "..."] {
+            assert!(dictionary.contains(text), "{text:?}");
+            assert_eq!(dictionary.explain(text), Explanation::Accepted(Vec::new()));
+        }
+    }
 }

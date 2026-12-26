@@ -20,7 +20,8 @@ assert_eq!(derivation.affixes[0].add, "s");
 
 An accepted word has one piece, unless it was split, for example at a hyphen. A piece is
 a number, a word, or a compound. Words and the parts of compounds name the dictionary
-entry and the affixes that lead from the entry to the word.
+entry and the affixes that lead from the entry to the word. A text without a word, such as
+`.`, is accepted and has no pieces.
 
 A rejected word has one of these reasons:
 
