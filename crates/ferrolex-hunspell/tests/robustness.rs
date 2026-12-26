@@ -209,6 +209,13 @@ fn endless_prefixes() {
         let affix = format!("COMPLEXPREFIXES\n{rules}\n");
         let dictionary = import(affix.as_bytes(), b"1\nx/A\n").expect("the files are valid");
         use_with(&dictionary, word);
+
+        // The same as the last part of a compound, which also makes no correct word.
+        let affix = affix.replace("/A", "/AP")
+            + "COMPOUNDPERMITFLAG P\nCOMPOUNDMIN 1\nCOMPOUNDRULE 1\nCOMPOUNDRULE CA\n";
+        let dictionary = load(&affix, "2\nx/A\ny/C\n");
+        assert!(dictionary.contains("yx"));
+        assert!(!dictionary.contains(&format!("y{word}")));
     }
 }
 
