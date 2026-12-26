@@ -1,92 +1,56 @@
-use crate::{Dictionary, UserDictionary, WordList};
+//! Word lists as a source of suggestions.
 
-/// A list of words that can be suggested.
+/// A dictionary that can list its words, so that similar ones can be suggested.
+///
+/// The simplest implementation passes all of its words on. Large word lists can leave out
+/// most of them with a [`crate::CandidateIndex`].
 pub trait CandidateSource: Send + Sync {
-    /// Visits candidates in deterministic byte-lexicographic order.
-    fn visit_candidates(&self, visitor: &mut dyn FnMut(&str) -> bool);
-
-    /// Returns whether the source stores `word` as an exact suggestion candidate.
+    /// Calls `visitor` with every word that is at most `max_distance` edits away from `word`,
+    /// in any order.
     ///
-    /// The default scans the deterministic candidate stream. Sources with a
-    /// faster exact lookup may override this when presenting a re-cased
-    /// suggestion.
-    fn contains_candidate(&self, word: &str) -> bool {
-        let mut found = false;
-        self.visit_candidates(&mut |candidate| {
-            if candidate == word {
-                found = true;
-                false
-            } else {
-                true
-            }
-        });
-        found
-    }
-
-    /// Visits candidates that may be within the requested query distance.
+    /// An edit inserts, deletes, or replaces a character, or swaps two neighbors. Upper and
+    /// lower case count as equal. For that, [`char::to_lowercase`] converts both words
+    /// character by character, which can make them longer: `İ` becomes two characters.
     ///
-    /// The default preserves compatibility for mutable or custom sources by
-    /// visiting the complete source. Immutable sources should override this
-    /// with a conservative index: omitting a genuinely nearby candidate would
-    /// change suggestion correctness.
-    fn visit_nearby_candidates(
+    /// Other words do no harm, because the caller checks the distance. Words with more than
+    /// 64 lowercase characters are never suggested and can be left out. The same is true for
+    /// all words if `word` is empty or that long. The limit does not depend on the case in
+    /// which a word is suggested, where `ß` can become `SS`.
+    ///
+    /// It is fine to hold a lock during the search: `visitor` does not use the dictionary.
+    fn visit_candidates(
         &self,
-        _query: &[char],
-        _max_edit_distance: usize,
-        _max_word_scalars: usize,
-        visitor: &mut dyn FnMut(&str) -> bool,
-    ) {
-        self.visit_candidates(visitor);
-    }
-
-    /// Returns optional corpus frequency used only as a ranking tiebreaker.
-    fn candidate_frequency(&self, _candidate: &str) -> Option<u64> {
-        None
-    }
+        word: &str,
+        max_distance: usize,
+        visitor: &mut dyn FnMut(Candidate<'_>),
+    );
 }
 
-impl CandidateSource for WordList {
-    fn visit_candidates(&self, visitor: &mut dyn FnMut(&str) -> bool) {
-        for word in self.words() {
-            if !visitor(word) {
-                break;
-            }
+/// A word that can be suggested.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct Candidate<'word> {
+    /// The word as the dictionary spells it.
+    pub word: &'word str,
+    /// How often the word occurs, if that is known. The more frequent one of two equally
+    /// similar words is suggested first.
+    pub frequency: Option<u64>,
+}
+
+impl<'word> Candidate<'word> {
+    /// Creates a candidate without a frequency.
+    #[must_use]
+    pub const fn new(word: &'word str) -> Self {
+        Self {
+            word,
+            frequency: None,
         }
     }
 
-    fn contains_candidate(&self, word: &str) -> bool {
-        self.contains(word)
-    }
-
-    fn visit_nearby_candidates(
-        &self,
-        query: &[char],
-        max_edit_distance: usize,
-        max_word_scalars: usize,
-        visitor: &mut dyn FnMut(&str) -> bool,
-    ) {
-        self.candidate_index(max_word_scalars).visit_nearby(
-            query,
-            max_edit_distance,
-            max_word_scalars,
-            visitor,
-        );
-    }
-}
-
-impl CandidateSource for UserDictionary {
-    fn visit_candidates(&self, visitor: &mut dyn FnMut(&str) -> bool) {
-        // Snapshotting releases the overlay lock before a caller performs
-        // bounded edit-distance work. It also gives this mutable source a
-        // deterministic candidate order for one suggestion request.
-        for word in self.snapshot() {
-            if !visitor(&word) {
-                break;
-            }
-        }
-    }
-
-    fn contains_candidate(&self, word: &str) -> bool {
-        self.contains(word)
+    /// Sets how often the word occurs.
+    #[must_use]
+    pub const fn with_frequency(mut self, frequency: Option<u64>) -> Self {
+        self.frequency = frequency;
+        self
     }
 }

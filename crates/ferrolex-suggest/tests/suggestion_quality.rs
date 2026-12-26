@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ferrolex_core::{CandidateSource, Dictionary};
+use ferrolex_core::{Candidate, CandidateSource, Dictionary};
 use ferrolex_suggest::{SuggestOptions, Suggester};
 
 const CORPUS: &str = include_str!("data/suggestion-quality-corpus.tsv");
@@ -84,7 +84,7 @@ struct QualitySource {
 
 impl Dictionary for QualitySource {
     fn contains(&self, word: &str) -> bool {
-        self.contains_candidate(word)
+        self.candidates.iter().any(|(stored, _)| stored == word)
     }
 
     fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {
@@ -93,19 +93,15 @@ impl Dictionary for QualitySource {
 }
 
 impl CandidateSource for QualitySource {
-    fn visit_candidates(&self, visitor: &mut dyn FnMut(&str) -> bool) {
-        for (candidate, _) in &self.candidates {
-            if !visitor(candidate) {
-                break;
-            }
+    fn visit_candidates(
+        &self,
+        _word: &str,
+        _max_distance: usize,
+        visitor: &mut dyn FnMut(Candidate<'_>),
+    ) {
+        for (word, frequency) in &self.candidates {
+            visitor(Candidate::new(word).with_frequency(*frequency));
         }
-    }
-
-    fn candidate_frequency(&self, candidate: &str) -> Option<u64> {
-        self.candidates
-            .iter()
-            .find_map(|(stored, frequency)| (stored == candidate).then_some(*frequency))
-            .flatten()
     }
 }
 

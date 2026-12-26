@@ -287,13 +287,13 @@ fn report_analysis_finding(
 }
 
 /// Finds suggestions for words that may occur many times.
-struct AnalysisSuggestionEngine<'dictionary, D: ?Sized> {
-    suggester: Suggester<'dictionary, D>,
+struct AnalysisSuggestionEngine<'dictionary> {
+    suggester: Suggester<'dictionary>,
     cache: HashMap<String, Suggestions>,
 }
 
-impl<'dictionary, D: Dictionary + ?Sized> AnalysisSuggestionEngine<'dictionary, D> {
-    fn new(dictionary: &'dictionary D) -> Self {
+impl<'dictionary> AnalysisSuggestionEngine<'dictionary> {
+    fn new(dictionary: &'dictionary dyn Dictionary) -> Self {
         let options = SuggestOptions {
             max_results: Some(3),
             ..SuggestOptions::default()
