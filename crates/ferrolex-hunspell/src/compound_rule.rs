@@ -112,6 +112,10 @@ impl CompoundRule {
         self.elements.len()
     }
 
+    pub(crate) fn flags(&self) -> impl Iterator<Item = Flag> {
+        self.elements.iter().map(|&(flag, _)| flag)
+    }
+
     /// Whether the parts can be the beginning of a word that follows the rule.
     pub(crate) fn may_match(&self, dictionary: &Dictionary, parts: &[PartFlags<'_>]) -> bool {
         self.matches(dictionary, parts, false)

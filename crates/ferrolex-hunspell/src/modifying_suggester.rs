@@ -29,7 +29,6 @@ use crate::hunspell::Hunspell;
 use crate::suggester::SuggesterCache;
 use crate::suggestion::{Suggestion, Suggestions};
 use crate::timeout::Checked;
-use crate::word_beginnings::WordBeginnings;
 use crate::word_case::WordCase;
 
 const MAX_CHAR_DISTANCE: usize = 4;
@@ -169,8 +168,7 @@ impl<'s> ModifyingSuggester<'s> {
         has_good |= rep_result != GradedSuggestions::None;
 
         if !dictionary.directives.map_table.is_empty() {
-            let beginnings = self.cache.and_then(|cache| cache.beginnings(dictionary));
-            self.enumerate_map_replacements(word, beginnings, &mut Vec::new(), 0)?;
+            self.enumerate_map_replacements(word, &mut Vec::new(), 0)?;
         }
         self.try_swapping_chars(word)?;
         self.try_long_swap(word)?;
@@ -239,7 +237,6 @@ impl<'s> ModifyingSuggester<'s> {
     fn enumerate_map_replacements(
         &mut self,
         word: &[char],
-        beginnings: Option<&WordBeginnings>,
         accumulated: &mut Vec<char>,
         offset: usize,
     ) -> Checked<()> {
@@ -263,17 +260,17 @@ impl<'s> ModifyingSuggester<'s> {
                         continue;
                     }
                     accumulated.extend_from_slice(replacement);
-                    if self.might_start_with(accumulated, length, beginnings)? {
+                    if self.might_start_with(accumulated, length)? {
                         let offset = offset + entry.len();
-                        self.enumerate_map_replacements(word, beginnings, accumulated, offset)?;
+                        self.enumerate_map_replacements(word, accumulated, offset)?;
                     }
                     accumulated.truncate(length);
                 }
             }
         }
         accumulated.push(word[offset]);
-        if self.might_start_with(accumulated, length, beginnings)? {
-            self.enumerate_map_replacements(word, beginnings, accumulated, offset + 1)?;
+        if self.might_start_with(accumulated, length)? {
+            self.enumerate_map_replacements(word, accumulated, offset + 1)?;
         }
         accumulated.truncate(length);
         Ok(())
@@ -281,22 +278,24 @@ impl<'s> ModifyingSuggester<'s> {
 
     /// Whether a correct word can start with the text, in which the characters from
     /// `changed_from` on have not been checked yet.
-    fn might_start_with(
-        &self,
-        text: &[char],
-        changed_from: usize,
-        beginnings: Option<&WordBeginnings>,
-    ) -> Checked<bool> {
-        if self
+    fn might_start_with(&self, text: &[char], changed_from: usize) -> Checked<bool> {
+        Ok(!self
             .fragment_checker
             .has_impossible_fragment_around(text, changed_from, text.len())
-        {
-            return Ok(false);
-        }
-        let Some(beginnings) = beginnings else {
-            return Ok(true);
-        };
-        beginnings.might_start_with(self.speller.dictionary, text, self.speller.time_limit)
+            && self.is_possible_beginning(text)?)
+    }
+
+    fn is_possible_beginning(&self, text: &[char]) -> Checked<bool> {
+        let Hunspell {
+            dictionary,
+            time_limit,
+            ..
+        } = self.speller;
+        // Building it takes time, so wait until it is needed.
+        let beginnings = self.cache.and_then(|cache| cache.beginnings(dictionary));
+        beginnings.map_or(Ok(true), |beginnings| {
+            beginnings.might_start_with(dictionary, text, *time_limit)
+        })
     }
 
     fn check_simple_word(&self, part: &[char]) -> Checked<bool> {
@@ -358,10 +357,12 @@ impl<'s> ModifyingSuggester<'s> {
         Ok(())
     }
 
+    /// Tries a candidate with another character at the offset.
     fn try_modified_suggestion(&mut self, offset: usize, candidate: &[char]) -> Checked<()> {
         if !self
             .fragment_checker
             .has_impossible_fragment_around(candidate, offset, offset + 1)
+            && self.is_possible_beginning(&candidate[..=offset])?
         {
             self.try_suggestion(candidate)?;
         }

@@ -14,6 +14,7 @@ pub(crate) struct AffixTrie {
     targets: Vec<u32>,
     affixes: Vec<AffixId>,
     strips: Vec<StripId>,
+    total_text_length: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -52,7 +53,10 @@ impl AffixNode {
 
 impl AffixTrie {
     pub(crate) fn new(entries: &BTreeMap<Vec<char>, Vec<AffixId>>) -> Self {
-        let mut trie = Self::default();
+        let mut trie = Self {
+            total_text_length: entries.keys().map(Vec::len).sum(),
+            ..Self::default()
+        };
         let sorted: Vec<(&[char], &[AffixId])> = entries
             .iter()
             .map(|(text, affixes)| (text.as_slice(), affixes.as_slice()))
@@ -116,6 +120,11 @@ impl AffixTrie {
                 .map(|&target| self.nodes[target as usize].later_special_flags)
                 .fold(node.special_flags, SpecialFlags::union);
         }
+    }
+
+    /// How many characters all affix texts have together.
+    pub(crate) fn total_text_length(&self) -> usize {
+        self.total_text_length
     }
 
     /// The node after reading one more character.
@@ -227,6 +236,7 @@ mod tests {
     #[test]
     fn enumerates_in_order() {
         let trie = AffixTrie::new(&sample());
+        assert_eq!(trie.total_text_length(), 5);
         let mut visited = BTreeMap::new();
         let mut order = Vec::new();
         trie.for_each(|text, affixes| {

@@ -244,3 +244,29 @@ impl<'d> Suggester<'d> {
         Ok(result)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chars::to_chars;
+    use crate::loading::{ImportOptions, load};
+
+    #[test]
+    fn builds_the_index_only_if_it_is_needed() {
+        let affix = "REP 1\nREP x n\nTRY a\n";
+        let dictionary = load(
+            affix.as_bytes(),
+            &["1\nban\n".as_bytes()],
+            ImportOptions::default(),
+        )
+        .unwrap();
+        let cache = SuggesterCache::default();
+        let suggester = Suggester::new(&dictionary).with_cache(&cache);
+        let suggest = |word| suggester.suggest(&to_chars(word), None).words;
+
+        assert_eq!(suggest("bax"), ["ban"]);
+        assert!(cache.beginnings.get().is_none() && cache.entries.get().is_none());
+        assert_eq!(suggest("bn"), ["ban"]);
+        assert!(cache.beginnings.get().is_some());
+    }
+}

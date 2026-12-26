@@ -106,11 +106,9 @@ impl Expectations {
         };
         let dictionary = &self.dictionary;
         let cache = SuggesterCache::default();
-        let ngram_lengths = if dictionary.directives.have_compounds() {
-            2..2
-        } else {
-            2..5
-        };
+        let directives = &dictionary.directives;
+        let has_compounds = directives.compound_rules.is_some() || directives.have_compound_flags();
+        let ngram_lengths = if has_compounds { 2..2 } else { 2..5 };
         let checkers: Vec<NGramFragmentChecker> = ngram_lengths
             .map(|n| NGramFragmentChecker::from_all_simple_words(n, dictionary).unwrap())
             .collect();

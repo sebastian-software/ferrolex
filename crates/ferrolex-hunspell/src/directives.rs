@@ -170,11 +170,6 @@ impl Directives {
             .is_some_and(|language| codes.contains(&language_code(language)))
     }
 
-    /// Whether words can be compounds in any way.
-    pub(crate) fn have_compounds(&self) -> bool {
-        self.compound_rules.is_some() || self.have_compound_flags()
-    }
-
     /// Whether flags say which words can be the first part of a compound.
     pub(crate) fn have_compound_flags(&self) -> bool {
         self.compound_begin.is_some() || self.compound_flag.is_some()

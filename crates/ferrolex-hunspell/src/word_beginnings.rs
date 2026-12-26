@@ -1,9 +1,20 @@
 //! Quick rejection of texts that no word starts with.
 
+use std::collections::BTreeSet;
+use std::convert::Infallible;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use crate::affix_trie::AffixNode;
+use crate::compound_rule::CompoundRule;
 use crate::dictionary::{AffixId, Dictionary};
+use crate::flags::Flag;
 use crate::timeout::{Checked, TimeLimit, spend};
 use crate::word_storage::WordHash;
+
+/// The most characters that all suffixes together can usually have. Korean has 700,000,
+/// and most other languages have less than 50,000.
+const MAX_SUFFIX_CHARS: usize = 2_000_000;
 
 /// Knows how the accepted words can begin, so that the search for corrections can
 /// skip all candidates with an impossible beginning.
@@ -19,14 +30,27 @@ pub(crate) struct WordBeginnings {
     /// The same for the suffixes that can follow another one.
     outer_suffixes: HashFilter,
     max_suffix_length: usize,
+    /// The first characters of the entries that `COMPOUNDRULE` combines with others.
+    compound_starts: BTreeSet<char>,
 }
 
 impl WordBeginnings {
     /// Returns `None` if words can have more parts than a prefix, a dictionary entry,
-    /// and two suffixes.
+    /// and two suffixes, or if the suffixes are so long that building the filter is not
+    /// worth it. For `MAP`, it is, because that can lead to millions of candidates. But if
+    /// there are compounds, the filter lets too many of them pass.
+    ///
+    /// Compounds are only possible with `COMPOUNDRULE`. They start with a dictionary
+    /// entry that has a flag of a rule. Most dictionaries use this for ordinal numbers,
+    /// so few characters are enough to recognize them.
     pub(crate) fn new(dictionary: &Dictionary) -> Option<Self> {
         let directives = &dictionary.directives;
-        if directives.have_compounds() || directives.complex_prefixes {
+        if directives.have_compound_flags() || directives.complex_prefixes {
+            return None;
+        }
+        let has_long_suffixes = dictionary.suffixes.total_text_length() > MAX_SUFFIX_CHARS;
+        let is_essential = !directives.map_table.is_empty() && directives.compound_rules.is_none();
+        if has_long_suffixes && !is_essential {
             return None;
         }
         let mut suffixes = Vec::new();
@@ -51,6 +75,7 @@ impl WordBeginnings {
             suffixes: HashFilter::new(&suffixes),
             outer_suffixes: HashFilter::new(&outer_suffixes),
             max_suffix_length,
+            compound_starts: compound_starts(dictionary),
         })
     }
 
@@ -61,7 +86,11 @@ impl WordBeginnings {
         text: &[char],
         time_limit: Option<&TimeLimit>,
     ) -> Checked<bool> {
-        if self.might_be_stem(text, time_limit)? {
+        if text
+            .first()
+            .is_some_and(|c| self.compound_starts.contains(c))
+            || self.might_be_stem(text, time_limit)?
+        {
             return Ok(true);
         }
         let trie = &dictionary.prefixes;
@@ -132,6 +161,36 @@ impl WordBeginnings {
             (start, hash)
         })
     }
+}
+
+/// The first characters of the entries with a flag that a compound rule uses.
+fn compound_starts(dictionary: &Dictionary) -> BTreeSet<char> {
+    let mut starts = BTreeSet::new();
+    let Some(rules) = &dictionary.directives.compound_rules else {
+        return starts;
+    };
+    let rule_flags: FxHashSet<Flag> = rules.iter().flat_map(CompoundRule::flags).collect();
+    // Many entries can share a large set of flags.
+    let mut known_sets = FxHashMap::default();
+    let mut forms_compounds = |flag_set| {
+        *known_sets.entry(flag_set).or_insert_with(|| {
+            let mut flags = dictionary.flag_lookup.flags(flag_set).iter();
+            flags.any(|flag| rule_flags.contains(flag))
+        })
+    };
+    let Ok(()) = dictionary
+        .words
+        .process_words(1, usize::MAX, false, |entry| {
+            if entry
+                .forms
+                .iter()
+                .any(|form| forms_compounds(form.flag_set))
+            {
+                starts.insert(entry.root[0]);
+            }
+            Ok::<_, Infallible>(())
+        });
+    starts
 }
 
 /// A set of hashes that may contain more than was added (a Bloom filter).
@@ -251,7 +310,40 @@ mod tests {
     }
 
     #[test]
-    fn does_not_support_compounds() {
+    fn knows_the_compounds_of_rules() {
+        let affix = "COMPOUNDMIN 1\nCOMPOUNDRULE 1\nCOMPOUNDRULE D*T\n";
+        let (dictionary, beginnings) = beginnings(affix, "1/D\n2/D\nth/T\nfoo/X\n");
+        let beginnings = beginnings.unwrap();
+        let might_start_with = |text: &str| {
+            let text: Vec<char> = text.chars().collect();
+            beginnings
+                .might_start_with(&dictionary, &text, None)
+                .unwrap()
+        };
+        assert!(might_start_with("211t"));
+        assert!(might_start_with("fo"));
+        assert!(!might_start_with("fth"));
+    }
+
+    #[test]
+    fn does_not_support_too_many_long_suffixes() {
+        let suffixes = |count: usize| {
+            let rules: Vec<String> = (0..count)
+                .map(|number| format!("SFX S 0 {number:04}q ."))
+                .collect();
+            let (long, rules) = ("v".repeat(200), rules.join("\n"));
+            format!("ICONV 1\nICONV q {long}\nSFX S Y {count}\n{rules}\n")
+        };
+        assert!(beginnings(&suffixes(9_000), "ab/S\n").1.is_some());
+        assert!(beginnings(&suffixes(10_000), "ab/S\n").1.is_none());
+        let with_map = format!("{}MAP 1\nMAP ae\n", suffixes(10_000));
+        assert!(beginnings(&with_map, "ab/S\n").1.is_some());
+        let with_compounds = format!("{with_map}COMPOUNDRULE 1\nCOMPOUNDRULE CD\n");
+        assert!(beginnings(&with_compounds, "ab/S\n").1.is_none());
+    }
+
+    #[test]
+    fn does_not_support_compounds_with_flags() {
         assert!(beginnings("COMPOUNDFLAG C\n", "ab/C\n").1.is_none());
     }
 }
