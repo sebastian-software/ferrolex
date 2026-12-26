@@ -91,24 +91,20 @@ impl<'w> TrigramScorer<'w> {
             let other: Vec<char> = other.collect();
             return ngram_score(N, self.word, &other, false);
         };
-        let mut score = 0;
-        // For each length the first positions of the substrings already counted.
-        let mut counted = [0_u128; N];
-        // The end positions of the substrings that end at the current character.
+        // The positions where the substrings of each length end that both words have.
+        let mut common = [0_u128; N];
+        // The same for the substrings that end at the current character.
         let mut ends = [0_u128; N];
         for c in other {
             let positions = table[find_slot(table, c)].1;
             ends[2] = ends[1] << 1 & positions;
             ends[1] = ends[0] << 1 & positions;
             ends[0] = positions;
-            for (ends, counted) in ends.iter().zip(&mut counted) {
-                let first = ends & ends.wrapping_neg();
-                if *counted & first == 0 {
-                    *counted |= first;
-                    score += ends.count_ones();
-                }
+            for (common, ends) in common.iter_mut().zip(ends) {
+                *common |= ends;
             }
         }
+        let score: u32 = common.iter().map(|common| common.count_ones()).sum();
         score.cast_signed()
     }
 }
