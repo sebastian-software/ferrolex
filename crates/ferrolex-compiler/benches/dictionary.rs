@@ -1,4 +1,8 @@
-use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
+//! Speed of compiled dictionaries compared with plain word lists.
+
+use std::hint::black_box;
+
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use ferrolex_compiler::{CompiledDictionary, compile_words};
 use ferrolex_core::{Dictionary, Normalization, WordList};
 use fst::{Set, SetBuilder};

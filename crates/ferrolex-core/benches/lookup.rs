@@ -1,4 +1,8 @@
-use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
+//! Speed of lookups in word lists.
+
+use std::hint::black_box;
+
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use ferrolex_core::{Dictionary, WordList};
 
 fn lookup(c: &mut Criterion) {
