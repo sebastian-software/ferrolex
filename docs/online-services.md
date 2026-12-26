@@ -44,9 +44,8 @@ operating system and processor with their versions; on Linux, also the distribut
 kernel version. In a project, it contains a hash of the repository address from Git or
 `package.json`. Reports never contain checked text, words, suggestions, file names, or paths.
 
-The dialog shows how long the data is kept. The
-[privacy notice](https://sebastian-software.com/privacy#tool-usage-reports) has the
-details, and `ferrolex telemetry preview` shows the exact content.
+The dialog shows how long the data is kept. The [privacy notice](privacy.md) has the details, and
+`ferrolex telemetry preview` shows the exact content.
 
 ## CI
 
