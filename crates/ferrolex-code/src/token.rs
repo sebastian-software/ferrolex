@@ -100,7 +100,8 @@ pub(crate) fn raw_tokens(line: Line<'_>) -> impl Iterator<Item = RawToken<'_>> {
     })
 }
 
-pub(crate) fn classify(token: &str) -> TokenClass {
+/// Classifies a token. Whether it is an identifier depends on how it is split.
+pub(crate) fn classify(token: &str, split: IdentifierSplitConfig) -> TokenClass {
     if token.contains("://") || token.starts_with("www.") {
         TokenClass::Url
     } else if is_email(token) {
@@ -119,10 +120,7 @@ pub(crate) fn classify(token: &str) -> TokenClass {
         TokenClass::GeneratedToken
     } else if token.chars().all(char::is_numeric) {
         TokenClass::Number
-    } else if segments(token, IdentifierSplitConfig::default())
-        .nth(1)
-        .is_some()
-    {
+    } else if segments(token, split).nth(1).is_some() {
         TokenClass::Identifier
     } else if token
         .chars()
