@@ -11,7 +11,7 @@ use ferralk::ferralk_glob::PatternError;
 use ferrolex_code::{IgnorePatternError, ProjectConfigError};
 use ferrolex_compiler::{CompileError, FrequencyListError, LoadError};
 use ferrolex_core::{UserWordError, WordListError};
-use ferrolex_dictionaries::{FetchError, ManifestError};
+use ferrolex_dictionaries::CacheError;
 use ferrolex_hunspell::ImportError;
 
 /// The messages do not contain the cause, see [`CliError::report`].
@@ -66,10 +66,13 @@ pub(crate) enum CliError {
         path: PathBuf,
         source: IgnorePatternError,
     },
-    #[error("invalid entry in the dictionary catalog")]
-    Catalog(#[source] ManifestError),
-    #[error("could not install the dictionary")]
-    Install(#[source] FetchError),
+    /// The text says why and what else the user can do.
+    #[error("could not download the dictionary: {0}")]
+    Download(String),
+    #[error("could not unpack the dictionary")]
+    Unpack(#[source] io::Error),
+    #[error("could not use the dictionary cache")]
+    Cache(#[source] CacheError),
     /// Its message already contains the cause.
     #[error("{0}")]
     Telemetry(TelemetryCommandError),

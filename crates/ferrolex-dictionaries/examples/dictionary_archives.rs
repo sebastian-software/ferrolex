@@ -24,8 +24,8 @@ use std::thread;
 use std::time::Duration;
 
 use ferrolex_dictionaries::{
-    DictionaryInstaller, FetchError, Fetcher, InstalledDictionary, LIBREOFFICE_CATALOG,
-    LIBREOFFICE_REVISION, LibreOfficeDictionary, find_locale,
+    DictionaryCache, InstalledDictionary, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION,
+    LibreOfficeDictionary, find_locale,
 };
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
@@ -79,7 +79,7 @@ fn main() -> Result<()> {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match arguments.as_slice() {
         ["list"] => {
-            for dictionary in LIBREOFFICE_CATALOG {
+            for &dictionary in LIBREOFFICE_CATALOG {
                 for file in files(dictionary) {
                     let File {
                         sha256, bytes, url, ..
@@ -114,7 +114,13 @@ fn dictionaries(locales: &[&str]) -> Result<Vec<LibreOfficeDictionary>> {
 
 /// Downloads the original files into `<directory>/<locale>`.
 fn fetch(source: LibreOfficeDictionary, directory: &Path) -> Result<InstalledDictionary> {
-    Ok(DictionaryInstaller::new(Downloader).install(&source.manifest()?, directory)?)
+    let cache = DictionaryCache::new(directory);
+    if let Some(installed) = cache.find(source)? {
+        return Ok(installed);
+    }
+    let aff = download(&source.aff_url())?;
+    let dic = download(&source.dic_url())?;
+    Ok(cache.store(source, &aff, &dic)?)
 }
 
 /// A file on the download server.
@@ -152,7 +158,7 @@ fn build(directory: &Path, names: &[&str]) -> Result<()> {
     fs::create_dir_all(directory)?;
     let mut unknown = names.to_vec();
     let mut outdated = Vec::new();
-    for dictionary in LIBREOFFICE_CATALOG {
+    for &dictionary in LIBREOFFICE_CATALOG {
         let files = files(dictionary);
         let is_wanted = |file: &File| names.is_empty() || names.contains(&file.name.as_str());
         // The ZIP archive names the addresses of the sources. New sources need a new one.
@@ -192,7 +198,7 @@ fn build(directory: &Path, names: &[&str]) -> Result<()> {
 
 fn update(directory: &Path) -> Result<()> {
     let mut entries = String::new();
-    let mut sources = LIBREOFFICE_CATALOG;
+    let mut sources = LIBREOFFICE_CATALOG.to_vec();
     sources.sort_by_key(|source| source.locale());
     for source in sources {
         let archive = pack(source, directory)?;
@@ -219,25 +225,21 @@ fn update(directory: &Path) -> Result<()> {
 }
 
 /// Packs a dictionary. All files are in a folder with the name of the locale. Unpacked into
-/// a cache, they are where `DictionaryInstaller` puts them.
+/// a cache, they are where `DictionaryCache` looks for them.
 fn pack(source: LibreOfficeDictionary, directory: &Path) -> Result<Vec<u8>> {
     let locale = source.locale();
-    let manifest = source.manifest()?;
     let installed = fetch(source, &directory.join("files"))?;
 
     let mut files = vec![
         (
-            manifest.aff().name().to_owned(),
+            source.aff_file_name().to_owned(),
             fs::read(installed.aff_path())?,
         ),
         (
-            manifest.dic().name().to_owned(),
+            source.dic_file_name().to_owned(),
             fs::read(installed.dic_path())?,
         ),
-        (
-            "README.txt".to_owned(),
-            readme(source, &manifest).into_bytes(),
-        ),
+        ("README.txt".to_owned(), readme(source).into_bytes()),
     ];
     let mut notices = vec![source.license_notice_url()];
     notices.extend(values(MORE_NOTICES, locale).into_iter().flatten().map(|path| {
@@ -276,17 +278,14 @@ fn pack(source: LibreOfficeDictionary, directory: &Path) -> Result<Vec<u8>> {
     Ok(archive)
 }
 
-fn readme(
-    source: LibreOfficeDictionary,
-    manifest: &ferrolex_dictionaries::VerifiedDictionary,
-) -> String {
+fn readme(source: LibreOfficeDictionary) -> String {
     let locale = source.locale();
     let mut text = format!(
         "Spelling dictionary {locale}\n\n\
          {} and {} are exact copies of these files from the\n\
          dictionary collection of LibreOffice:\n\n  {}\n  {}\n\n",
-        manifest.aff().name(),
-        manifest.dic().name(),
+        source.aff_file_name(),
+        source.dic_file_name(),
         source.aff_url(),
         source.dic_url(),
     );
@@ -353,14 +352,6 @@ fn values<T: Copy>(table: &[(&str, T)], locale: &str) -> Option<T> {
     table
         .iter()
         .find_map(|&(key, value)| (key == locale).then_some(value))
-}
-
-struct Downloader;
-
-impl Fetcher for Downloader {
-    fn fetch(&self, url: &str) -> std::result::Result<Vec<u8>, FetchError> {
-        download(url).map_err(|error| FetchError::Transport(error.to_string()))
-    }
 }
 
 /// Downloads a file. GitHub sometimes answers with an error although the file exists.

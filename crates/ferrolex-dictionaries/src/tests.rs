@@ -1,21 +1,38 @@
-use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
+use std::sync::Barrier;
+use std::thread;
 use std::time::{Duration, SystemTime};
 
-use crate::cache_file::{STALE_TEMPORARY_FILE_AGE, atomic_write_new_with_hard_link};
-use crate::fetch::{DEFAULT_MAX_FILE_BYTES, enforce_response_limit};
-use crate::manifest::sha256;
+use tempfile::TempDir;
+
+use crate::cache::hex_sha256;
+use crate::cache_file::{STALE_TEMPORARY_FILE_AGE, write_new_with_link};
 use crate::{
-    DictionaryInstaller, FetchError, Fetcher, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION,
-    LibreOfficeDictionary, ManifestError, VerifiedDictionary, VerifiedFile, find_locale,
+    CacheError, DictionaryCache, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, LibreOfficeDictionary,
+    MAX_FILE_BYTES, find_locale,
 };
 
-const SHA256_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-static NEXT_CACHE: AtomicUsize = AtomicUsize::new(0);
+/// The SHA-256 digests of `aff` and `dic`.
+const AFF_SHA256: &str = "543b4bb6a59be2120f339bc9963f7a5917a919a90c1d47a5a72fdaa88cb71bb2";
+const DIC_SHA256: &str = "f6f8057c7a9964f94fdd4a62ba70ff351ecb7411952760f549d8897b9c4fb201";
+
+/// An entry of the catalog with other files.
+fn dictionary() -> LibreOfficeDictionary {
+    let mut dictionary = find_locale("en_US").expect("English exists");
+    dictionary.aff_sha256 = AFF_SHA256;
+    dictionary.dic_sha256 = DIC_SHA256;
+    dictionary
+}
+
+fn is_sha256(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
 
 #[test]
 fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
@@ -31,18 +48,10 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
         assert!(dictionary.dic_url().starts_with("https://"));
         assert!(dictionary.license_notice_url().starts_with("https://"));
         assert_ne!(dictionary.license_spdx_expression(), "");
-        assert_ne!(dictionary.license_label(), "");
-        let manifest = dictionary.manifest().expect("catalog digest is valid");
-        assert_eq!(manifest.locale(), locale);
-        assert_eq!(manifest.revision(), LIBREOFFICE_REVISION);
-        assert_eq!(
-            manifest.license_spdx_expression(),
-            dictionary.license_spdx_expression()
-        );
-        assert_eq!(manifest.aff().sha256_hex().len(), 64);
-        assert_eq!(manifest.dic().sha256_hex().len(), 64);
+        assert!(is_sha256(dictionary.aff_sha256()));
+        assert!(is_sha256(dictionary.dic_sha256()));
         let archive = dictionary.archive();
-        assert_eq!(archive.sha256().len(), 64);
+        assert!(is_sha256(archive.sha256()));
         assert!(archive.bytes() > 0);
         assert_eq!(
             archive.url(),
@@ -53,7 +62,7 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
         );
         for source in dictionary.sources() {
             assert!(source.origin().starts_with("https://"));
-            assert_eq!(source.sha256().len(), 64);
+            assert!(is_sha256(source.sha256()));
             assert!(source.bytes() > 0);
             assert_eq!(
                 source.url(),
@@ -71,18 +80,12 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
     assert!(find_locale("en_GB").is_none());
     // Its license asks for source files, and nobody offers them any more.
     assert!(find_locale("sv_SE").is_none());
-    assert!(
-        find_locale("de_DE")
-            .expect("German exists")
-            .aff_url()
-            .ends_with("/de/de_DE_frami.aff")
-    );
-    assert!(
-        find_locale("fr_FR")
-            .expect("French exists")
-            .dic_url()
-            .ends_with("/fr_FR/dictionaries/fr.dic")
-    );
+    let german = find_locale("de_DE").expect("German exists");
+    assert!(german.aff_url().ends_with("/de/de_DE_frami.aff"));
+    assert_eq!(german.aff_file_name(), "de_DE_frami.aff");
+    let french = find_locale("fr_FR").expect("French exists");
+    assert!(french.dic_url().ends_with("/fr_FR/dictionaries/fr.dic"));
+    assert_eq!(french.dic_file_name(), "fr.dic");
     let tolerant: Vec<_> = LIBREOFFICE_CATALOG
         .iter()
         .filter(|dictionary| dictionary.requires_tolerant_import())
@@ -131,404 +134,237 @@ fn catalog_exposes_reviewed_spdx_expressions_for_each_locale() {
 }
 
 #[test]
-fn source_catalog_exposes_reviewed_digests_without_caller_input() {
-    let source = find_locale("en_US").expect("English exists");
-    let manifest = source
-        .manifest()
-        .expect("catalog creates a verified manifest");
-    assert_eq!(manifest.locale(), "en_US");
-    assert_eq!(manifest.revision(), LIBREOFFICE_REVISION);
-    assert_eq!(
-        manifest.aff().sha256_hex(),
-        "e746c882dd6f303c2c46e7452804b9201115a6942cfeb15f18f8edf774d2e24e"
-    );
-    assert!(matches!(
-        source.verify("not-a-digest", SHA256_ABC),
-        Err(ManifestError::InvalidSha256(_))
-    ));
-}
+fn stored_dictionaries_are_found() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let cache = DictionaryCache::new(directory.path().join("cache"));
+    assert_eq!(cache.find(dictionary()).expect("no error"), None);
 
-#[test]
-fn installer_verifies_then_atomically_writes_only_checked_bytes() {
-    let manifest = manifest();
-    let fetcher = FixtureFetcher::from([
-        (manifest.aff().url().to_owned(), Ok(b"abc".to_vec())),
-        (manifest.dic().url().to_owned(), Ok(b"abc".to_vec())),
-    ]);
-    let cache = Cache::new();
-
-    let installed = DictionaryInstaller::new(fetcher)
-        .install(&manifest, cache.path())
-        .expect("checked fixture bytes install");
-
-    assert_eq!(fs::read(installed.aff_path()).expect("aff exists"), b"abc");
-    assert_eq!(fs::read(installed.dic_path()).expect("dic exists"), b"abc");
-    assert_eq!(installed.aff_path(), cache.path().join("en_US/sample.aff"));
-}
-
-#[test]
-fn unsupported_hard_links_fall_back_to_verified_rename_and_sweep_stale_temps() {
-    let cache = Cache::new();
-    let directory = cache.path().join("en_US");
-    fs::create_dir_all(&directory).expect("cache directory is writable");
-    let destination = directory.join("sample.aff");
-    let stale_temporary = directory.join(".sample.aff.tmp-41-0");
-    let fresh_temporary = directory.join(".sample.aff.tmp-42-0");
-    fs::write(&stale_temporary, b"stale").expect("stale fixture is writable");
-    fs::write(&fresh_temporary, b"active").expect("active fixture is writable");
-    let stale_time = SystemTime::now()
-        .checked_sub(STALE_TEMPORARY_FILE_AGE + Duration::from_secs(1))
-        .expect("fixture timestamp remains representable");
-    fs::File::options()
-        .write(true)
-        .open(&stale_temporary)
-        .expect("stale fixture opens")
-        .set_times(fs::FileTimes::new().set_modified(stale_time))
-        .expect("stale fixture timestamp is writable");
-    let bytes = b"abc";
-
-    atomic_write_new_with_hard_link(&destination, bytes, sha256(bytes), |_, _| {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "fixture filesystem has no hard links",
-        ))
-    })
-    .expect("verified rename fallback installs the cache entry");
+    let stored = cache
+        .store(dictionary(), b"aff", b"dic")
+        .expect("the files are the right ones");
+    let folder = directory.path().join("cache/en_US");
+    assert_eq!(stored.aff_path(), folder.join("en_US.aff"));
+    assert_eq!(stored.dic_path(), folder.join("en_US.dic"));
+    assert_eq!(fs::read(stored.aff_path()).expect("it exists"), b"aff");
+    assert_eq!(fs::read(stored.dic_path()).expect("it exists"), b"dic");
+    assert_eq!(names(&folder), ["en_US.aff", "en_US.dic"]);
 
     assert_eq!(
-        fs::read(destination).expect("fallback output is readable"),
-        bytes
+        cache.find(dictionary()).expect("no error"),
+        Some(stored.clone())
     );
-    assert!(!stale_temporary.exists());
-    assert!(fresh_temporary.exists());
-    assert!(directory.join(".sample.aff.install-lock").exists());
+    let again = cache.store(dictionary(), b"aff", b"dic");
+    assert_eq!(again.expect("the files are the same"), stored);
+
+    fs::remove_file(stored.aff_path()).expect("it exists");
+    assert_eq!(cache.find(dictionary()).expect("no error"), None);
 }
 
 #[test]
-fn rename_fallback_preserves_a_conflicting_cache_entry() {
-    let cache = Cache::new();
-    let directory = cache.path().join("en_US");
-    fs::create_dir_all(&directory).expect("cache directory is writable");
-    let destination = directory.join("sample.aff");
-    fs::write(&destination, b"different").expect("conflicting fixture is writable");
-    let bytes = b"abc";
-
-    let error = atomic_write_new_with_hard_link(&destination, bytes, sha256(bytes), |_, _| {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "fixture filesystem has no hard links",
-        ))
-    })
-    .expect_err("rename fallback refuses a conflicting cache entry");
-
-    assert!(matches!(error, FetchError::CacheConflict(path) if path == destination));
-    assert_eq!(
-        fs::read(&destination).expect("conflicting bytes remain readable"),
-        b"different"
-    );
-    assert!(directory.join(".sample.aff.install-lock").exists());
+fn files_that_differ_from_the_catalog_are_not_stored() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let cache = DictionaryCache::new(directory.path());
+    for (aff, dic, wrong) in [("aff", "other", "en_US.dic"), ("other", "dic", "en_US.aff")] {
+        let error = cache
+            .store(dictionary(), aff.as_bytes(), dic.as_bytes())
+            .expect_err("a file is wrong");
+        assert!(matches!(
+            error,
+            CacheError::WrongContents { file_name, ref actual, .. }
+                if file_name == wrong && *actual == hex_sha256(b"other")
+        ));
+    }
+    assert_eq!(names(directory.path()), [""; 0]);
 }
 
 #[test]
-fn failed_digest_never_creates_a_target_file() {
-    let manifest = manifest();
-    let fetcher = FixtureFetcher::from([(
-        manifest.aff().url().to_owned(),
-        Ok(b"not-the-expected-bytes".to_vec()),
-    )]);
-    let cache = Cache::new();
+fn other_files_in_the_cache_are_never_replaced() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let cache = DictionaryCache::new(directory.path());
+    let path = directory.path().join("en_US/en_US.dic");
+    fs::create_dir(directory.path().join("en_US")).expect("the directory is new");
+    fs::write(&path, "my own words").expect("the file is written");
 
-    let error = DictionaryInstaller::new(fetcher)
-        .install(&manifest, cache.path())
-        .expect_err("mismatched bytes are rejected");
+    let is_conflict =
+        |error| matches!(error, CacheError::Conflict { path: other } if other == path);
+    let stored = cache.store(dictionary(), b"aff", b"dic");
+    assert!(is_conflict(stored.expect_err("the path is taken")));
+    // Nobody should have to download the files to learn that.
+    let found = cache.find(dictionary());
+    assert!(is_conflict(found.expect_err("it is another file")));
+    assert_eq!(fs::read(&path).expect("it still exists"), b"my own words");
+    assert_eq!(names(&directory.path().join("en_US")), ["en_US.dic"]);
 
-    assert!(matches!(error, FetchError::ChecksumMismatch { .. }));
-    assert!(!cache.path().join("en_US/sample.aff").exists());
+    let file = fs::File::create(&path).expect("the file is writable");
+    file.set_len(MAX_FILE_BYTES + 1).expect("it can grow");
+    let found = cache.find(dictionary());
+    assert!(is_conflict(found.expect_err("it is too large")));
 }
 
+#[cfg(unix)]
 #[test]
-fn cache_root_is_caller_controlled_and_conflicts_are_not_overwritten() {
-    let manifest = manifest();
-    let fetcher = FixtureFetcher::from([(manifest.aff().url().to_owned(), Ok(b"abc".to_vec()))]);
-    let cache = Cache::new();
-    let directory = cache.path().join("en_US");
-    fs::create_dir_all(&directory).expect("cache directory is writable");
-    fs::write(directory.join("sample.aff"), b"different").expect("conflict can be prepared");
+fn links_and_pipes_in_the_cache_are_not_used() {
+    use std::os::unix::fs::symlink;
+    use std::process::Command;
 
-    let error = DictionaryInstaller::new(fetcher)
-        .install(&manifest, cache.path())
-        .expect_err("existing different bytes are preserved");
-
-    assert!(matches!(error, FetchError::CacheConflict(_)));
-    assert_eq!(
-        fs::read(directory.join("sample.aff")).expect("conflict remains"),
-        b"different"
-    );
-}
-
-#[test]
-fn concurrent_cache_creation_returns_conflict_without_replacing_bytes() {
-    let manifest = manifest();
-    let cache = Cache::new();
-    let directory = cache.path().join("en_US");
-    let destination = directory.join("sample.aff");
-
-    let error = DictionaryInstaller::new(RacingFetcher {
-        destination: destination.clone(),
-        competing_bytes: b"different".to_vec(),
-    })
-    .install(&manifest, cache.path())
-    .expect_err("a file created after the cache check is not overwritten");
-
-    assert!(matches!(error, FetchError::CacheConflict(path) if path == destination));
-    assert_eq!(
-        fs::read(destination).expect("concurrent cache bytes remain"),
-        b"different"
-    );
-}
-
-#[test]
-fn concurrent_cache_creation_accepts_identical_verified_bytes() {
-    let manifest = manifest();
-    let cache = Cache::new();
-    let directory = cache.path().join("en_US");
-    let destination = directory.join("sample.aff");
-
-    let installed = DictionaryInstaller::new(RacingFetcher {
-        destination: destination.clone(),
-        competing_bytes: b"abc".to_vec(),
-    })
-    .install(&manifest, cache.path())
-    .expect("an identical concurrent cache entry is reusable");
-
-    assert_eq!(installed.aff_path(), destination);
-    assert_eq!(
-        fs::read(installed.aff_path()).expect("verified concurrent bytes remain"),
-        b"abc"
-    );
-    assert_eq!(
-        fs::read(installed.dic_path()).expect("second cache file is installed"),
-        b"abc"
-    );
-    let mut cached_names = fs::read_dir(directory)
-        .expect("cache directory is readable")
-        .map(|entry| {
-            entry
-                .expect("cache entry is readable")
-                .file_name()
-                .into_string()
-                .expect("fixture names are UTF-8")
-        })
-        .collect::<Vec<_>>();
-    cached_names.sort();
-    assert_eq!(cached_names, ["sample.aff", "sample.dic"]);
-}
-
-#[test]
-fn verified_cache_entries_are_reused_without_a_fetch() {
-    let manifest = manifest();
-    let cache = Cache::new();
-    let directory = cache.path().join("en_US");
-    fs::create_dir_all(&directory).expect("cache directory is writable");
-    fs::write(directory.join("sample.aff"), b"abc").expect("aff cache can be prepared");
-    fs::write(directory.join("sample.dic"), b"abc").expect("dic cache can be prepared");
-
-    let installed = DictionaryInstaller::new(FixtureFetcher::from([]))
-        .install(&manifest, cache.path())
-        .expect("verified cache needs no network response");
-
-    assert_eq!(installed.aff_path(), directory.join("sample.aff"));
-    assert_eq!(installed.dic_path(), directory.join("sample.dic"));
-}
-
-#[test]
-fn manifest_rejects_path_escapes_and_non_https_sources() {
-    assert!(matches!(
-        VerifiedFile::new("../escape", "https://example.test/file", SHA256_ABC),
-        Err(ManifestError::UnsafeFileName(_))
-    ));
-    assert!(matches!(
-        VerifiedFile::new("file.aff", "http://example.test/file", SHA256_ABC),
-        Err(ManifestError::InsecureUrl)
-    ));
-    let file = VerifiedFile::new("file.aff", "https://example.test/file", SHA256_ABC)
-        .expect("file is valid");
-    assert!(matches!(
-        VerifiedDictionary::new(
-            "../en_US",
-            "revision",
-            "GPL-2.0-only",
-            "notice",
-            "https://example.test/license",
-            file.clone(),
-            file.clone(),
-        ),
-        Err(ManifestError::UnsafeLocale(_))
-    ));
-    assert!(matches!(
-        VerifiedDictionary::new(
-            "en_US",
-            "revision",
-            " ",
-            "notice",
-            "https://example.test/license",
-            file.clone(),
-            file,
-        ),
-        Err(ManifestError::MissingLicenseExpression)
-    ));
-}
-
-#[test]
-fn caller_file_limit_is_checked_before_writing() {
-    let manifest = manifest();
-    let fetcher = FixtureFetcher::from([(manifest.aff().url().to_owned(), Ok(b"abc".to_vec()))]);
-    let cache = Cache::new();
-
-    let error = DictionaryInstaller::new(fetcher)
-        .with_maximum_file_bytes(2)
-        .install(&manifest, cache.path())
-        .expect_err("response above policy is rejected");
-
-    assert!(matches!(error, FetchError::FileTooLarge { limit: 2, .. }));
-    assert!(!cache.path().join("en_US/sample.aff").exists());
-}
-
-#[test]
-fn installer_threads_raised_and_lowered_limits_into_the_fetcher() {
-    let manifest = manifest();
-    let fetcher = LimitRecordingFetcher {
-        requested_limit: Cell::new(None),
+    let directory = TempDir::new().expect("a temporary directory");
+    let outside = directory.path().join("outside");
+    fs::create_dir(&outside).expect("the directory is new");
+    let root = directory.path().join("cache");
+    let cache = DictionaryCache::new(&root);
+    let assert_refused = |path: &Path| {
+        for result in [
+            cache.find(dictionary()).map(|_| ()),
+            cache.store(dictionary(), b"aff", b"dic").map(|_| ()),
+        ] {
+            let error = result.expect_err("the path is not usable");
+            assert!(
+                matches!(error, CacheError::WrongKind { path: ref other, .. } if other == path),
+                "{error}"
+            );
+        }
     };
-    let raised_limit = DEFAULT_MAX_FILE_BYTES * 4;
-    let installer = DictionaryInstaller::new(fetcher).with_maximum_file_bytes(raised_limit);
-    let cache = Cache::new();
 
-    installer
-        .install(&manifest, cache.path())
-        .expect("the raised caller limit reaches both fixture fetches");
-    assert_eq!(installer.fetcher.requested_limit.get(), Some(raised_limit));
+    fs::create_dir(&root).expect("the directory is new");
+    let locale = root.join("en_US");
+    symlink(&outside, &locale).expect("links are supported");
+    assert_refused(&locale);
+    assert_eq!(names(&outside), [""; 0]);
 
-    let fetcher = LimitRecordingFetcher {
-        requested_limit: Cell::new(None),
-    };
-    let installer = DictionaryInstaller::new(fetcher).with_maximum_file_bytes(2);
-    let cache = Cache::new();
-    let error = installer
-        .install(&manifest, cache.path())
-        .expect_err("the lowered caller limit rejects the fixture response");
+    fs::remove_file(&locale).expect("the link exists");
+    fs::create_dir(&locale).expect("the directory is new");
+    let aff = locale.join("en_US.aff");
+    symlink(outside.join("missing"), &aff).expect("links are supported");
+    assert_refused(&aff);
+
+    fs::remove_file(&aff).expect("the link exists");
+    let made = Command::new("mkfifo").arg(&aff).status();
+    assert!(made.expect("the program exists").success());
+    assert_refused(&aff);
+}
+
+#[test]
+fn problems_of_the_file_system_name_the_path() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let root = directory.path().join("file");
+    fs::write(&root, "").expect("the file is written");
+    let error = DictionaryCache::new(&root)
+        .store(dictionary(), b"aff", b"dic")
+        .expect_err("the cache is a file");
+    // Windows only notices it when it creates the directory.
     assert!(matches!(
         error,
-        FetchError::FileTooLarge {
-            limit: 2,
-            actual: 3,
-            ..
-        }
+        CacheError::Read { path, .. } | CacheError::Write { path, .. } if path == root.join("en_US")
     ));
-    assert_eq!(installer.fetcher.requested_limit.get(), Some(2));
+
+    let path = directory.path().join("en_US/en_US.aff");
+    fs::create_dir_all(&path).expect("the directory is new");
+    let error = DictionaryCache::new(directory.path())
+        .find(dictionary())
+        .expect_err("the affix file is a directory");
+    assert!(matches!(error, CacheError::WrongKind { path: other, .. } if other == path));
 }
 
-fn manifest() -> VerifiedDictionary {
-    let aff = VerifiedFile::new("sample.aff", "https://example.test/sample.aff", SHA256_ABC)
-        .expect("fixture aff is valid");
-    let dic = VerifiedFile::new("sample.dic", "https://example.test/sample.dic", SHA256_ABC)
-        .expect("fixture dic is valid");
-    VerifiedDictionary::new(
-        "en_US",
-        "fixture-revision",
-        "GPL-2.0-only",
-        "fixture license",
-        "https://example.test/license",
-        aff,
-        dic,
-    )
-    .expect("fixture manifest is valid")
-}
-
-#[derive(Debug)]
-struct FixtureFetcher {
-    responses: BTreeMap<String, Result<Vec<u8>, String>>,
-}
-
-impl FixtureFetcher {
-    fn from(items: impl IntoIterator<Item = (String, Result<Vec<u8>, String>)>) -> Self {
-        Self {
-            responses: items.into_iter().collect(),
+#[test]
+fn several_programs_can_store_the_same_dictionary() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let cache = DictionaryCache::new(directory.path());
+    let barrier = Barrier::new(8);
+    thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                barrier.wait();
+                cache
+                    .store(dictionary(), b"aff", b"dic")
+                    .expect("all of them have the same files");
+            });
         }
-    }
+    });
+    let names = names(&directory.path().join("en_US"));
+    assert_eq!(names, ["en_US.aff", "en_US.dic"]);
 }
 
-impl Fetcher for FixtureFetcher {
-    fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchError> {
-        self.responses
-            .get(url)
-            .ok_or_else(|| FetchError::Transport(format!("no fixture for {url}")))?
-            .clone()
-            .map_err(FetchError::Transport)
-    }
-}
-
-struct LimitRecordingFetcher {
-    requested_limit: Cell<Option<usize>>,
-}
-
-impl Fetcher for LimitRecordingFetcher {
-    fn fetch(&self, _url: &str) -> Result<Vec<u8>, FetchError> {
-        Ok(b"abc".to_vec())
-    }
-
-    fn fetch_with_limit(
-        &self,
-        url: &str,
-        maximum_file_bytes: usize,
-    ) -> Result<Vec<u8>, FetchError> {
-        self.requested_limit.set(Some(maximum_file_bytes));
-        enforce_response_limit(url, self.fetch(url)?, maximum_file_bytes)
-    }
-}
-
-struct RacingFetcher {
-    destination: PathBuf,
-    competing_bytes: Vec<u8>,
-}
-
-impl Fetcher for RacingFetcher {
-    fn fetch(&self, _url: &str) -> Result<Vec<u8>, FetchError> {
-        fs::write(&self.destination, &self.competing_bytes).map_err(|source| {
-            FetchError::WriteCache {
-                path: self.destination.clone(),
-                source,
+/// Another program stores the file after this one has looked for it.
+#[test]
+fn a_file_that_appears_in_the_meantime_is_kept() {
+    let no_links = || io::Error::from(io::ErrorKind::Unsupported);
+    let exists = || io::Error::from(io::ErrorKind::AlreadyExists);
+    for link_error in [&no_links as &dyn Fn() -> io::Error, &exists] {
+        for (contents, is_same) in [("aff", true), ("other", false)] {
+            let directory = TempDir::new().expect("a temporary directory");
+            let path = directory.path().join("en_US.aff");
+            let result = write_new_with_link(&path, b"aff", AFF_SHA256, |_, path| {
+                fs::write(path, contents).expect("the file is written");
+                Err(link_error())
+            });
+            match result {
+                Ok(()) => assert!(is_same),
+                Err(error) => {
+                    assert!(!is_same);
+                    assert!(matches!(error, CacheError::Conflict { path: other } if other == path));
+                }
             }
-        })?;
-        Ok(b"abc".to_vec())
-    }
-}
-
-struct Cache(PathBuf);
-
-impl Cache {
-    fn new() -> Self {
-        let sequence = NEXT_CACHE.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "ferrolex-dictionaries-test-{}-{sequence}",
-            std::process::id()
-        ));
-        fs::create_dir(&path).expect("temporary cache root is writable");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Cache {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+            assert_eq!(
+                fs::read(&path).expect("it still exists"),
+                contents.as_bytes()
+            );
+            let is_temporary = |name: &String| name.contains(".tmp-");
+            assert!(!names(directory.path()).iter().any(is_temporary));
+        }
     }
 }
 
 #[test]
-fn public_catalog_entries_remain_copyable() {
-    let _: LibreOfficeDictionary = LIBREOFFICE_CATALOG[0];
+fn file_systems_without_hard_links_are_supported() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let path = directory.path().join("en_US.aff");
+    write_new_with_link(&path, b"aff", AFF_SHA256, |_, _| {
+        Err(io::ErrorKind::Unsupported.into())
+    })
+    .expect("the file is renamed");
+    assert_eq!(fs::read(&path).expect("it exists"), b"aff");
+    assert_eq!(
+        names(directory.path()),
+        [".en_US.aff.install-lock", "en_US.aff"]
+    );
+}
+
+#[test]
+fn only_old_temporary_files_are_removed() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let old = SystemTime::now()
+        .checked_sub(STALE_TEMPORARY_FILE_AGE + Duration::from_secs(1))
+        .expect("the clock is right");
+    for (name, modified) in [
+        (".en_US.aff.tmp-41-0", old),
+        (".en_US.aff.tmp-42-0", SystemTime::now()),
+        (".en_US.aff.tmp-backup", old),
+    ] {
+        fs::File::create(directory.path().join(name))
+            .and_then(|file| file.set_modified(modified))
+            .expect("the file is written");
+    }
+    write_new_with_link(
+        &directory.path().join("en_US.aff"),
+        b"aff",
+        AFF_SHA256,
+        |source, target| fs::hard_link(source, target),
+    )
+    .expect("the file is written");
+    assert_eq!(
+        names(directory.path()),
+        [".en_US.aff.tmp-42-0", ".en_US.aff.tmp-backup", "en_US.aff"]
+    );
+}
+
+/// The names of the files in a directory.
+fn names(directory: &Path) -> Vec<String> {
+    let names: BTreeSet<_> = fs::read_dir(directory)
+        .expect("the directory is readable")
+        .map(|entry| {
+            let name = entry.expect("the entry is readable").file_name();
+            name.into_string().expect("the names are UTF-8")
+        })
+        .collect();
+    names.into_iter().collect()
 }

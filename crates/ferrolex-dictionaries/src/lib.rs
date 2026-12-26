@@ -1,79 +1,49 @@
-//! A catalog of reviewed dictionaries and a verifying installer.
+//! A catalog of reviewed dictionaries and a cache for their files.
 //!
-//! This crate contains no dictionaries and cannot download any. The installer takes
-//! the files from the caller, checks them against the SHA-256 digests of a reviewed
-//! [`VerifiedDictionary`] manifest, and atomically writes them into a directory that
-//! the caller chooses.
+//! This crate contains no dictionaries and cannot download any. The catalog has the license,
+//! the checksums, and the download addresses of every dictionary:
 //!
 //! ```
 //! use ferrolex_dictionaries::find_locale;
 //!
-//! assert_eq!(find_locale("en_US").expect("catalogued locale").locale(), "en_US");
+//! let polish = find_locale("pl_PL").expect("the catalog has a Polish dictionary");
+//! assert!(polish.license_spdx_expression().contains("Apache-2.0"));
+//! assert!(polish.archive().url().ends_with("/pl_PL.zip"));
 //! ```
 //!
-//! An installer receives an explicit cache root and a fetcher, so installation
-//! can be tested without a network and the cache location never comes from
-//! ambient process state:
+//! A [`DictionaryCache`] finds dictionaries in a directory and stores them there. It only
+//! accepts files that are the same as in the catalog:
 //!
-//! ```
-//! use ferrolex_dictionaries::{
-//!     DictionaryInstaller, FetchError, Fetcher, VerifiedDictionary, VerifiedFile,
+//! ```no_run
+//! use ferrolex_dictionaries::{DictionaryCache, find_locale};
+//!
+//! # fn download(url: &str) -> Vec<u8> { unimplemented!() }
+//! let polish = find_locale("pl_PL").expect("the catalog has a Polish dictionary");
+//! let cache = DictionaryCache::new(".ferrolex-dictionaries");
+//! let installed = match cache.find(polish)? {
+//!     Some(installed) => installed,
+//!     None => cache.store(
+//!         polish,
+//!         &download(&polish.aff_url()),
+//!         &download(&polish.dic_url()),
+//!     )?,
 //! };
-//! use std::fs;
-//!
-//! struct FixtureFetcher;
-//!
-//! impl Fetcher for FixtureFetcher {
-//!     fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchError> {
-//!         match url {
-//!             "https://example.invalid/example.aff" => Ok(b"SET UTF-8\n".to_vec()),
-//!             "https://example.invalid/example.dic" => Ok(b"1\nferrolex\n".to_vec()),
-//!             _ => Err(FetchError::Transport("unexpected fixture URL".into())),
-//!         }
-//!     }
-//! }
-//!
-//! let dictionary = VerifiedDictionary::new(
-//!     "example",
-//!     "fixture",
-//!     "MIT",
-//!     "Fixture license",
-//!     "https://example.invalid/LICENSE",
-//!     VerifiedFile::new(
-//!         "example.aff",
-//!         "https://example.invalid/example.aff",
-//!         "7f6d7c55043d4b09d0a4380720847457b7954048bf1dac70512593006bae8c37",
-//!     )?,
-//!     VerifiedFile::new(
-//!         "example.dic",
-//!         "https://example.invalid/example.dic",
-//!         "699fd74b184227da79bbb57e50cfe42e362dc08b0206529efdba3f4ffba17f88",
-//!     )?,
-//! )?;
-//! let cache_root = std::env::temp_dir().join("ferrolex-dictionaries-doctest");
-//! let installed = DictionaryInstaller::new(FixtureFetcher).install(&dictionary, &cache_root)?;
-//! assert!(installed.aff_path().is_file());
-//! assert!(installed.dic_path().is_file());
-//! fs::remove_dir_all(cache_root)?;
-//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! println!("{}", installed.aff_path().display());
+//! # Ok::<(), ferrolex_dictionaries::CacheError>(())
 //! ```
 
 #![forbid(unsafe_code)]
 
 mod archives;
+mod cache;
 mod cache_file;
 mod catalog;
-mod fetch;
-mod install;
-mod manifest;
 mod sources;
 #[cfg(test)]
 mod tests;
 
+pub use cache::{CacheError, DictionaryCache, InstalledDictionary, MAX_FILE_BYTES};
 pub use catalog::{
     DictionaryArchive, DictionarySource, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION,
     LibreOfficeDictionary, find_locale,
 };
-pub use fetch::{FetchError, Fetcher};
-pub use install::{DictionaryInstaller, InstalledDictionary};
-pub use manifest::{ManifestError, VerifiedDictionary, VerifiedFile};

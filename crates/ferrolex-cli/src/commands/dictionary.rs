@@ -4,10 +4,10 @@ use std::path::Path;
 
 use ferrolex::catalog_import_options;
 use ferrolex_dictionaries::{
-    DictionaryInstaller, InstalledDictionary, LIBREOFFICE_CATALOG, LibreOfficeDictionary,
+    DictionaryCache, InstalledDictionary, LIBREOFFICE_CATALOG, LibreOfficeDictionary,
 };
 
-use crate::archive::ArchiveFetcher;
+use crate::archive::unpack;
 use crate::args::{DictionaryCommand, DownloadArguments};
 use crate::error::CliError;
 use crate::online;
@@ -18,7 +18,7 @@ use crate::user_dictionary::{add_word, global_user_dictionary_path, workspace_di
 pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliError> {
     match command {
         DictionaryCommand::List => {
-            for source in LIBREOFFICE_CATALOG {
+            for &source in LIBREOFFICE_CATALOG {
                 print_line(format_args!(
                     "{}\trevision={}\timport={}\tspdx={}\tnotice={}\tarchive={}",
                     source.locale(),
@@ -97,15 +97,18 @@ fn print_tolerance_hint(source: LibreOfficeDictionary) -> Result<(), CliError> {
     Ok(())
 }
 
+/// Takes the dictionary from the cache, or downloads it if it is not there.
 fn fetch_catalog_dictionary(download: &DownloadArguments) -> Result<InstalledDictionary, CliError> {
-    let source = download.dictionary;
-    let manifest = source.manifest().map_err(CliError::Catalog)?;
-    let fetcher = ArchiveFetcher::new(source.locale(), || {
-        download_archive(source, &download.cache)
-    });
-    DictionaryInstaller::new(fetcher)
-        .install(&manifest, &download.cache)
-        .map_err(CliError::Install)
+    let dictionary = download.dictionary;
+    let cache = DictionaryCache::new(&download.cache);
+    if let Some(installed) = cache.find(dictionary).map_err(CliError::Cache)? {
+        return Ok(installed);
+    }
+    let archive = download_archive(dictionary, &download.cache).map_err(CliError::Download)?;
+    let files = unpack(&archive, dictionary).map_err(CliError::Unpack)?;
+    cache
+        .store(dictionary, &files.aff, &files.dic)
+        .map_err(CliError::Cache)
 }
 
 /// Downloads the archive if the user wants online services.

@@ -114,7 +114,7 @@ For the archives:
 - An address always gives the same file. A new archive gets a new address, and the old one
   stays available.
 - The catalog has the SHA-256 checksum of every archive. In Rust, use
-  `find_locale("de_DE")` with `archive()` and `sources()`.
+  `dictionaries::find_locale("de_DE")` with `archive()` and `sources()`.
 
 For downloads with the command line:
 
@@ -122,7 +122,8 @@ For downloads with the command line:
 - An archive must have the SHA-256 checksum from the catalog before it is unpacked, and
   each file before it is written.
 - A file that is already in the cache and has the right checksum is used without a
-  download. A file with other content is kept, and the command fails.
+  download. A file with other content is kept, and the command fails. The command also
+  fails if the file or the directory of the dictionary is a link.
 - Each file is written completely or not at all, also when several processes install the
   same dictionary at the same time. If the command fails, one of the two files can already
   be there. The next run uses it.
@@ -135,7 +136,8 @@ Neither the `ferrolex` crate nor the [Node.js package](bindings.md) downloads an
 the files in one of the two ways above, and load them:
 
 ```rust,no_run
-use ferrolex::{catalog_import_options, find_locale, import_with_options};
+use ferrolex::dictionaries::find_locale;
+use ferrolex::{catalog_import_options, import_with_options};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 let source = find_locale("de_DE").ok_or("de_DE is not in the catalog")?;
@@ -150,6 +152,6 @@ assert!(dictionary.contains("Haustür"));
 `catalog_import_options` returns the options that a dictionary needs. They only differ
 from the default for Bengali.
 
-If your program gets the files in another way, `DictionaryInstaller` compares them with the
-checksums of the catalog and stores them with the same guarantees. You give it a `Fetcher`
-that returns the bytes of a file.
+If your program gets the files in another way, `DictionaryCache` compares them with the
+checksums of the catalog and stores them with the same guarantees. It also finds the
+dictionaries that are already in its directory.
