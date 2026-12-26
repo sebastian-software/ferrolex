@@ -23,8 +23,8 @@ pub(crate) const CS_CZ: DictionaryArchive = DictionaryArchive {
 
 pub(crate) const DE_DE: DictionaryArchive = DictionaryArchive {
     locale: "de_DE",
-    sha256: "0dc41ec8744146d729d419150e3b28771c06f4f2f29c99b033475de2a549a9cb",
-    bytes: 1_246_620,
+    sha256: "f1bbaaffaa23c0b937e85bb5cb913eb81758a19d26c9a60982217f83c5aa300d",
+    bytes: 1_246_592,
 };
 
 pub(crate) const EL_GR: DictionaryArchive = DictionaryArchive {

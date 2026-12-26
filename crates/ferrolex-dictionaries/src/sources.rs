@@ -14,13 +14,23 @@ pub(crate) const EN_US: &[DictionarySource] = &[DictionarySource {
     bytes: 2_569_810,
 }];
 
-pub(crate) const DE_DE: &[DictionarySource] = &[DictionarySource {
-    locale: "de_DE",
-    file_name: "igerman98-20161207.tar.bz2",
-    origin: "https://www.j3e.de/ispell/igerman98/dict/igerman98-20161207.tar.bz2",
-    sha256: "17296f03c5fea62d76ecc530ebe80f6adc430278f58d472dc1842d71612960a8",
-    bytes: 470_207,
-}];
+/// The basic dictionary, and the words that "frami" adds to it.
+pub(crate) const DE_DE: &[DictionarySource] = &[
+    DictionarySource {
+        locale: "de_DE",
+        file_name: "igerman98-20161207.tar.bz2",
+        origin: "https://www.j3e.de/ispell/igerman98/dict/igerman98-20161207.tar.bz2",
+        sha256: "17296f03c5fea62d76ecc530ebe80f6adc430278f58d472dc1842d71612960a8",
+        bytes: 470_207,
+    },
+    DictionarySource {
+        locale: "de_DE",
+        file_name: "frami-20170108.tar.bz2",
+        origin: "https://www.j3e.de/ispell/igerman98/dict/contrib/frami-20170108.tar.bz2",
+        sha256: "3efd84ea2cc684bf9ff443c32db2677e3309b707726068443006c36440383501",
+        bytes: 610_142,
+    },
+];
 
 /// The word list is from version 0.7.94. The affix file is from version 0.7.92, but the one
 /// from 0.7.94 only has another version number.

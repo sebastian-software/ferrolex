@@ -51,7 +51,7 @@ ferrolex.
 | Locale | Language | Download | License | Notice |
 | --- | --- | --- | --- | --- |
 | `en_US` | English (US) | [en_US.zip](https://assets.ferrolex.dev/dictionaries/en_US/51f5d57269765833/en_US.zip), 212&nbsp;KB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/en/license.txt) |
-| `de_DE` | German | [de_DE.zip](https://assets.ferrolex.dev/dictionaries/de_DE/0dc41ec8744146d7/de_DE.zip), 1.2&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/de/README_de_DE_frami.txt) |
+| `de_DE` | German | [de_DE.zip](https://assets.ferrolex.dev/dictionaries/de_DE/f1bbaaffaa23c0b9/de_DE.zip), 1.2&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/de/README_de_DE_frami.txt) |
 | `hu_HU` | Hungarian | [hu_HU.zip](https://assets.ferrolex.dev/dictionaries/hu_HU/807212a6f7c83ead/hu_HU.zip), 889&nbsp;KB | `MPL-2.0 OR LGPL-3.0-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/hu_HU/README_hu_HU.txt) |
 | `es_ES` | Spanish | [es_ES.zip](https://assets.ferrolex.dev/dictionaries/es_ES/6d948cd5a128b855/es_ES.zip), 272&nbsp;KB | `GPL-3.0-or-later OR LGPL-3.0-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/es/LICENSE.md) |
 | `fr_FR` | French | [fr_FR.zip](https://assets.ferrolex.dev/dictionaries/fr_FR/c3f2671ddfa19e1f/fr_FR.zip), 348&nbsp;KB | `MPL-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/fr_FR/dictionaries/README_dict_fr.txt) |
@@ -80,8 +80,9 @@ Some dictionaries were generated from other files, and their licenses ask us to 
 those files as well. They are unchanged copies from the projects:
 
 - `en_US`: [scowl-2020.12.07.tar.gz](https://assets.ferrolex.dev/dictionaries/en_US/5587667caa20c489/scowl-2020.12.07.tar.gz), 2.6&nbsp;MB
-- `de_DE`: [igerman98-20161207.tar.bz2](https://assets.ferrolex.dev/dictionaries/de_DE/17296f03c5fea62d/igerman98-20161207.tar.bz2), 470&nbsp;KB. The words that the `frami` version adds are not in there. We know no
-  other source for them than the dictionary.
+- `de_DE`: [igerman98-20161207.tar.bz2](https://assets.ferrolex.dev/dictionaries/de_DE/17296f03c5fea62d/igerman98-20161207.tar.bz2), 470&nbsp;KB, and
+  [frami-20170108.tar.bz2](https://assets.ferrolex.dev/dictionaries/de_DE/3efd84ea2cc684bf/frami-20170108.tar.bz2), 610&nbsp;KB, with the words that the
+  `frami` version adds
 - `ko_KR`: [hunspell-dict-ko-0.7.94.tar.gz](https://assets.ferrolex.dev/dictionaries/ko_KR/8c80596ad5108448/hunspell-dict-ko-0.7.94.tar.gz), 16.0&nbsp;MB
 
 ### Licenses
