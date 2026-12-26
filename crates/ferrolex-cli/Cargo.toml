@@ -36,6 +36,10 @@ flate2.workspace = true
 rawzip.workspace = true
 same-file.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

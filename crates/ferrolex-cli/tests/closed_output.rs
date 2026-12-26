@@ -3,15 +3,16 @@
 use std::fs;
 use std::process::{Child, Command, Stdio};
 
+use tempfile::TempDir;
+
 /// This has to be the only test in its program: processes that other tests start at the
 /// same time could keep the pipe open for a moment.
 #[test]
 fn commands_end_quietly_when_nobody_reads_the_output() {
-    let directory =
-        std::env::temp_dir().join(format!("ferrolex-cli-closed-output-{}", std::process::id()));
-    fs::create_dir(&directory).expect("temporary directory is created");
-    fs::write(directory.join("words.txt"), "correct\n").expect("dictionary fixture is written");
-    fs::write(directory.join("source.txt"), "mispelt\n").expect("source fixture is written");
+    let directory = TempDir::new().expect("the directory is created");
+    for (name, contents) in [("words.txt", "correct\n"), ("source.txt", "mispelt\n")] {
+        fs::write(directory.path().join(name), contents).expect("the file is written");
+    }
 
     let words = ["--dictionary", "words.txt"];
     let commands: [&[&str]; 8] = [
@@ -30,7 +31,8 @@ fn commands_end_quietly_when_nobody_reads_the_output() {
         let output = Command::new(env!("CARGO_BIN_EXE_ferrolex"))
             .current_dir(&directory)
             .env("DO_NOT_TRACK", "1")
-            .env("APP_TRACKING_STATE_DIR", directory.join("no-state"))
+            .env("APP_TRACKING_STATE_DIR", directory.path().join("tracking"))
+            .env("XDG_CONFIG_HOME", directory.path().join("config"))
             .args(arguments)
             .stdout(writer)
             .stderr(Stdio::piped())
@@ -40,6 +42,4 @@ fn commands_end_quietly_when_nobody_reads_the_output() {
         assert_eq!(output.status.code(), Some(3), "{arguments:?}");
         assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{arguments:?}");
     }
-
-    fs::remove_dir_all(directory).expect("temporary fixture is removed");
 }

@@ -5,16 +5,15 @@ use std::path::Path;
 use ferrolex::catalog_import_options;
 use ferrolex_dictionaries::{
     DictionaryInstaller, InstalledDictionary, LIBREOFFICE_CATALOG, LibreOfficeDictionary,
-    find_locale,
 };
 
 use crate::archive::ArchiveFetcher;
-use crate::args::DictionaryCommand;
+use crate::args::{DictionaryCommand, DownloadArguments};
 use crate::error::CliError;
 use crate::online;
 use crate::output::{RunOutcome, print_line};
 use crate::sources::import_hunspell_files;
-use crate::user_dictionary::add_word;
+use crate::user_dictionary::{add_word, global_user_dictionary_path, workspace_dictionary_path};
 
 pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliError> {
     match command {
@@ -36,14 +35,17 @@ pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliE
             }
             Ok(RunOutcome::Success)
         }
-        DictionaryCommand::Fetch { locale, cache_path } => {
-            let (source, installed) = fetch_catalog_dictionary(locale, cache_path)?;
+        DictionaryCommand::Fetch(download) => {
+            let source = download.dictionary;
+            let installed = fetch_catalog_dictionary(download)?;
             print_installation("fetched", source, &installed)?;
             print_tolerance_hint(source)?;
             Ok(RunOutcome::Success)
         }
-        DictionaryCommand::Install { locale, cache_path } => {
-            let (source, installed) = fetch_catalog_dictionary(locale, cache_path)?;
+        DictionaryCommand::Install(download) => {
+            let source = download.dictionary;
+            let locale = source.locale();
+            let installed = fetch_catalog_dictionary(download)?;
             print_installation("installed", source, &installed)?;
             eprintln!("loading {locale}...");
             import_hunspell_files(
@@ -55,7 +57,19 @@ pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliE
             print_tolerance_hint(source)?;
             Ok(RunOutcome::Success)
         }
-        DictionaryCommand::AddWord { word, path } => add_word(word, path),
+        DictionaryCommand::AddWord {
+            word,
+            workspace,
+            global,
+        } => {
+            let path = if *global {
+                global_user_dictionary_path()
+                    .ok_or_else(|| CliError::usage("`--global` requires HOME or XDG_CONFIG_HOME"))?
+            } else {
+                workspace_dictionary_path(workspace)
+            };
+            add_word(word, &path)
+        }
     }
 }
 
@@ -83,21 +97,15 @@ fn print_tolerance_hint(source: LibreOfficeDictionary) -> Result<(), CliError> {
     Ok(())
 }
 
-fn fetch_catalog_dictionary(
-    locale: &str,
-    cache_path: &Path,
-) -> Result<(LibreOfficeDictionary, InstalledDictionary), CliError> {
-    let source = find_locale(locale).ok_or_else(|| {
-        CliError::Usage(format!(
-            "unsupported locale `{locale}`; run `ferrolex dictionary list`"
-        ))
-    })?;
-    let manifest = source.manifest().map_err(CliError::DictionaryManifest)?;
-    let fetcher = ArchiveFetcher::new(source.locale(), || download_archive(source, cache_path));
-    let installed = DictionaryInstaller::new(fetcher)
-        .install(&manifest, cache_path)
-        .map_err(CliError::FetchDictionary)?;
-    Ok((source, installed))
+fn fetch_catalog_dictionary(download: &DownloadArguments) -> Result<InstalledDictionary, CliError> {
+    let source = download.dictionary;
+    let manifest = source.manifest().map_err(CliError::Catalog)?;
+    let fetcher = ArchiveFetcher::new(source.locale(), || {
+        download_archive(source, &download.cache)
+    });
+    DictionaryInstaller::new(fetcher)
+        .install(&manifest, &download.cache)
+        .map_err(CliError::Install)
 }
 
 /// Downloads the archive if the user wants online services.

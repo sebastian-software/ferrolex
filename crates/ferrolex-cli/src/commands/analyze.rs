@@ -26,16 +26,12 @@ const MAX_ANALYSIS_SUGGESTION_CACHE_ENTRIES: usize = 4_096;
 
 fn load_project_config(command: &AnalyzeCommand) -> Result<Option<ProjectConfig>, CliError> {
     command
-        .config_path
+        .config
         .as_ref()
-        .map(|config_path| {
-            let text =
-                fs::read_to_string(config_path).map_err(|source| CliError::ReadProjectConfig {
-                    path: config_path.clone(),
-                    source,
-                })?;
+        .map(|path| {
+            let text = fs::read_to_string(path).map_err(CliError::read(path))?;
             ProjectConfig::from_text(&text).map_err(|source| CliError::ProjectConfig {
-                path: config_path.clone(),
+                path: path.clone(),
                 source,
             })
         })
@@ -47,38 +43,36 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
     let mut sources = command.sources.clone();
     if let Some(project) = &project {
         let base = command
-            .config_path
+            .config
             .as_ref()
             .and_then(|path| path.parent())
             .unwrap_or(Path::new("."));
         sources
-            .dictionary_paths
+            .word_lists
             .extend(project.dictionary_paths().map(|path| base.join(path)));
-        sources.compiled_paths.extend(
+        sources.compiled.extend(
             project
                 .compiled_dictionary_paths()
                 .map(|path| base.join(path)),
         );
         sources
-            .hunspell_affix_paths
+            .hunspell
             .extend(project.hunspell_paths().map(|path| base.join(path)));
     }
-    let dictionary = load_dictionaries(&sources, "analyze")?;
+    let dictionary = load_dictionaries(&sources)?;
     let mut builder = Analyzer::builder(&dictionary);
-    let mut include_patterns = command.include_patterns.clone();
-    let mut exclude_patterns = command.exclude_patterns.clone();
-    let project_comment_syntax = project.as_ref().and_then(ProjectConfig::comment_syntax);
+    let mut include_patterns = command.include.clone();
+    let mut exclude_patterns = command.exclude.clone();
+    let comment_syntax = command
+        .comment_syntax()
+        .or_else(|| project.as_ref()?.comment_syntax());
     if let Some(config) = &project {
-        builder =
-            builder
-                .project_config(config)
-                .map_err(|source| CliError::ApplyProjectConfig {
-                    path: command
-                        .config_path
-                        .clone()
-                        .expect("project has a config path"),
-                    source,
-                })?;
+        builder = builder
+            .project_config(config)
+            .map_err(|source| CliError::AnalyzerConfig {
+                path: command.config.clone().expect("project has a config path"),
+                source,
+            })?;
         include_patterns.extend(config.include_patterns().map(str::to_owned));
         exclude_patterns.extend(config.exclude_patterns().map(str::to_owned));
     }
@@ -87,25 +81,23 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
         &command.path,
         &include_patterns,
         &exclude_patterns,
-        command.respect_ignore_files,
+        !command.no_ignore,
     )?;
     let mut suggestion_engine = command
         .suggest
         .then(|| AnalysisSuggestionEngine::new(&dictionary));
     let mut has_diagnostic = false;
     let mut stopped_searches = 0_usize;
-    let mut report = Report::new(command.output_format);
+    let mut report = Report::new(command.format);
     for path in paths {
         let Some(source) = read_analysis_source(&path)? else {
             continue;
         };
         let line_index = LineIndex::new(&source);
-        let document = analysis_document(
-            &source,
-            &path,
-            command.comment_syntax.as_ref(),
-            project_comment_syntax.as_ref(),
-        );
+        let comment_syntax = comment_syntax
+            .clone()
+            .unwrap_or_else(|| comment_syntax_for_path(&path));
+        let document = Document::new(&source).with_comment_syntax(comment_syntax);
         let analysis = analyzer.check(&document);
         for finding in analysis.findings() {
             let position = line_index.line_and_column(&source, finding.range().start);
@@ -128,7 +120,7 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
         }
         report.flush()?;
     }
-    if stopped_searches > 0 && command.output_format == OutputFormat::Text {
+    if stopped_searches > 0 && command.format == OutputFormat::Text {
         eprintln!(
             "the search for suggestions stopped at the time limit for {stopped_searches} findings; `ferrolex suggest` with a higher `--time-limit` may find more"
         );
@@ -148,9 +140,9 @@ fn report_directive_diagnostic(
 ) -> Result<(), CliError> {
     match report.format {
         OutputFormat::Text => report.write(format_args!(
-            "{}:{line}:{column}: malformed directive: {:?}",
+            "{}:{line}:{column}: malformed directive: {}",
             path.display(),
-            diagnostic.problem()
+            directive_problem_code(diagnostic.problem())
         )),
         OutputFormat::Json => report.write(json!({
             "type": "finding",
@@ -164,34 +156,18 @@ fn report_directive_diagnostic(
     }
 }
 
-pub(crate) fn read_analysis_source(path: &Path) -> Result<Option<String>, CliError> {
+fn read_analysis_source(path: &Path) -> Result<Option<String>, CliError> {
     match fs::read_to_string(path) {
         Ok(source) => Ok(Some(source)),
         Err(source) if source.kind() == io::ErrorKind::InvalidData => {
             eprintln!("warning: skipping non-UTF-8 input '{}'", path.display());
             Ok(None)
         }
-        Err(source) => Err(CliError::ReadInput {
-            path: path.to_path_buf(),
-            source,
-        }),
+        Err(source) => Err(CliError::read(path)(source)),
     }
 }
 
-pub(crate) fn analysis_document<'source>(
-    source: &'source str,
-    path: &Path,
-    command_syntax: Option<&CommentSyntax>,
-    project_syntax: Option<&CommentSyntax>,
-) -> Document<'source> {
-    let syntax = command_syntax
-        .or(project_syntax)
-        .cloned()
-        .unwrap_or_else(|| comment_syntax_for_path(path));
-    Document::new(source).with_comment_syntax(syntax)
-}
-
-pub(crate) fn comment_syntax_for_path(path: &Path) -> CommentSyntax {
+fn comment_syntax_for_path(path: &Path) -> CommentSyntax {
     match path.extension().and_then(|extension| extension.to_str()) {
         Some(
             "rs" | "c" | "cc" | "cpp" | "h" | "hpp" | "java" | "js" | "jsx" | "ts" | "tsx" | "go"
@@ -206,16 +182,13 @@ pub(crate) fn comment_syntax_for_path(path: &Path) -> CommentSyntax {
     }
 }
 
-pub(crate) fn analysis_paths(
+fn analysis_paths(
     path: &Path,
     include_patterns: &[String],
     exclude_patterns: &[String],
     respect_ignore_files: bool,
 ) -> Result<Vec<PathBuf>, CliError> {
-    let metadata = fs::metadata(path).map_err(|source| CliError::ReadInput {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let metadata = fs::metadata(path).map_err(CliError::read(path))?;
     if metadata.is_file() {
         return Ok(vec![path.to_path_buf()]);
     }
@@ -247,7 +220,7 @@ pub(crate) fn analysis_paths(
             }
             _ => Verdict::Skip,
         })
-        .map_err(CliError::WalkInput)?;
+        .map_err(CliError::Walk)?;
     let (entries, _) = result.into_parts();
     Ok(entries.into_iter().map(WalkEntry::into_path).collect())
 }
@@ -268,7 +241,7 @@ fn is_vcs_metadata_directory(directory: &WalkEntry) -> bool {
 }
 
 fn invalid_glob(pattern: &str, source: PatternError) -> CliError {
-    CliError::InvalidGlob {
+    CliError::Pattern {
         pattern: pattern.to_owned(),
         source,
     }
@@ -314,13 +287,13 @@ fn report_analysis_finding(
 }
 
 /// Finds suggestions for words that may occur many times.
-pub(crate) struct AnalysisSuggestionEngine<'dictionary, D: ?Sized> {
+struct AnalysisSuggestionEngine<'dictionary, D: ?Sized> {
     suggester: Suggester<'dictionary, D>,
     cache: HashMap<String, Suggestions>,
 }
 
 impl<'dictionary, D: Dictionary + ?Sized> AnalysisSuggestionEngine<'dictionary, D> {
-    pub(crate) fn new(dictionary: &'dictionary D) -> Self {
+    fn new(dictionary: &'dictionary D) -> Self {
         let options = SuggestOptions {
             max_results: Some(3),
             ..SuggestOptions::default()
@@ -331,7 +304,7 @@ impl<'dictionary, D: Dictionary + ?Sized> AnalysisSuggestionEngine<'dictionary, 
         }
     }
 
-    pub(crate) fn suggestions(&mut self, finding: &Finding<'_>) -> Suggestions {
+    fn suggestions(&mut self, finding: &Finding<'_>) -> Suggestions {
         let mut suggestions = self.base_suggestions(finding.word());
         for word in &mut suggestions.words {
             if let Some(identifier) = finding.whole_identifier_suggestion(word) {
@@ -341,7 +314,7 @@ impl<'dictionary, D: Dictionary + ?Sized> AnalysisSuggestionEngine<'dictionary, 
         suggestions
     }
 
-    pub(crate) fn base_suggestions(&mut self, word: &str) -> Suggestions {
+    fn base_suggestions(&mut self, word: &str) -> Suggestions {
         if let Some(suggestions) = self.cache.get(word) {
             return suggestions.clone();
         }
@@ -353,11 +326,287 @@ impl<'dictionary, D: Dictionary + ?Sized> AnalysisSuggestionEngine<'dictionary, 
     }
 }
 
-pub(crate) const fn directive_problem_code(problem: DirectiveProblem) -> &'static str {
+const fn directive_problem_code(problem: DirectiveProblem) -> &'static str {
     match problem {
         DirectiveProblem::MissingIgnoredWords => "missing-ignored-words",
         DirectiveProblem::UnexpectedArguments => "unexpected-arguments",
         DirectiveProblem::UnknownDirective => "unknown-directive",
         _ => "unsupported",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use ferrolex_core::{SuggestionSource, WordList};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    /// Suggests "receive" for everything, always too late, and counts how often it is asked.
+    struct CountingDictionary {
+        searches: AtomicUsize,
+    }
+
+    impl Dictionary for CountingDictionary {
+        fn contains(&self, _word: &str) -> bool {
+            false
+        }
+
+        fn as_suggestion_source(&self) -> Option<&dyn SuggestionSource> {
+            Some(self)
+        }
+    }
+
+    impl SuggestionSource for CountingDictionary {
+        fn suggest_within(&self, _word: &str, _time_limit: Option<Duration>) -> Suggestions {
+            self.searches.fetch_add(1, Ordering::Relaxed);
+            Suggestions::new(vec!["receive".to_owned()], Completeness::TimeLimitReached)
+        }
+    }
+
+    #[test]
+    fn chooses_comment_presets_from_file_extensions() {
+        assert_eq!(
+            comment_syntax_for_path(Path::new("lib.rs")),
+            CommentSyntax::line("//")
+        );
+        assert_eq!(
+            comment_syntax_for_path(Path::new("query.sql")),
+            CommentSyntax::line("--")
+        );
+        assert_eq!(
+            comment_syntax_for_path(Path::new("README.md")),
+            CommentSyntax::Html
+        );
+        assert_eq!(
+            comment_syntax_for_path(Path::new("words.txt")),
+            CommentSyntax::None
+        );
+    }
+
+    #[test]
+    fn analysis_suggestion_engine_memoizes_repeated_words() {
+        let dictionary = CountingDictionary {
+            searches: AtomicUsize::new(0),
+        };
+        let mut engine = AnalysisSuggestionEngine::new(&dictionary);
+
+        // The second answer also has to tell that the search was not complete.
+        for _ in 0..2 {
+            let suggestions = engine.base_suggestions("recieve");
+            assert_eq!(suggestions.words, ["receive"]);
+            assert_eq!(suggestions.completeness, Completeness::TimeLimitReached);
+        }
+        assert_eq!(dictionary.searches.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn cached_analysis_suggestions_keep_identifier_context() {
+        let dictionary = WordList::new(["Account", "Authentication", "OAuth", "Provider"])
+            .expect("test words are valid");
+        let analyzer = Analyzer::builder(&dictionary).build();
+        let analysis = analyzer.check(&Document::new(
+            "OAuthAuthentcationProvider AccountAuthentcationProvider",
+        ));
+        let mut engine = AnalysisSuggestionEngine::new(&dictionary);
+
+        assert_eq!(analysis.findings().len(), 2);
+        assert_eq!(
+            engine.suggestions(&analysis.findings()[0]).words,
+            ["OAuthAuthenticationProvider"]
+        );
+        assert_eq!(
+            engine.suggestions(&analysis.findings()[1]).words,
+            ["AccountAuthenticationProvider"]
+        );
+    }
+
+    /// Creates `files` below a temporary directory and returns the relative paths
+    /// that `analyze` selects from it.
+    fn selected_files(
+        files: &[(&str, &str)],
+        includes: &[&str],
+        excludes: &[&str],
+        respect_ignore_files: bool,
+    ) -> Vec<String> {
+        let directory = TempDir::new().expect("the directory is created");
+        for (file, contents) in files {
+            let path = directory.path().join(file);
+            fs::create_dir_all(path.parent().expect("a file has a parent"))
+                .expect("the temporary directory is writable");
+            fs::write(path, contents).expect("the temporary directory is writable");
+        }
+        let owned =
+            |patterns: &[&str]| patterns.iter().map(ToString::to_string).collect::<Vec<_>>();
+        analysis_paths(
+            directory.path(),
+            &owned(includes),
+            &owned(excludes),
+            respect_ignore_files,
+        )
+        .expect("the patterns are valid and the files are readable")
+        .iter()
+        .map(|path| {
+            path.strip_prefix(directory.path())
+                .expect("selected files are below the root")
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect()
+    }
+
+    #[test]
+    fn analyze_selects_files_with_root_relative_globs() {
+        let files = [
+            ("lib.rs", ""),
+            ("src/main.rs", ""),
+            ("src/notes.md", ""),
+            (".config/tool.rs", ""),
+            ("target/debug/build.rs", ""),
+            ("crates/app/target/out.rs", ""),
+        ];
+
+        assert_eq!(
+            selected_files(&files, &["**/*.rs"], &["target/**"], true),
+            [
+                ".config/tool.rs",
+                "crates/app/target/out.rs",
+                "lib.rs",
+                "src/main.rs"
+            ]
+        );
+        assert_eq!(selected_files(&files, &["*.rs"], &[], true), ["lib.rs"]);
+        assert_eq!(
+            selected_files(&files, &["**/*.rs"], &["**/target", ".*/**"], true),
+            ["lib.rs", "src/main.rs"]
+        );
+        assert_eq!(
+            selected_files(
+                &[("docs/a.txt", ""), ("src/docs", "")],
+                &[],
+                &["**/docs/"],
+                true
+            ),
+            ["src/docs"],
+            "a trailing slash excludes directories only"
+        );
+    }
+
+    /// Excluded and version-control directories must not even be opened.
+    #[cfg(unix)]
+    #[test]
+    fn analyze_does_not_open_directories_it_skips() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let directory = TempDir::new().expect("the directory is created");
+        let file = directory.path().join("a.txt");
+        fs::write(&file, "").expect("the temporary directory is writable");
+        let locked = [".hg", "private"].map(|name| directory.path().join(name));
+        let set_mode = |mode| {
+            for path in &locked {
+                fs::set_permissions(path, fs::Permissions::from_mode(mode))
+                    .expect("the test owns the directory");
+            }
+        };
+        for path in &locked {
+            fs::create_dir(path).expect("the temporary directory is writable");
+        }
+        set_mode(0o000);
+        let selected = ["private", "private/", "private/**"].map(|exclude| {
+            analysis_paths(
+                directory.path(),
+                &["**/*.txt".to_owned()],
+                &[exclude.to_owned()],
+                false,
+            )
+        });
+        set_mode(0o755);
+
+        for paths in selected {
+            assert_eq!(
+                paths.expect("no skipped directory is opened"),
+                std::slice::from_ref(&file)
+            );
+        }
+    }
+
+    #[test]
+    fn analyze_respects_ignore_files_unless_told_otherwise() {
+        let files = [
+            (".gitignore", "*.log\n!keep.log\n/build/\n"),
+            (".ignore", "vendor/\n"),
+            ("build/out.txt", ""),
+            ("debug.log", ""),
+            ("docs/.gitignore", "draft.txt\n"),
+            ("docs/draft.txt", ""),
+            ("docs/guide.txt", ""),
+            ("keep.log", ""),
+            ("vendor/lib.txt", ""),
+            (".git/config", ""),
+        ];
+
+        assert_eq!(
+            selected_files(&files, &["**/*.txt", "**/*.log"], &[], true),
+            ["docs/guide.txt", "keep.log"]
+        );
+        assert_eq!(
+            selected_files(&files, &[], &["**/.gitignore", ".ignore"], false),
+            [
+                "build/out.txt",
+                "debug.log",
+                "docs/draft.txt",
+                "docs/guide.txt",
+                "keep.log",
+                "vendor/lib.txt"
+            ],
+            "version-control metadata stays out even without ignore rules"
+        );
+    }
+
+    #[test]
+    fn analyze_accepts_an_ignored_file_named_explicitly() {
+        let directory = TempDir::new().expect("the directory is created");
+        let ignored = directory.path().join("ignored.txt");
+        fs::write(directory.path().join(".gitignore"), "ignored.txt\n")
+            .expect("the temporary directory is writable");
+        fs::write(&ignored, "").expect("the temporary directory is writable");
+
+        assert_eq!(
+            analysis_paths(&ignored, &[], &[], true).expect("the file is readable"),
+            [ignored]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn analyze_does_not_follow_symbolic_links() {
+        let directory = TempDir::new().expect("the directory is created");
+        let file = directory.path().join("real/file.txt");
+        fs::create_dir_all(file.parent().expect("a file has a parent"))
+            .expect("the temporary directory is writable");
+        fs::write(&file, "").expect("the temporary directory is writable");
+        std::os::unix::fs::symlink(&file, directory.path().join("link.txt"))
+            .expect("the temporary directory is writable");
+        std::os::unix::fs::symlink("real", directory.path().join("linked"))
+            .expect("the temporary directory is writable");
+
+        assert_eq!(
+            analysis_paths(directory.path(), &[], &[], true).expect("paths are readable"),
+            [file]
+        );
+    }
+
+    #[test]
+    fn analyze_reports_an_invalid_glob() {
+        let directory = TempDir::new().expect("the directory is created");
+        let invalid = ["!target/**".to_owned()];
+        for (includes, excludes) in [(&invalid[..], &[][..]), (&[], &invalid)] {
+            let error = analysis_paths(directory.path(), includes, excludes, true)
+                .expect_err("a leading `!` is not negation");
+            assert_eq!(error.to_string(), "invalid pattern `!target/**`");
+        }
     }
 }

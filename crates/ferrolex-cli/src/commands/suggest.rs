@@ -10,16 +10,16 @@ use crate::output::{RunOutcome, print_line};
 use crate::sources::load_dictionaries;
 
 pub(crate) fn suggest(command: &SuggestCommand) -> Result<RunOutcome, CliError> {
-    let dictionary = load_dictionaries(&command.sources, "suggest")?;
-    let result = Suggester::new(&dictionary, command.options).suggest(&command.word);
+    let dictionary = load_dictionaries(&command.sources)?;
+    let result = Suggester::new(&dictionary, command.options()).suggest(&command.word);
     for word in &result.words {
-        match command.output_format {
+        match command.format {
             OutputFormat::Text => print_line(format_args!("suggestion: {word}"))?,
             OutputFormat::Json => print_line(json!({ "type": "suggestion", "word": word }))?,
         }
     }
     let is_complete = result.completeness == Completeness::Complete;
-    match command.output_format {
+    match command.format {
         OutputFormat::Json => print_line(json!({
             "type": "suggestion-summary",
             "word": command.word,
@@ -39,5 +39,18 @@ pub(crate) const fn completeness_code(completeness: Completeness) -> &'static st
         Completeness::Complete => "complete",
         Completeness::TimeLimitReached => "time-limit-reached",
         _ => "incomplete",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Programs that read the JSON output know these words.
+    #[test]
+    fn completeness_codes_are_stable() {
+        assert_eq!(completeness_code(Completeness::Complete), "complete");
+        let code = completeness_code(Completeness::TimeLimitReached);
+        assert_eq!(code, "time-limit-reached");
     }
 }

@@ -5,27 +5,21 @@ use std::path::Path;
 use ferrolex_hunspell::SourceFile;
 use serde_json::json;
 
-use crate::args::{OutputFormat, ValidateCommand};
+use crate::args::{OutputFormat, ValidateCommand, ValidationTarget};
 use crate::error::CliError;
 use crate::output::{RunOutcome, print_line};
 use crate::sources::{import_hunspell_files, import_options, load_artifact};
 
 pub(crate) fn validate(command: &ValidateCommand) -> Result<RunOutcome, CliError> {
-    match command {
-        ValidateCommand::Hunspell {
-            tolerant,
-            aff_path,
-            dic_path,
-            output_format,
-        } => validate_hunspell(*tolerant, aff_path, dic_path, *output_format),
-        ValidateCommand::Compiled {
-            path,
-            output_format,
-        } => validate_compiled(path, *output_format),
+    match command.target() {
+        ValidationTarget::Hunspell { aff_path, dic_path } => {
+            validate_hunspell(command.tolerant, aff_path, dic_path, command.format)
+        }
+        ValidationTarget::Compiled(path) => validate_compiled(path, command.format),
     }
 }
 
-pub(crate) fn validate_hunspell(
+fn validate_hunspell(
     tolerant: bool,
     aff_path: &Path,
     dic_path: &Path,
@@ -36,7 +30,7 @@ pub(crate) fn validate_hunspell(
             print_validation_result(dic_path, true, output_format)?;
             Ok(RunOutcome::Success)
         }
-        Err(CliError::ImportHunspell {
+        Err(CliError::Hunspell {
             source,
             is_tolerable,
             ..
@@ -98,7 +92,7 @@ impl Problem<'_> {
     }
 }
 
-pub(crate) fn print_validation_result(
+fn print_validation_result(
     path: &Path,
     valid: bool,
     output_format: OutputFormat,
@@ -114,13 +108,10 @@ pub(crate) fn print_validation_result(
     }
 }
 
-pub(crate) fn validate_compiled(
-    path: &Path,
-    output_format: OutputFormat,
-) -> Result<RunOutcome, CliError> {
+fn validate_compiled(path: &Path, output_format: OutputFormat) -> Result<RunOutcome, CliError> {
     let message = match load_artifact(path) {
         Ok(dictionary) => dictionary.validate().err().map(|error| error.to_string()),
-        Err(CliError::LoadArtifact { source, .. }) => Some(source.to_string()),
+        Err(CliError::CompiledWordList { source, .. }) => Some(source.to_string()),
         Err(error) => return Err(error),
     };
     if let Some(message) = &message {

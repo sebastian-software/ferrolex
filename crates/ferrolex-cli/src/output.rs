@@ -8,7 +8,7 @@ use crate::args::OutputFormat;
 use crate::error::CliError;
 
 pub(crate) struct LineIndex {
-    pub(crate) starts: Vec<usize>,
+    starts: Vec<usize>,
 }
 
 impl LineIndex {
@@ -73,4 +73,15 @@ impl Report {
 /// Unlike `println!`, it does not panic if nobody reads the output any more.
 pub(crate) fn print_line(line: impl fmt::Display) -> Result<(), CliError> {
     writeln!(io::stdout(), "{line}").map_err(CliError::WriteOutput)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_columns_as_unicode_scalar_values() {
+        let text = "Café\nStrasse";
+        assert_eq!(LineIndex::new(text).line_and_column(text, 6), (2, 1));
+    }
 }
