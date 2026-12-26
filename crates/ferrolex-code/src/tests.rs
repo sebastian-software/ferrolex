@@ -266,6 +266,25 @@ fn ignores_default_machine_tokens_and_full_regex_matches() {
 }
 
 #[test]
+fn accepts_words_of_the_dictionary_that_look_like_hashes() {
+    let dictionary = WordList::new(["deadbeef1"]).expect("test words are valid");
+    let findings = |analyzer: &Analyzer<'_>| {
+        let analysis = analyzer.check(&Document::new("deadbeef1 deadbeef2"));
+        let words = analysis
+            .findings()
+            .iter()
+            .map(|finding| finding.token().to_owned());
+        words.collect::<Vec<_>>()
+    };
+
+    assert!(findings(&Analyzer::builder(&dictionary).build()).is_empty());
+    let strict = Analyzer::builder(&dictionary)
+        .check_class(TokenClass::Hash)
+        .build();
+    assert_eq!(findings(&strict), ["deadbeef2"]);
+}
+
+#[test]
 fn anchors_ignore_patterns_before_compilation() {
     let dictionary = WordList::new(std::iter::empty::<&str>()).expect("empty dictionary is valid");
     let analyzer = Analyzer::builder(&dictionary)

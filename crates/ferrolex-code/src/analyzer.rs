@@ -237,12 +237,12 @@ impl<'dictionary> Analyzer<'dictionary> {
         let is_ignored =
             |word: &str| config.ignored_words.contains(word) || ignored_words.contains(word);
 
-        let mut class = classify(token.text);
+        let class = classify(token.text);
         // A project dictionary may deliberately contain an unprefixed
         // alphanumeric term that otherwise resembles a hexadecimal hash.
-        // Recognition takes precedence over this lossy classifier heuristic.
+        // Its letters and digits are not words of their own.
         if class == TokenClass::Hash && self.dictionary.contains(token.text) {
-            class = TokenClass::NaturalWord;
+            return;
         }
         if config.ignored_classes.contains(&class)
             || is_ignored(token.text)
