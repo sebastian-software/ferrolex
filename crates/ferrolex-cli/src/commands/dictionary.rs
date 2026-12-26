@@ -68,7 +68,13 @@ pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliE
             } else {
                 workspace_dictionary_path(workspace)
             };
-            add_word(word, &path)
+            let label = if add_word(word, &path)? {
+                "added"
+            } else {
+                "already present"
+            };
+            print_line(format_args!("{label}: {}", path.display()))?;
+            Ok(RunOutcome::Success)
         }
     }
 }
