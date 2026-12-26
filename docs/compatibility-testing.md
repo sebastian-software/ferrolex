@@ -17,8 +17,10 @@ command runs `scripts/check-hunspell-compatibility.sh`, which
 1. downloads the test suite of Hunspell and the dictionaries,
 2. generates 100 small dictionaries with random directives
    (`reference/lucene/random-dictionaries.py`),
-3. lets Lucene write down what it does with them (`reference/lucene/run.sh`), and
-4. runs the tests of `ferrolex-hunspell` with the results.
+3. lets Lucene write down what it does with them (`reference/lucene/run.sh`),
+4. runs the tests of `ferrolex-hunspell` with the results, and
+5. measures the [quality of the suggestions](suggestions.md#quality) if the dictionaries
+   `en_US` and `de_DE` are there.
 
 A difference fails the test and is printed with the dictionary, the word, and both
 answers.

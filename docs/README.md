@@ -19,7 +19,7 @@ installation, the command line, and the Rust API.
 
 - [Hunspell dictionaries](hunspell-format.md): how the files are read and which
   directives have an effect.
-- [Suggestions](suggestions.md): order, time limit, and mixed word sources.
+- [Suggestions](suggestions.md): order, time limit, several sources, and quality.
 - [Explanations](explanations.md): why a word is accepted or rejected.
 - [Compatibility](compatibility.md): how the results compare with Apache Lucene and
   with Hunspell.

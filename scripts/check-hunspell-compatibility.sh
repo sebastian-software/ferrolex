@@ -5,6 +5,9 @@
 # Lucene and ferrolex use the dictionaries of the catalog, those of Hunspell's test suite,
 # and 100 small dictionaries with random directives.
 #
+# In addition, it measures the quality of the suggestions if the English and the German
+# dictionary are there.
+#
 # Without locales, all dictionaries of the catalog are compared. Needs Java 25,
 # Python 3, Git, and network access. See docs/compatibility-testing.md.
 set -euo pipefail
@@ -25,3 +28,8 @@ reference/lucene/run.sh "$directory/results" \
 FERROLEX_HUNSPELL_SUITE="$directory/suite/tests" \
   FERROLEX_LUCENE_PARITY="$directory/results" \
   cargo test --release -p ferrolex-hunspell --lib -- --include-ignored --nocapture
+
+if [[ -e "$directory/dictionaries/en_US.dic" && -e "$directory/dictionaries/de_DE_frami.dic" ]]; then
+  FERROLEX_DICTIONARIES="$directory/dictionaries" \
+    cargo test --release --test suggestion_quality -- --ignored --nocapture
+fi

@@ -76,13 +76,31 @@ dictionaries share the time limit.
 A custom `Dictionary` takes part if it returns itself from `as_candidate_source`, for a
 plain set of words, or from `as_suggestion_source`, if it has its own suggestions.
 
-## Quality tests
+## Quality
 
-`crates/ferrolex-suggest/tests/data/suggestion-quality-corpus.tsv` contains misspelled
-words and their corrections for word lists. A test compares how often the correction is
-the first or one of the first three suggestions with the checked-in baseline. CI requires
-that a maintainer has approved every entry; see the
-[policy](../crates/ferrolex-suggest/tests/data/README.md) for new ones.
+A test asks for suggestions for 50 typical misspellings in English and 50 in German, such
+as `recieve` or `entgültig`, and looks for the intended word. In this many cases, it is
+there:
 
-Suggestions from Hunspell dictionaries are compared with Lucene instead; see
-[Compatibility testing](compatibility-testing.md).
+| Source | Misspellings | First | Among the first three | Anywhere |
+| --- | ---: | ---: | ---: | ---: |
+| English dictionary | 50 | 44 | 48 | 49 |
+| German dictionary | 50 | 40 | 45 | 48 |
+| English word list | 50 | 41 | 48 | 50 |
+
+The dictionaries are `en_US` and `de_DE` from the [catalog](dictionary-fetching.md). The
+word list has the entries of the English dictionary, without their inflected forms, and
+the intended words.
+
+The misspellings are in `tests/data/misspellings.tsv`. New ones have to be your own; do not
+copy them from other collections. The test fails if the table above is wrong, and prints
+the correct rows and every misspelling whose intended word is not first:
+
+```sh
+scripts/fetch-dictionaries.sh target/dictionaries en_US de_DE
+FERROLEX_DICTIONARIES="$PWD/target/dictionaries" \
+  cargo test --release --test suggestion_quality -- --ignored --nocapture
+```
+
+CI runs it together with the [comparison with Lucene](compatibility-testing.md), which
+checks that Hunspell dictionaries give the same suggestions as in Lucene.
