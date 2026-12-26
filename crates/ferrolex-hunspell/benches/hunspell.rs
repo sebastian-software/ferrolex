@@ -4,10 +4,11 @@
 //! extension to load that one as well.
 
 use std::fmt::Write as _;
+use std::hint::black_box;
 use std::path::Path;
 use std::{env, fs};
 
-use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use ferrolex_hunspell::{HunspellDictionary, import};
 
 const AFFIX: &str = "SET UTF-8
