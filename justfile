@@ -1,7 +1,6 @@
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
 toolchain := `python3 scripts/workspace-rust-version.py`
-fuzz_toolchain := `python3 scripts/fuzz-toolchain.py`
 coverage_min_lines := `grep -m1 -oE "COVERAGE_MIN_LINES: '?[0-9]+" .github/workflows/ci.yml | tr -dc '0-9'`
 
 # Fast feedback for the product crates most commonly changed together.
@@ -47,4 +46,4 @@ parity *locales:
 
 # Optional local smoke coverage; install cargo-fuzz for the pinned nightly first.
 fuzz-smoke:
-    for target in hunspell_import compiled_loader suggestion_input compound_evaluation analyze_source project_config word_list; do RUSTUP_TOOLCHAIN={{fuzz_toolchain}} cargo fuzz run "$$target" -- -runs=256; done
+    scripts/fuzz-smoke.sh
