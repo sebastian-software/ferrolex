@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import time
 from typing import Any
 from urllib.error import HTTPError
@@ -27,6 +28,8 @@ PUBLISH_ORDER = (
     "ferrolex",
     "ferrolex-cli",
 )
+# The engine contains code from Apache Lucene, and the main crate consists of the engine.
+WITH_NOTICE = ("ferrolex-hunspell", "ferrolex")
 INDEX_TIMEOUT_SECONDS = 300
 INDEX_POLL_SECONDS = 10
 
@@ -95,23 +98,29 @@ def validate_release_graph(
     return errors
 
 
-def validate_package_contents() -> None:
+def validate_package_contents(metadata: dict[str, Any], version: str) -> list[str]:
+    """Builds every crate from the files in its package, and checks the license files."""
+    selection = [argument for name in PUBLISH_ORDER for argument in ("--package", name)]
+    subprocess.run(
+        ["cargo", "package", "--quiet", "--locked", "--allow-dirty", *selection],
+        cwd=ROOT,
+        check=True,
+    )
+    errors: list[str] = []
     for name in PUBLISH_ORDER:
-        subprocess.run(
-            [
-                "cargo",
-                "package",
-                "--locked",
-                "--allow-dirty",
-                "--no-verify",
-                "--list",
-                "--package",
-                name,
-            ],
-            cwd=ROOT,
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
+        package = f"{name}-{version}"
+        path = Path(metadata["target_directory"]) / "package" / f"{package}.crate"
+        with tarfile.open(path) as archive:
+            names = set(archive.getnames())
+            for file in ("LICENSE", "NOTICE") if name in WITH_NOTICE else ("LICENSE",):
+                member = f"{package}/{file}"
+                contents = archive.extractfile(member) if member in names else None
+                if contents is None or contents.read() != (ROOT / file).read_bytes():
+                    errors.append(
+                        f"{file} in the package of {name} is missing or differs from "
+                        f"the one of the workspace"
+                    )
+    return errors
 
 
 def version_exists(name: str, version: str) -> bool:
@@ -170,29 +179,33 @@ def publish(name: str, version: str) -> None:
     wait_for_index(name, version)
 
 
+def has_errors(errors: list[str]) -> bool:
+    for error in errors:
+        print(f"publish contract error: {error}", file=sys.stderr)
+    return bool(errors)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--check",
         action="store_true",
-        help="validate the public release graph without contacting crates.io",
+        help="validate the packages and their order without publishing them",
     )
     args = parser.parse_args()
 
     metadata = cargo_metadata()
     packages = public_packages(metadata)
-    errors = validate_release_graph(metadata, packages)
-    if errors:
-        for error in errors:
-            print(f"publish contract error: {error}", file=sys.stderr)
+    if has_errors(validate_release_graph(metadata, packages)):
         return 1
 
     versions = {packages[name]["version"] for name in PUBLISH_ORDER}
     if len(versions) != 1:
-        print("publish contract error: public package versions differ", file=sys.stderr)
+        has_errors(["public package versions differ"])
         return 1
     version = versions.pop()
-    validate_package_contents()
+    if has_errors(validate_package_contents(metadata, version)):
+        return 1
     print(
         f"publish contract ok: {len(PUBLISH_ORDER)} public packages at {version} "
         "are in dependency order"

@@ -12,8 +12,6 @@ documentation = "https://docs.rs/ferrolex-hunspell"
 keywords = ["spell-checking", "hunspell", "dictionary", "import", "ferramenta"]
 categories.workspace = true
 readme = "README.md"
-# The dictionaries of the tests are only needed in the repository.
-exclude = ["/fixtures"]
 
 [package.metadata.docs.rs]
 all-features = true
