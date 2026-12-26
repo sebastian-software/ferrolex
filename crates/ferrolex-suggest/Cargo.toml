@@ -12,7 +12,6 @@ documentation = "https://docs.rs/ferrolex-suggest"
 keywords = ["spell-checking", "suggestions", "correction", "unicode", "ferramenta"]
 categories.workspace = true
 readme = "README.md"
-exclude = ["/tests/**"]
 
 [package.metadata.docs.rs]
 all-features = true

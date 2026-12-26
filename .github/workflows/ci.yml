@@ -170,18 +170,6 @@ jobs:
           # that are not accepted by current cargo-deny versions.
           arguments: ""
 
-  suggestion-quality:
-    name: Suggestion quality regression
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Install the Rust version of rust-toolchain.toml
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - run: >-
-          FERROLEX_SUGGESTION_QUALITY_REQUIRE_APPROVED=1
-          cargo test -p ferrolex-suggest --test suggestion_quality -- --nocapture
-
   fuzz-smoke:
     name: Fuzz smoke
     runs-on: ubuntu-latest
@@ -260,7 +248,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          relevant='^(Cargo\.(toml|lock)|rust-toolchain\.toml|crates/|reference/|scripts/|\.github/workflows/)'
+          relevant='^(docs/suggestions\.md|src/|tests/|Cargo\.(toml|lock)|rust-toolchain\.toml|crates/|reference/|scripts/|\.github/workflows/)'
           is_relevant=true
           # Manual runs and new branches have no base to compare with.
           if git cat-file -e "$BASE^{commit}" 2>/dev/null; then

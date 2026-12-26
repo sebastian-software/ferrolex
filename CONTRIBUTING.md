@@ -98,10 +98,9 @@ just gate
 
 `quick` is the short feedback loop for formatting, the workspace clippy
 configuration promoted to errors, and focused product-crate tests. `gate`
-adds the workspace documentation and tests, benchmark compilation, the
-approved suggestion-quality regression, cargo-deny, release-contract checks,
-and package validation. It intentionally does not download dictionaries,
-install tools, access registries, or require publishing credentials; those
+adds the workspace documentation and tests, benchmark compilation, cargo-deny,
+release-contract checks, and package validation. It intentionally does not download
+dictionaries, install tools, access registries, or require publishing credentials; those
 network- and credential-dependent workflows remain explicit.
 
 External and internal dependency versions are declared once in the root

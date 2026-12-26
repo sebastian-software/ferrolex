@@ -1,0 +1,94 @@
+//! Measures how often the intended word is among the suggestions for a misspelled one.
+//!
+//! `docs/suggestions.md` shows the results, and the test fails if they are different. This
+//! needs dictionaries, so it only runs if it is requested; see `docs/suggestions.md`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use ferrolex::dictionaries::find_locale;
+use ferrolex::{
+    Dictionary, SuggestOptions, Suggester, WordList, catalog_import_options, import_with_options,
+};
+
+const MISSPELLINGS: &str = include_str!("data/misspellings.tsv");
+
+/// Pairs of a misspelled word and the intended one.
+fn misspellings(locale: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    MISSPELLINGS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(move |line| {
+            let mut fields = line.split('\t');
+            let mut field = || fields.next().expect("every line has three fields");
+            let (word_locale, misspelled, intended) = (field(), field(), field());
+            (word_locale == locale).then_some((misspelled, intended))
+        })
+}
+
+/// The results for one dictionary as a row of the table in the documentation.
+fn measure(name: &str, locale: &str, dictionary: &dyn Dictionary) -> String {
+    // The results must not depend on the speed of the computer.
+    let options = SuggestOptions::default().with_time_limit(None);
+    let suggester = Suggester::new(dictionary, options);
+    let (mut words, mut first, mut first_three, mut all) = (0, 0, 0, 0);
+    for (misspelled, intended) in misspellings(locale) {
+        assert!(!dictionary.contains(misspelled), "{misspelled} is correct");
+        let suggestions = suggester.suggest(misspelled).words;
+        let place = suggestions.iter().position(|word| word == intended);
+        words += 1;
+        first += u32::from(place == Some(0));
+        first_three += u32::from(place.is_some_and(|place| place < 3));
+        all += u32::from(place.is_some());
+        if place != Some(0) {
+            println!("{name}: {misspelled} -> {intended}: {suggestions:?}");
+        }
+    }
+    format!("| {name} | {words} | {first} | {first_three} | {all} |")
+}
+
+/// The entries of an English dictionary file without their flags, and the intended words.
+fn english_words(dic: &str) -> WordList {
+    let entries = dic
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split('/').next());
+    let intended = misspellings("en_US").map(|(_, intended)| intended);
+    let words = entries.chain(intended).filter(|word| !word.is_empty());
+    WordList::new(words).expect("the entries are words")
+}
+
+#[test]
+#[ignore = "needs dictionaries"]
+fn the_documented_suggestion_quality_is_the_measured_one() {
+    let directory = PathBuf::from(
+        std::env::var_os("FERROLEX_DICTIONARIES").expect("the variable names a directory"),
+    );
+    let load = |locale| {
+        let source = find_locale(locale).expect("the dictionary is in the catalog");
+        let read = |name: &str| fs::read(directory.join(name)).expect("the file can be read");
+        let dic = read(source.dic_file_name());
+        let options = catalog_import_options(source);
+        let dictionary = import_with_options(&read(source.aff_file_name()), &dic, options)
+            .expect("the dictionary can be loaded");
+        (dictionary, dic)
+    };
+    let (english, english_dic) = load("en_US");
+    let (german, _) = load("de_DE");
+    let words = english_words(&String::from_utf8(english_dic).expect("the file is UTF-8"));
+    let rows = [
+        measure("English dictionary", "en_US", &english),
+        measure("German dictionary", "de_DE", &german),
+        measure("English word list", "en_US", &words),
+    ];
+
+    let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/suggestions.md");
+    let page = fs::read_to_string(page).expect("the page exists");
+    for row in &rows {
+        assert!(
+            page.lines().any(|line| line == row),
+            "docs/suggestions.md needs these rows:\n{}",
+            rows.join("\n")
+        );
+    }
+}

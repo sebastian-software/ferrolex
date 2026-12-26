@@ -54,8 +54,8 @@ to focused local campaigns.
 
 Run the deterministic repository gate locally with
 [`just gate`](../justfile). It covers the Rust workspace checks, benchmark
-compilation, the approved suggestion-quality regression, dependency policy,
-and release/package contracts without silently downloading fixtures or tools.
+compilation, dependency policy, and release/package contracts without silently
+downloading fixtures or tools.
 The equivalent core commands are:
 
 ```sh

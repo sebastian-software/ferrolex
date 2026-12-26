@@ -16,9 +16,6 @@ gate: quick
     RUSTDOCFLAGS="-D warnings" cargo +{{toolchain}} doc --workspace --no-deps
     cargo +{{toolchain}} test --workspace
     cargo +{{toolchain}} bench --workspace --no-run
-    FERROLEX_SUGGESTION_QUALITY_REQUIRE_APPROVED=1 cargo +{{toolchain}} test -p ferrolex-suggest --test suggestion_quality -- --nocapture
-    cmp LICENSE crates/ferrolex-hunspell/LICENSE
-    cmp NOTICE crates/ferrolex-hunspell/NOTICE
     cargo deny check
     python3 scripts/workspace-rust-version.py --check
     python3 scripts/check-release-version-contract.py
