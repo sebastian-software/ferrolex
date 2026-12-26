@@ -134,6 +134,24 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo bench --workspace --no-run --locked
 
+  public-api:
+    name: Public API
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: taiki-e/install-action@1ed6d7be6168f6c9046541087ff549b6bc581fdf # v2.87.2
+        with:
+          tool: cargo-semver-checks
+      - name: Look for breaking changes that no commit announces
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/check-public-api.sh "$BASE"
+
   dependency-policy:
     name: Dependency policy
     runs-on: ubuntu-latest

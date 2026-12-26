@@ -79,6 +79,11 @@ These commands mirror the Rust gate in the [CI workflow](.github/workflows/ci.ym
   warning to a failure. An exception needs an `#[expect]` with a reason.
 - `RUSTDOCFLAGS="-D warnings"` applies the same fail-on-warning policy to
   rustdoc, for example to broken links.
+- `scripts/check-public-api.sh` compares the public API of a pull request with
+  its base. An incompatible change needs a commit that announces it with `!`,
+  because Release Please derives the next version from the commits. The title of
+  the pull request needs the `!` as well. The script finds most incompatible
+  changes, but not all, for example none in the type of a return value.
 - Pull-request titles must use the Conventional Commits format; the
   [title workflow](.github/workflows/conventional-commits.yml) checks the
   title independently of the commit messages.
