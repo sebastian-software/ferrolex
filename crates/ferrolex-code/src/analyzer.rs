@@ -57,9 +57,7 @@ pub enum AnalyzerConfigError {
 impl fmt::Display for AnalyzerConfigError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidIgnorePattern(error) => {
-                write!(formatter, "invalid ignore pattern: {error}")
-            }
+            Self::InvalidIgnorePattern(_) => formatter.write_str("invalid ignore pattern"),
         }
     }
 }
