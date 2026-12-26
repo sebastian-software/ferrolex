@@ -12,6 +12,7 @@ installation, the command line, and the Rust API.
   licenses, and the local cache.
 - [Online services](online-services.md): downloads, update notices, and usage reports, which
   are off until you turn them on.
+- [Privacy](privacy.md): which data the tool, its downloads, and the website process.
 - [Source-code analysis](source-code-analysis.md): how `ferrolex analyze` finds words
   in source files.
 
