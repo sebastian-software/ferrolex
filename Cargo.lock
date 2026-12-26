@@ -605,6 +605,7 @@ dependencies = [
  "rawzip",
  "rustls",
  "sha2",
+ "tempfile",
  "ureq",
 ]
 

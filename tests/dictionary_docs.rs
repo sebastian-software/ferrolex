@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::fs;
 
-use ferrolex::{
+use ferrolex::dictionaries::{
     DictionarySource, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, LibreOfficeDictionary,
 };
 
@@ -55,7 +55,7 @@ fn the_documented_catalog_is_the_catalog() {
         .filter(|line| line.starts_with("| `"))
         .collect();
     let mut wrong = String::new();
-    for source in LIBREOFFICE_CATALOG {
+    for &source in LIBREOFFICE_CATALOG {
         let start = format!("| `{}` | ", source.locale());
         let end = row_end(source);
         if !rows
@@ -66,8 +66,8 @@ fn the_documented_catalog_is_the_catalog() {
         }
     }
     let sources: Vec<String> = LIBREOFFICE_CATALOG
-        .into_iter()
-        .flat_map(|dictionary| {
+        .iter()
+        .flat_map(|&dictionary| {
             let entry = move |source: &DictionarySource| source_entry(dictionary, *source);
             dictionary.sources().iter().map(entry)
         })

@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-08-10
-- Last updated: 2026-12-25
+- Last updated: 2026-12-26
 - Deciders: Sebastian Werner
 
 ## Context
@@ -41,15 +41,15 @@ size and digest, and nothing on the server is replaced or deleted, because relea
 versions refer to it.
 
 `ferrolex dictionary fetch <locale>` unpacks the archive into a cache that the caller
-chooses. The installer verifies bytes before its cache write. It never downloads
+chooses. It verifies the files before it writes one of them. It never downloads
 during normal checking, compilation, tests, or CI; it follows no redirects and performs no
 background updates. `dictionary install` additionally loads the dictionary once to make sure
 that it works.
 
 The library crates and the Node.js package cannot download anything. An application would
-otherwise contact a server without the consent that the command-line tool asks for. The
-installer of the library crates verifies files in the same way, but the caller has to
-provide them.
+otherwise contact a server without the consent that the command-line tool asks for. The Rust
+library has the same cache with the same checks, but the caller has to provide the files. The
+Node.js package loads files from any path and does not compare them with the catalog.
 
 A product that redistributes a dictionary must retain and comply with that locale's
 recorded license notice. This also applies to our archives.

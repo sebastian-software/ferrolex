@@ -251,6 +251,24 @@ fn downloads_without_online_services_fail_and_name_the_archive() {
     }
 }
 
+/// People can unpack an archive into the cache, but also something else.
+#[test]
+fn other_files_in_the_dictionary_cache_are_not_used() {
+    for file in ["cache/vi_VN/vi_VN.aff", "cache/vi_VN/vi_VN.dic"] {
+        let project = Project::new(&[(file, "SET UTF-8\n")]);
+        for command in ["fetch", "install"] {
+            let failed = project.run(&format!("dictionary {command} vi_VN --cache cache"));
+            failed.assert_failure(
+                3,
+                &[
+                    "error: could not use the dictionary cache: `cache",
+                    "was not replaced",
+                ],
+            );
+        }
+    }
+}
+
 #[test]
 fn choices_for_online_services_need_a_terminal_or_an_explicit_answer() {
     let project = Project::new(NO_FILES);

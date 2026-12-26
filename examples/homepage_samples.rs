@@ -10,10 +10,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use ferrolex::dictionaries::{LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, find_locale};
 use ferrolex::{
     AcceptedPiece, AffixKind, Checker, Completeness, Derivation, Dictionary, Explanation,
-    HunspellDictionary, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, Rejection, SuggestOptions,
-    Suggester, WordList, catalog_import_options, find_locale, import_with_options,
+    HunspellDictionary, Rejection, SuggestOptions, Suggester, WordList, catalog_import_options,
+    import_with_options,
 };
 use ferrolex_code::{
     Analyzer, CommentSyntax, Document, IdentifierSegment, IdentifierSplitConfig, TokenClass,
@@ -98,17 +99,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut code = Value::Null;
     for locale in &LOCALES {
         let source = find_locale(locale.id).ok_or("the catalog lost a language")?;
-        let manifest = source.manifest()?;
         let files = directory.join(locale.id);
-        let affix = fs::read(files.join(manifest.aff().name()))?;
-        let words = fs::read(files.join(manifest.dic().name()))?;
+        let affix = fs::read(files.join(source.aff_file_name()))?;
+        let words = fs::read(files.join(source.dic_file_name()))?;
         let entries = words.split(|&byte| byte == b'\n').skip(1);
         let entries = entries.filter(|line| !line.trim_ascii().is_empty()).count();
         dictionaries.push(json!({
             "locale": locale.id,
-            "license": manifest.license_spdx_expression(),
-            "aff": manifest.aff().name(),
-            "dic": manifest.dic().name(),
+            "license": source.license_spdx_expression(),
+            "aff": source.aff_file_name(),
+            "dic": source.dic_file_name(),
             "entries": entries,
         }));
 

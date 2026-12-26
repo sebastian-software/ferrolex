@@ -7,98 +7,81 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
-use crate::FetchError;
-use crate::manifest::sha256;
+use crate::CacheError;
+use crate::cache::is_cached;
 
 pub(crate) const STALE_TEMPORARY_FILE_AGE: Duration = Duration::from_hours(1);
 
 static TEMPORARY_FILE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-pub(crate) fn cache_matches(
-    destination: &Path,
-    expected_sha256: [u8; 32],
-) -> Result<bool, FetchError> {
-    let existing = fs::read(destination).map_err(|source| FetchError::ReadCache {
-        path: destination.to_path_buf(),
-        source,
-    })?;
-    Ok(sha256(&existing) == expected_sha256)
-}
-
-pub(crate) fn atomic_write_new(
-    destination: &Path,
-    bytes: &[u8],
-    expected_sha256: [u8; 32],
-) -> Result<(), FetchError> {
-    atomic_write_new_with_hard_link(destination, bytes, expected_sha256, |source, target| {
+/// Writes a file that is not there yet. Another program can do the same at any time.
+pub(crate) fn write_new(destination: &Path, bytes: &[u8], sha256: &str) -> Result<(), CacheError> {
+    write_new_with_link(destination, bytes, sha256, |source, target| {
         fs::hard_link(source, target)
     })
 }
 
-pub(crate) fn atomic_write_new_with_hard_link(
+/// A link to a complete temporary file cannot replace the file of another program.
+pub(crate) fn write_new_with_link(
     destination: &Path,
     bytes: &[u8],
-    expected_sha256: [u8; 32],
+    sha256: &str,
     hard_link: impl FnOnce(&Path, &Path) -> io::Result<()>,
-) -> Result<(), FetchError> {
+) -> Result<(), CacheError> {
     sweep_stale_temporary_siblings(destination);
     let temporary = temporary_sibling(destination);
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(CacheError::write(&temporary))?;
+    let result = write_and_close(file, bytes)
+        .map_err(CacheError::write(&temporary))
+        .and_then(|()| match hard_link(&temporary, destination) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                check_existing(destination, sha256)
+            }
+            Err(_) => rename_new(&temporary, destination, sha256),
+        });
+    // After a rename, it is not there any more.
+    let removed = match fs::remove_file(&temporary) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    };
+    result?;
+    removed.map_err(CacheError::write(&temporary))?;
     let parent = destination.parent().unwrap_or(Path::new("."));
-    let mut created = false;
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(write_error(&temporary))?;
-        created = true;
-        file.write_all(bytes).map_err(write_error(&temporary))?;
-        file.sync_all().map_err(write_error(&temporary))?;
-        match hard_link(&temporary, destination) {
-            Ok(()) => {
-                fs::remove_file(&temporary).map_err(write_error(&temporary))?;
-                sync_parent_directory(parent).map_err(write_error(parent))
-            }
-            Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {
-                if cache_matches(destination, expected_sha256)? {
-                    fs::remove_file(&temporary).map_err(write_error(&temporary))?;
-                    sync_parent_directory(parent).map_err(write_error(parent))
-                } else {
-                    Err(FetchError::CacheConflict(destination.to_path_buf()))
-                }
-            }
-            Err(_) => rename_without_hard_links(&temporary, destination, expected_sha256, parent),
-        }
-    })();
-    if result.is_err() && created {
-        let _ = fs::remove_file(&temporary);
-    }
-    result
+    sync_directory(parent).map_err(CacheError::write(parent))
 }
 
-fn rename_without_hard_links(
-    temporary: &Path,
-    destination: &Path,
-    expected_sha256: [u8; 32],
-    parent: &Path,
-) -> Result<(), FetchError> {
+fn write_and_close(mut file: File, bytes: &[u8]) -> io::Result<()> {
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Does the same for file systems without hard links. Only programs that also use this lock
+/// are safe from being overwritten.
+fn rename_new(temporary: &Path, destination: &Path, sha256: &str) -> Result<(), CacheError> {
     let _lock = lock(destination)?;
-    if destination.exists() {
-        if cache_matches(destination, expected_sha256)? {
-            fs::remove_file(temporary).map_err(write_error(temporary))?;
-            return sync_parent_directory(parent).map_err(write_error(parent));
-        }
-        return Err(FetchError::CacheConflict(destination.to_path_buf()));
+    if is_cached(destination, sha256)? {
+        return Ok(());
     }
-    fs::rename(temporary, destination).map_err(write_error(destination))?;
-    if !cache_matches(destination, expected_sha256)? {
-        return Err(FetchError::CacheConflict(destination.to_path_buf()));
+    fs::rename(temporary, destination).map_err(CacheError::write(destination))?;
+    check_existing(destination, sha256)
+}
+
+fn check_existing(destination: &Path, sha256: &str) -> Result<(), CacheError> {
+    if is_cached(destination, sha256)? {
+        return Ok(());
     }
-    sync_parent_directory(parent).map_err(write_error(parent))
+    Err(CacheError::Conflict {
+        path: destination.to_path_buf(),
+    })
 }
 
 /// Waits until no other process installs this file. The lock ends with the returned file.
-fn lock(destination: &Path) -> Result<File, FetchError> {
+fn lock(destination: &Path) -> Result<File, CacheError> {
     let path = hidden_sibling(destination, "install-lock");
     OpenOptions::new()
         .write(true)
@@ -106,13 +89,7 @@ fn lock(destination: &Path) -> Result<File, FetchError> {
         .truncate(false)
         .open(&path)
         .and_then(|file| file.lock().map(|()| file))
-        .map_err(write_error(&path))
-}
-
-/// Adds the path to an error of the file system.
-fn write_error(path: &Path) -> impl FnOnce(io::Error) -> FetchError {
-    let path = path.to_path_buf();
-    move |source| FetchError::WriteCache { path, source }
+        .map_err(CacheError::write(&path))
 }
 
 fn hidden_sibling(path: &Path, suffix: &str) -> PathBuf {
@@ -174,15 +151,15 @@ fn file_is_stale(path: &Path, maximum_age: Duration) -> bool {
 }
 
 #[cfg(unix)]
-fn sync_parent_directory(parent: &Path) -> io::Result<()> {
-    File::open(parent)?.sync_all()
+fn sync_directory(path: &Path) -> io::Result<()> {
+    File::open(path)?.sync_all()
 }
 
 #[cfg(not(unix))]
 #[expect(
     clippy::unnecessary_wraps,
-    reason = "all platforms share one fallible directory-sync call site"
+    reason = "all platforms share one call site"
 )]
-fn sync_parent_directory(_parent: &Path) -> io::Result<()> {
+fn sync_directory(_path: &Path) -> io::Result<()> {
     Ok(())
 }

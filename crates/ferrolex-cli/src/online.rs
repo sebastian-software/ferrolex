@@ -218,7 +218,7 @@ mod tests {
                 .expect("the service knows the command");
             assert_eq!(recorded, Recorded::Counted, "{arguments}");
         }
-        for dictionary in LIBREOFFICE_CATALOG {
+        for &dictionary in LIBREOFFICE_CATALOG {
             resource(dictionary).expect("the archive can be downloaded");
             let recorded = client
                 .record(DOWNLOADS, || download_dimensions(dictionary))

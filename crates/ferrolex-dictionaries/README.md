@@ -1,6 +1,6 @@
 # ferrolex-dictionaries
 
-A catalog of reviewed Hunspell dictionaries and a verifying installer for [ferrolex](https://github.com/sebastian-software/ferrolex).
+A catalog of reviewed Hunspell dictionaries for [ferrolex](https://github.com/sebastian-software/ferrolex) and a cache for their files.
 
 The crate contains no dictionaries and downloads none. The catalog has the license, the
 checksums, and the address of the ZIP archive of every dictionary:
@@ -12,8 +12,8 @@ let german = find_locale("de_DE").expect("the catalog has a German dictionary");
 println!("{}: {}", german.license_spdx_expression(), german.archive().url());
 ```
 
-`DictionaryInstaller` takes the files from a `Fetcher` that you provide, compares them with
-the checksums, and writes them into a directory that you choose. See the
+`DictionaryCache` compares files that you provide with the checksums and stores them in a
+directory that you choose. It also finds the dictionaries that are already there. See the
 [API documentation](https://docs.rs/ferrolex-dictionaries) and the
 [dictionary workflow](https://github.com/sebastian-software/ferrolex/blob/main/docs/dictionary-fetching.md).
 

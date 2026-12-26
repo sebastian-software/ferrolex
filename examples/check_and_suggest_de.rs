@@ -11,7 +11,8 @@ use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
 
-use ferrolex::{catalog_import_options, find_locale, import_with_options};
+use ferrolex::dictionaries::find_locale;
+use ferrolex::{catalog_import_options, import_with_options};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let directory = std::env::args().nth(1);
