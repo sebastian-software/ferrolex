@@ -61,23 +61,24 @@ in `Cargo.toml`, then run
 `python3 scripts/workspace-rust-version.py --sync`; the matching `--check` runs
 in `just gate` and in CI and fails on drift.
 
-The pinned `rust-toolchain.toml` selects the supported toolchain locally; run
-the same core checks as CI:
+The pinned `rust-toolchain.toml` selects the supported toolchain locally. CI also
+runs the checks with the newest stable Rust, whose Clippy can find more. Run the
+same core checks as CI:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
 These commands mirror the Rust gate in the [CI workflow](.github/workflows/ci.yml):
 
-- Workspace lints enable `clippy::pedantic` as a warning in the
-  [workspace lint configuration](Cargo.toml#L103-L105), while `-D warnings`
-  promotes every Clippy warning to a failure.
+- The `[workspace.lints]` tables in [Cargo.toml](Cargo.toml) select the lints of
+  the compiler and of Clippy for all crates, and `-D warnings` promotes every
+  warning to a failure. An exception needs an `#[expect]` with a reason.
 - `RUSTDOCFLAGS="-D warnings"` applies the same fail-on-warning policy to
-  rustdoc, including missing or malformed documentation.
+  rustdoc, for example to broken links.
 - Pull-request titles must use the Conventional Commits format; the
   [title workflow](.github/workflows/conventional-commits.yml) checks the
   title independently of the commit messages.
