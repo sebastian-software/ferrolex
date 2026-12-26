@@ -1,9 +1,9 @@
 //! Uses the library only through the `ferrolex` crate.
 
+use ferrolex::dictionaries::find_locale;
 use ferrolex::{
     Checker, Completeness, Explanation, HunspellDictionary, ImportOptions, Rejection,
-    SuggestOptions, Suggester, WordList, catalog_import_options, find_locale, import,
-    import_with_options,
+    SuggestOptions, Suggester, WordList, catalog_import_options, import, import_with_options,
 };
 
 const AFFIX: &[u8] = b"SET UTF-8\nTRY esianrtolcdugmphbyfvkwz\nSFX S Y 1\nSFX S 0 s .\n";
@@ -56,11 +56,4 @@ fn only_malformed_catalog_dictionaries_need_tolerance() {
     let affix = b"SET UTF-8\nREP 1\nREP a b\nREP c d\n";
     import(affix, b"1\nword\n").unwrap_err();
     import_with_options(affix, b"1\nword\n", options).unwrap();
-}
-
-#[test]
-fn crates_are_available_as_modules() {
-    let _ = ferrolex::suggest::SuggestOptions::default();
-    let _ = ferrolex::hunspell::ImportOptions::default();
-    let _ = ferrolex::dictionaries::find_locale("en_US");
 }

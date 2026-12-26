@@ -1,8 +1,6 @@
-//! Public umbrella crate for ferrolex.
+//! Spell checking with Hunspell dictionaries and word lists.
 //!
-//! The workspace keeps focused crates for import, compilation, suggestions,
-//! and integration adapters. This package is the one-product release boundary
-//! and exposes the supported product crates through one version-locked API.
+//! [`import`] loads a Hunspell dictionary:
 //!
 //! ```
 //! use ferrolex::import;
@@ -28,27 +26,35 @@
 //! assert_eq!(suggester.suggest("ferolex").words, ["ferrolex"]);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! The crate contains no dictionaries. The module [`dictionaries`] knows where to get
+//! reviewed ones.
+//!
+//! ferrolex consists of several crates. This one has everything that most programs need from
+//! them. Source code is checked by
+//! [`ferrolex-code`](https://docs.rs/ferrolex-code), other text by
+//! [`ferrolex-text`](https://docs.rs/ferrolex-text), and
+//! [`ferrolex-compiler`](https://docs.rs/ferrolex-compiler) turns large word lists into files
+//! that load faster.
 
 #![forbid(unsafe_code)]
 
-pub use ferrolex_core::*;
-
-/// Verified dictionary catalogs and caller-controlled installers.
+/// The catalog of reviewed dictionaries and a cache for their files.
 pub use ferrolex_dictionaries as dictionaries;
-/// Spell checking with Hunspell dictionaries.
-pub use ferrolex_hunspell as hunspell;
-/// Suggestions from word lists and combined dictionaries.
-pub use ferrolex_suggest as suggest;
 
-pub use ferrolex_dictionaries::{
-    CacheError, DictionaryArchive, DictionaryCache, DictionarySource, InstalledDictionary,
-    LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, LibreOfficeDictionary, find_locale,
+pub use ferrolex_core::{
+    Candidate, CandidateSource, Checker, CheckerBuilder, Completeness,
+    DEFAULT_SUGGESTION_TIME_LIMIT, Dictionary, Normalization, SuggestionSource, Suggestions,
+    UserDictionary, UserDictionaryError, UserWordError, WordList, WordListError,
+    contains_normalized,
 };
 pub use ferrolex_hunspell::{
     AcceptedPiece, AffixKind, AppliedAffix, Derivation, Explanation, HunspellDictionary,
     ImportError, ImportOptions, Rejection, SourceFile, import, import_with_options,
 };
 pub use ferrolex_suggest::{SuggestOptions, Suggester};
+
+use dictionaries::LibreOfficeDictionary;
 
 /// Returns the options that are needed to load a dictionary from the catalog.
 ///

@@ -40,9 +40,8 @@ recognition and suggestions.
 - `ferrolex-node` makes the engine available in Node.js. It should expose the same
   concepts rather than grow a separate spell checker.
 
-The root `ferrolex` crate is the public Rust package. It re-exports these crates as
-`ferrolex::hunspell`, `ferrolex::suggest`, and `ferrolex::dictionaries`, with common types
-also at the crate root.
+The root `ferrolex` crate is the public Rust package. It re-exports what programs need from
+these crates, and the catalog as `ferrolex::dictionaries`.
 
 ## Supporting crates
 
