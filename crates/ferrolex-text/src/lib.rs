@@ -22,7 +22,7 @@
 use std::ops::Range;
 
 use ferrolex_core::{Dictionary, contains_normalized};
-use unicode_normalization::char::canonical_combining_class;
+use unicode_normalization::char::is_combining_mark;
 
 /// A misspelled natural-language token and its byte range in the input text.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -99,7 +99,7 @@ impl<'text> Iterator for WordTokens<'text> {
             let remaining = &self.text[self.next_byte..];
             let (start_offset, first_character) = remaining
                 .char_indices()
-                .find(|(_, character)| character.is_alphabetic())?;
+                .find(|(_, character)| is_letter(*character))?;
             let start = self.next_byte + start_offset;
             let mut end = start + first_character.len_utf8();
             let tail_start = end;
@@ -114,7 +114,7 @@ impl<'text> Iterator for WordTokens<'text> {
 
                 let next_is_letter = characters
                     .peek()
-                    .is_some_and(|(_, next_character)| next_character.is_alphabetic());
+                    .is_some_and(|(_, next_character)| is_letter(*next_character));
                 if matches!(character, '\'' | '’') && next_is_letter {
                     end = character_end;
                     continue;
@@ -135,8 +135,13 @@ impl<'text> Iterator for WordTokens<'text> {
     }
 }
 
+/// Some combining marks, such as vowel signs, also count as alphabetic in Unicode.
+fn is_letter(character: char) -> bool {
+    character.is_alphabetic() && !is_combining_mark(character)
+}
+
 fn is_word_character(character: char) -> bool {
-    character.is_alphabetic() || canonical_combining_class(character) != 0
+    character.is_alphabetic() || is_combining_mark(character)
 }
 
 /// The zero-width non-joiner and joiner control how the letters around them connect.
@@ -184,6 +189,19 @@ mod tests {
             self.lookups.fetch_add(1, Ordering::Relaxed);
             word == self.accepted
         }
+    }
+
+    #[test]
+    fn leaves_the_marks_of_symbols_out_of_words() {
+        let dictionary = WordList::new(["Word"]).expect("test entries are valid");
+        // Unicode counts both marks as alphabetic.
+        let text = "Word=\u{5b0}Wrod Word'\u{345}Wrod क\u{93e}";
+
+        let misspellings: Vec<_> = check_text(&dictionary, text)
+            .map(|misspelling| misspelling.word())
+            .collect();
+
+        assert_eq!(misspellings, ["Wrod", "Wrod", "क\u{93e}"]);
     }
 
     #[test]

@@ -212,7 +212,7 @@ fn vowel_signs_belong_to_the_letter_before_them() {
     // One letter with a vowel sign is shorter than the minimum length.
     let dictionary = WordList::new(["Word"]).expect("test words are valid");
     let analyzer = Analyzer::builder(&dictionary).build();
-    assert!(analyzer.check_identifier("Word_का").findings().is_empty());
+    assert_eq!(analyzer.check_identifier("Word_का").findings(), []);
     assert_eq!(analyzer.check_identifier("Word_काम").findings().len(), 1);
 }
 
