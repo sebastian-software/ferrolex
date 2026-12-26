@@ -12,7 +12,6 @@ use std::time::{Duration, SystemTime};
 use ferrolex_core::{Normalization, UserDictionary, WordList};
 
 use crate::error::CliError;
-use crate::output::{RunOutcome, print_line};
 
 const STALE_TEMPORARY_FILE_AGE: Duration = Duration::from_hours(1);
 
@@ -56,8 +55,9 @@ fn parse(path: &Path, text: &str) -> Result<WordList, CliError> {
     })
 }
 
-/// Adds a word at the end of the file. Everything else in it stays as it is.
-pub(crate) fn add_word(word: &str, path: &Path) -> Result<RunOutcome, CliError> {
+/// Adds a word at the end of the file unless it is already there. Everything else in the
+/// file stays as it is. Returns whether the word is new.
+pub(crate) fn add_word(word: &str, path: &Path) -> Result<bool, CliError> {
     let parent = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(CliError::write(path))?;
     // Replacing a link would separate the dictionary from the file it stands for.
@@ -79,12 +79,7 @@ pub(crate) fn add_word(word: &str, path: &Path) -> Result<RunOutcome, CliError> 
         text.push_str(&addition);
         atomic_write(&target, &text)?;
     }
-    print_line(format_args!(
-        "{}: {}",
-        if is_new { "added" } else { "already present" },
-        path.display()
-    ))?;
-    Ok(RunOutcome::Success)
+    Ok(is_new)
 }
 
 /// The file that a link stands for, even if it does not exist yet.
@@ -286,9 +281,9 @@ mod tests {
         let read = || fs::read_to_string(&path).expect("the dictionary is readable");
 
         // With another form of the last letter.
-        add_word("cafe\u{301}", &path).expect("the word is valid");
+        assert!(!add_word("cafe\u{301}", &path).expect("the word is valid"));
         assert_eq!(read(), "# Names\nZoe\n\n# Terms\ncafé");
-        add_word("Adele\u{301}", &path).expect("the word is valid");
+        assert!(add_word("Adele\u{301}", &path).expect("the word is valid"));
         assert_eq!(read(), "# Names\nZoe\n\n# Terms\ncafé\nAdelé\n");
     }
 
