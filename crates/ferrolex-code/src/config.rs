@@ -2,7 +2,8 @@
 
 use std::collections::BTreeSet;
 use std::error::Error;
-use std::fmt::{self, Display, Write as _};
+use std::fmt::{self, Display};
+use std::str::FromStr;
 
 use crate::{CommentSyntax, SingleLetterPrefix, TokenClass};
 
@@ -13,6 +14,15 @@ use crate::{CommentSyntax, SingleLetterPrefix, TokenClass};
 /// `ignore-word = value`, `ignore-pattern = regex`,
 /// `minimum-word-length = number`, `single-letter-prefix = join|separate`,
 /// `include = glob`, and `exclude = glob`.
+///
+/// ```
+/// use ferrolex_code::ProjectConfig;
+///
+/// let config: ProjectConfig = "ignore-word = Ferrolex\ninclude = src/**".parse()?;
+/// assert_eq!(config.include_patterns().collect::<Vec<_>>(), ["src/**"]);
+/// assert_eq!(config.to_string(), "ignore-word = Ferrolex\ninclude = src/**\n");
+/// # Ok::<(), ferrolex_code::ProjectConfigError>(())
+/// ```
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProjectConfig {
     pub(crate) ignored_words: BTreeSet<Box<str>>,
@@ -30,29 +40,6 @@ pub struct ProjectConfig {
 }
 
 impl ProjectConfig {
-    /// Parses the stable line-oriented project configuration format.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ProjectConfigError::InvalidLine`] when an entry is malformed,
-    /// empty, or uses an unsupported key or value.
-    pub fn from_text(text: &str) -> Result<Self, ProjectConfigError> {
-        let mut config = Self::default();
-        for (index, line) in text.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            config
-                .read_line(line)
-                .map_err(|message| ProjectConfigError::InvalidLine {
-                    line: index + 1,
-                    message,
-                })?;
-        }
-        Ok(config)
-    }
-
     /// Reads one setting, or returns what is wrong with it.
     fn read_line(&mut self, line: &str) -> Result<(), String> {
         let (key, value) = line.split_once('=').ok_or("expected `key = value`")?;
@@ -100,41 +87,6 @@ impl ProjectConfig {
         Ok(())
     }
 
-    /// Serializes this configuration in canonical deterministic order.
-    #[must_use]
-    pub fn to_text(&self) -> String {
-        let mut text = ConfigText::default();
-        text.add("ignore-word", &self.ignored_words);
-        text.add("ignore-pattern", &self.ignored_patterns);
-        text.add("minimum-word-length", self.minimum_word_length);
-        text.add(
-            "single-letter-prefix",
-            self.single_letter_prefix.map(|prefix| match prefix {
-                SingleLetterPrefix::Join => "join",
-                SingleLetterPrefix::Separate => "separate",
-            }),
-        );
-        text.add("include", &self.include_patterns);
-        text.add("exclude", &self.exclude_patterns);
-        let names = |classes: &BTreeSet<TokenClass>| -> Vec<_> {
-            classes.iter().map(|class| class.config_name()).collect()
-        };
-        text.add("ignore-class", names(&self.ignored_classes));
-        text.add("check-class", names(&self.checked_classes));
-        text.add("dictionary", &self.dictionary_paths);
-        text.add("compiled-dictionary", &self.compiled_dictionary_paths);
-        text.add("hunspell", &self.hunspell_paths);
-        text.add(
-            "comment-syntax",
-            self.comment_syntax.as_ref().map(|syntax| match syntax {
-                CommentSyntax::None => "none".to_owned(),
-                CommentSyntax::Html => "html".to_owned(),
-                CommentSyntax::Line(prefix) => format!("line:{prefix}"),
-            }),
-        );
-        text.0
-    }
-
     /// Returns configured file-selection include globs in deterministic order.
     pub fn include_patterns(&self) -> impl Iterator<Item = &str> {
         self.include_patterns.iter().map(AsRef::as_ref)
@@ -167,37 +119,100 @@ impl ProjectConfig {
     }
 }
 
-#[derive(Default)]
-struct ConfigText(String);
+impl FromStr for ProjectConfig {
+    type Err = ProjectConfigError;
 
-impl ConfigText {
-    fn add<T: Display>(&mut self, key: &str, values: impl IntoIterator<Item = T>) {
-        for value in values {
-            writeln!(self.0, "{key} = {value}").expect("writing to a string cannot fail");
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let mut config = Self::default();
+        for (index, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            config
+                .read_line(line)
+                .map_err(|message| ProjectConfigError {
+                    line: index + 1,
+                    message,
+                })?;
         }
+        Ok(config)
     }
 }
 
-/// A syntactic error in [`ProjectConfig`].
+/// Writes the text form in canonical deterministic order.
+impl Display for ProjectConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut lines = Lines(formatter);
+        lines.add("ignore-word", &self.ignored_words)?;
+        lines.add("ignore-pattern", &self.ignored_patterns)?;
+        lines.add("minimum-word-length", self.minimum_word_length)?;
+        lines.add(
+            "single-letter-prefix",
+            self.single_letter_prefix.map(|prefix| match prefix {
+                SingleLetterPrefix::Join => "join",
+                SingleLetterPrefix::Separate => "separate",
+            }),
+        )?;
+        lines.add("include", &self.include_patterns)?;
+        lines.add("exclude", &self.exclude_patterns)?;
+        lines.add("ignore-class", class_names(&self.ignored_classes))?;
+        lines.add("check-class", class_names(&self.checked_classes))?;
+        lines.add("dictionary", &self.dictionary_paths)?;
+        lines.add("compiled-dictionary", &self.compiled_dictionary_paths)?;
+        lines.add("hunspell", &self.hunspell_paths)?;
+        lines.add(
+            "comment-syntax",
+            self.comment_syntax.as_ref().map(|syntax| match syntax {
+                CommentSyntax::None => "none".to_owned(),
+                CommentSyntax::Html => "html".to_owned(),
+                CommentSyntax::Line(prefix) => format!("line:{prefix}"),
+            }),
+        )
+    }
+}
+
+fn class_names(classes: &BTreeSet<TokenClass>) -> impl Iterator<Item = &'static str> {
+    classes.iter().map(|class| class.config_name())
+}
+
+struct Lines<'formatter, 'buffer>(&'formatter mut fmt::Formatter<'buffer>);
+
+impl Lines<'_, '_> {
+    fn add<T: Display>(&mut self, key: &str, values: impl IntoIterator<Item = T>) -> fmt::Result {
+        for value in values {
+            writeln!(self.0, "{key} = {value}")?;
+        }
+        Ok(())
+    }
+}
+
+/// A line of a [`ProjectConfig`] that is malformed, empty, or has an unsupported key or
+/// value.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum ProjectConfigError {
-    /// A non-comment configuration line was invalid.
-    InvalidLine {
-        /// One-based line number.
-        line: usize,
-        /// A concise diagnostic.
-        message: String,
-    },
+pub struct ProjectConfigError {
+    line: usize,
+    message: String,
+}
+
+impl ProjectConfigError {
+    /// Returns the one-based number of the line.
+    #[must_use]
+    pub const fn line(&self) -> usize {
+        self.line
+    }
+
+    /// Returns what is wrong with the line.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
+    }
 }
 
 impl Display for ProjectConfigError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidLine { line, message } => {
-                write!(formatter, "project config line {line}: {message}")
-            }
-        }
+        let Self { line, message } = self;
+        write!(formatter, "line {line}: {message}")
     }
 }
 

@@ -8,7 +8,7 @@ use app_tracking::cli::TelemetryCommandError;
 use clap::error::ErrorKind;
 use ferralk::WalkError;
 use ferralk::ferralk_glob::PatternError;
-use ferrolex_code::{AnalyzerConfigError, ProjectConfigError};
+use ferrolex_code::{IgnorePatternError, ProjectConfigError};
 use ferrolex_compiler::{CompileError, FrequencyListError, LoadError};
 use ferrolex_core::{UserWordError, WordListError};
 use ferrolex_dictionaries::{FetchError, ManifestError};
@@ -62,9 +62,9 @@ pub(crate) enum CliError {
         source: ProjectConfigError,
     },
     #[error("invalid project configuration `{}`", path.display())]
-    AnalyzerConfig {
+    IgnorePattern {
         path: PathBuf,
-        source: AnalyzerConfigError,
+        source: IgnorePatternError,
     },
     #[error("invalid entry in the dictionary catalog")]
     Catalog(#[source] ManifestError),

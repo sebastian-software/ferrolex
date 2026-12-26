@@ -1,3 +1,4 @@
+use std::error::Error as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ferrolex_core::{Checker, Dictionary, Normalization, UserDictionary, WordList};
@@ -6,7 +7,7 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use crate::{
     Analyzer, CommentSyntax, DirectiveProblem, Document, IdentifierSegment, IdentifierSplitConfig,
-    ProjectConfig, ProjectConfigError, SingleLetterPrefix, TokenClass, split_identifier,
+    ProjectConfig, SingleLetterPrefix, TokenClass, split_identifier,
 };
 
 fn classify(token: &str) -> TokenClass {
@@ -228,14 +229,10 @@ fn suggestions_keep_the_case_of_decomposed_words() {
 
 #[test]
 fn project_configuration_round_trips_and_changes_analysis() {
-    let config = ProjectConfig::from_text(
-        "# project policy\nignore-word = Ferrolex\nignore-pattern = ^generated_[a-z]+$\nminimum-word-length = 3\nsingle-letter-prefix = separate\ninclude = **/*.rs\nexclude = target/**\n",
-    )
-    .expect("configuration is valid");
-    assert_eq!(
-        ProjectConfig::from_text(&config.to_text()),
-        Ok(config.clone())
-    );
+    let config: ProjectConfig = "# project policy\nignore-word = Ferrolex\nignore-pattern = ^generated_[a-z]+$\nminimum-word-length = 3\nsingle-letter-prefix = separate\ninclude = **/*.rs\nexclude = target/**\n"
+        .parse()
+        .expect("configuration is valid");
+    assert_eq!(config.to_string().parse(), Ok(config.clone()));
 
     let dictionary = WordList::new(["Auth"]).expect("test words are valid");
     let analyzer = Analyzer::builder(&dictionary)
@@ -251,20 +248,24 @@ fn project_configuration_round_trips_and_changes_analysis() {
 
 #[test]
 fn project_configuration_reports_line_or_pattern_errors() {
-    assert_eq!(
-        ProjectConfig::from_text("unknown = value\n"),
-        Err(ProjectConfigError::InvalidLine {
-            line: 1,
-            message: "unknown key `unknown`".to_owned(),
-        })
-    );
+    let error = "\nunknown = value\n"
+        .parse::<ProjectConfig>()
+        .expect_err("the key is unknown");
+    assert_eq!(error.line(), 2);
+    assert_eq!(error.message(), "unknown key `unknown`");
+    assert_eq!(error.to_string(), "line 2: unknown key `unknown`");
 
-    let config =
-        ProjectConfig::from_text("ignore-pattern = [\n").expect("syntax alone is preserved");
     let empty = WordList::new(std::iter::empty::<&str>()).expect("empty dictionary is valid");
-    Analyzer::builder(&empty)
-        .project_config(&config)
-        .expect_err("the pattern is not valid");
+    for pattern in ["[", "a)|(b"] {
+        let config: ProjectConfig = format!("ignore-pattern = {pattern}\n")
+            .parse()
+            .expect("the pattern is not checked yet");
+        let error = Analyzer::builder(&empty)
+            .project_config(&config)
+            .expect_err("the pattern is not valid");
+        assert_eq!(error.pattern(), pattern);
+        assert!(error.source().is_some());
+    }
 }
 
 #[test]
@@ -436,14 +437,17 @@ fn leaves_punctuation_after_a_word_out_of_its_token() {
 }
 
 #[test]
-fn anchors_ignore_patterns_before_compilation() {
+fn ignore_patterns_match_whole_tokens() {
     let dictionary = WordList::new(std::iter::empty::<&str>()).expect("empty dictionary is valid");
-    let analyzer = Analyzer::builder(&dictionary)
-        .ignore_pattern("foo|foobar")
-        .expect("pattern is valid")
-        .build();
-
-    assert_eq!(analyzer.check(&Document::new("foobar")).findings(), []);
+    for pattern in ["foo|foobar", "(?x) foo | foobar # with a comment"] {
+        let analyzer = Analyzer::builder(&dictionary)
+            .ignore_pattern(pattern)
+            .expect("pattern is valid")
+            .build();
+        let findings = |text| analyzer.check(&Document::new(text)).findings().len();
+        assert_eq!(findings("foobar"), 0, "{pattern}");
+        assert_eq!(findings("foobars"), 1, "{pattern}");
+    }
 }
 
 #[test]

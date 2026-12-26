@@ -16,9 +16,10 @@ fn fuzz_dictionary() -> &'static WordList {
 
 fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(data);
-    if let Ok(config) = ProjectConfig::from_text(&text) {
-        let canonical = config.to_text();
-        let reparsed = ProjectConfig::from_text(&canonical)
+    if let Ok(config) = text.parse::<ProjectConfig>() {
+        let reparsed: ProjectConfig = config
+            .to_string()
+            .parse()
             .expect("canonical project configuration must parse");
         assert_eq!(config, reparsed);
 

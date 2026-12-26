@@ -46,27 +46,32 @@ impl Default for AnalyzerConfig {
     }
 }
 
-/// A configuration error for [`AnalyzerBuilder`].
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum AnalyzerConfigError {
-    /// An ignore pattern is not a valid regular expression.
-    InvalidIgnorePattern(regex::Error),
+/// An ignore pattern that is not a valid regular expression.
+///
+/// The source of the error says why.
+#[derive(Clone, Debug)]
+pub struct IgnorePatternError {
+    pattern: String,
+    source: regex::Error,
 }
 
-impl fmt::Display for AnalyzerConfigError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidIgnorePattern(_) => formatter.write_str("invalid ignore pattern"),
-        }
+impl IgnorePatternError {
+    /// Returns the pattern.
+    #[must_use]
+    pub fn pattern(&self) -> &str {
+        &self.pattern
     }
 }
 
-impl Error for AnalyzerConfigError {
+impl fmt::Display for IgnorePatternError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "invalid ignore pattern `{}`", self.pattern)
+    }
+}
+
+impl Error for IgnorePatternError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::InvalidIgnorePattern(error) => Some(error),
-        }
+        Some(&self.source)
     }
 }
 
@@ -83,9 +88,9 @@ impl<'dictionary> AnalyzerBuilder<'dictionary> {
     ///
     /// # Errors
     ///
-    /// Returns [`AnalyzerConfigError::InvalidIgnorePattern`] when a configured
-    /// `ignore-pattern` is not a valid regular expression.
-    pub fn project_config(mut self, project: &ProjectConfig) -> Result<Self, AnalyzerConfigError> {
+    /// Returns an error when a configured `ignore-pattern` is not a valid regular
+    /// expression.
+    pub fn project_config(mut self, project: &ProjectConfig) -> Result<Self, IgnorePatternError> {
         for word in &project.ignored_words {
             self = self.ignore_word(word.clone());
         }
@@ -129,12 +134,19 @@ impl<'dictionary> AnalyzerBuilder<'dictionary> {
     ///
     /// # Errors
     ///
-    /// Returns [`AnalyzerConfigError::InvalidIgnorePattern`] when `pattern`
-    /// cannot be compiled.
-    pub fn ignore_pattern(mut self, pattern: &str) -> Result<Self, AnalyzerConfigError> {
-        let pattern = Regex::new(&format!(r"\A(?:{pattern})\z"))
-            .map_err(AnalyzerConfigError::InvalidIgnorePattern)?;
-        self.config.ignored_patterns.push(pattern);
+    /// Returns an error when `pattern` is not a valid regular expression.
+    pub fn ignore_pattern(mut self, pattern: &str) -> Result<Self, IgnorePatternError> {
+        // Alone, `a)|(b` is not valid. In `(?x)a # b`, the comment needs a line of its own.
+        let whole_token = Regex::new(pattern)
+            .and_then(|_| {
+                Regex::new(&format!(r"\A(?:{pattern})\z"))
+                    .or_else(|_| Regex::new(&format!("\\A(?:{pattern}\n)\\z")))
+            })
+            .map_err(|source| IgnorePatternError {
+                pattern: pattern.to_owned(),
+                source,
+            })?;
+        self.config.ignored_patterns.push(whole_token);
         Ok(self)
     }
 

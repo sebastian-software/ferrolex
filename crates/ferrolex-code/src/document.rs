@@ -4,6 +4,7 @@ use std::ops::Range;
 
 /// The comment syntax used to recognize ferrolex inline directives.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum CommentSyntax {
     /// Do not recognize inline directives.
     None,
