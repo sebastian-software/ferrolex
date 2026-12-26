@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::{CandidateSource, Completeness, Dictionary, SuggestionSource, Suggestions};
+use crate::{Candidate, CandidateSource, Completeness, Dictionary, SuggestionSource, Suggestions};
 
 /// A read-only composition of dictionaries.
 ///
@@ -104,51 +104,15 @@ fn alternate(lists: Vec<Vec<String>>) -> Vec<String> {
 }
 
 impl CandidateSource for Checker {
-    fn visit_candidates(&self, visitor: &mut dyn FnMut(&str) -> bool) {
-        let mut keep_going = true;
-        for source in self.candidate_sources() {
-            source.visit_candidates(&mut |word| {
-                keep_going = visitor(word);
-                keep_going
-            });
-            if !keep_going {
-                break;
-            }
-        }
-    }
-
-    fn contains_candidate(&self, word: &str) -> bool {
-        self.candidate_sources()
-            .any(|source| source.contains_candidate(word))
-    }
-
-    fn visit_nearby_candidates(
+    fn visit_candidates(
         &self,
-        query: &[char],
-        max_edit_distance: usize,
-        max_word_scalars: usize,
-        visitor: &mut dyn FnMut(&str) -> bool,
+        word: &str,
+        max_distance: usize,
+        visitor: &mut dyn FnMut(Candidate<'_>),
     ) {
-        let mut keep_going = true;
         for source in self.candidate_sources() {
-            source.visit_nearby_candidates(
-                query,
-                max_edit_distance,
-                max_word_scalars,
-                &mut |word| {
-                    keep_going = visitor(word);
-                    keep_going
-                },
-            );
-            if !keep_going {
-                break;
-            }
+            source.visit_candidates(word, max_distance, visitor);
         }
-    }
-
-    fn candidate_frequency(&self, candidate: &str) -> Option<u64> {
-        self.candidate_sources()
-            .find_map(|source| source.candidate_frequency(candidate))
     }
 }
 
@@ -256,13 +220,11 @@ mod tests {
             .build();
 
         let mut candidates = Vec::new();
-        checker.visit_candidates(&mut |candidate| {
-            candidates.push(candidate.to_owned());
-            true
+        checker.visit_candidates("oath", 100, &mut |candidate| {
+            candidates.push(candidate.word.to_owned());
         });
 
         assert_eq!(candidates, ["authentication", "OAuth"]);
-        assert!(checker.contains_candidate("authentication"));
         assert!(checker.as_suggestion_source().is_none());
     }
 

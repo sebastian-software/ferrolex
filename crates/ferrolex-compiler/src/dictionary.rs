@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::sync::{Arc, OnceLock};
 
-use ferrolex_core::{CandidateIndex, CandidateSource, Dictionary};
+use ferrolex_core::{Candidate, CandidateIndex, CandidateSource, Dictionary};
 
 use crate::format::{
     DATA_LEN_OFFSET, DATA_OFFSET, FEATURE_FREQUENCIES, FLAGS_OFFSET, FREQUENCY_SIZE, HEADER_SIZE,
@@ -182,10 +182,7 @@ impl CompiledDictionary {
     /// that require a structural guarantee should call [`Self::validate`]
     /// before using the artifact.
     pub fn words(&self) -> impl Iterator<Item = &str> + '_ {
-        (0..self.word_count).filter_map(|entry| {
-            let word = self.word_bytes(entry).ok()?;
-            std::str::from_utf8(word).ok()
-        })
+        (0..self.word_count).filter_map(|entry| self.word_at(entry))
     }
 
     /// Returns an optional ranking frequency for an exact stored word.
@@ -193,6 +190,10 @@ impl CompiledDictionary {
     pub fn frequency(&self, word: &str) -> Option<u64> {
         self.word_index(word)
             .and_then(|entry| self.frequency_at(entry))
+    }
+
+    fn word_at(&self, entry: usize) -> Option<&str> {
+        std::str::from_utf8(self.word_bytes(entry).ok()?).ok()
     }
 
     fn frequency_at(&self, entry: usize) -> Option<u64> {
@@ -245,32 +246,22 @@ impl CompiledDictionary {
 }
 
 impl CandidateSource for CompiledDictionary {
-    fn visit_candidates(&self, visitor: &mut dyn FnMut(&str) -> bool) {
-        for word in self.words() {
-            if !visitor(word) {
-                break;
+    fn visit_candidates(
+        &self,
+        word: &str,
+        max_distance: usize,
+        visitor: &mut dyn FnMut(Candidate<'_>),
+    ) {
+        let index = self.candidate_index.get_or_init(|| {
+            // The index never finds the empty text of malformed entries.
+            let words = (0..self.word_count).map(|entry| self.word_at(entry).unwrap_or_default());
+            CandidateIndex::new(words)
+        });
+        for entry in index.similar_to(word, max_distance) {
+            if let Some(word) = self.word_at(entry) {
+                visitor(Candidate::new(word).with_frequency(self.frequency_at(entry)));
             }
         }
-    }
-
-    fn contains_candidate(&self, word: &str) -> bool {
-        self.contains(word)
-    }
-
-    fn visit_nearby_candidates(
-        &self,
-        query: &[char],
-        max_edit_distance: usize,
-        max_word_scalars: usize,
-        visitor: &mut dyn FnMut(&str) -> bool,
-    ) {
-        self.candidate_index
-            .get_or_init(|| CandidateIndex::new(self.words(), max_word_scalars))
-            .visit_nearby(query, max_edit_distance, max_word_scalars, visitor);
-    }
-
-    fn candidate_frequency(&self, candidate: &str) -> Option<u64> {
-        self.frequency(candidate)
     }
 }
 

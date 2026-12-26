@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 
 use unicode_normalization::{UnicodeNormalization, is_nfc, is_nfkc};
 
-use crate::{CandidateIndex, CandidateSource, SuggestionSource};
+use crate::{Candidate, CandidateIndex, CandidateSource, SuggestionSource};
 
 /// An immutable collection that can recognize words.
 ///
@@ -221,14 +221,6 @@ impl WordList {
             .map(|(index, _)| self.word_at(index))
     }
 
-    /// Returns the lazily-built spelling-candidate index.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn candidate_index(&self, maximum_word_scalars: usize) -> &CandidateIndex {
-        self.candidate_index
-            .get_or_init(|| CandidateIndex::new(self.words(), maximum_word_scalars))
-    }
-
     fn from_entries<I, S>(normalization: Normalization, words: I) -> Result<Self, WordListError>
     where
         I: IntoIterator<Item = S>,
@@ -348,6 +340,22 @@ impl Dictionary for WordList {
 
     fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {
         Some(self)
+    }
+}
+
+impl CandidateSource for WordList {
+    fn visit_candidates(
+        &self,
+        word: &str,
+        max_distance: usize,
+        visitor: &mut dyn FnMut(Candidate<'_>),
+    ) {
+        let index = self
+            .candidate_index
+            .get_or_init(|| CandidateIndex::new(self.words()));
+        for position in index.similar_to(word, max_distance) {
+            visitor(Candidate::new(self.word_at(position)));
+        }
     }
 }
 

@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
 
-use ferrolex_core::CandidateSource;
+use ferrolex_core::{Candidate, Dictionary};
 
 /// The largest accepted distance between a misspelled word and a suggestion.
 const MAX_DISTANCE: usize = 2;
@@ -18,35 +18,40 @@ pub(crate) struct SimilarWord {
     pub(crate) distance: usize,
 }
 
-/// Finds the words that are at most two edits away from a misspelled word.
+/// Finds the words of all word lists that are at most two edits away from a misspelled word.
 ///
 /// They are unique and sorted by distance, then by frequency, then alphabetically.
-/// Their case follows the misspelled word if the source has them in that case.
-pub(crate) fn similar_words(source: &dyn CandidateSource, misspelled: &str) -> Vec<SimilarWord> {
+/// Their case follows the misspelled word if the dictionary accepts them in that case.
+pub(crate) fn similar_words(dictionary: &dyn Dictionary, misspelled: &str) -> Vec<SimilarWord> {
     let mut query = Vec::new();
     if misspelled.is_empty() || !lowercase_into(misspelled, &mut query) {
         return Vec::new();
     }
+    let Some(source) = dictionary.as_candidate_source() else {
+        return Vec::new();
+    };
     let case = Case::of(misspelled);
     let mut candidate_chars = Vec::new();
     let mut edit_distance = EditDistance::default();
     let mut found = Vec::new();
-    source.visit_nearby_candidates(&query, MAX_DISTANCE, MAX_CHARS, &mut |candidate| {
-        if lowercase_into(candidate, &mut candidate_chars)
+    source.visit_candidates(misspelled, MAX_DISTANCE, &mut |candidate| {
+        let Candidate {
+            word, frequency, ..
+        } = candidate;
+        if lowercase_into(word, &mut candidate_chars)
             && let Some(distance) = edit_distance.within_maximum(&query, &candidate_chars)
         {
-            let mut word = case.apply(candidate);
-            // "Nato" has to become "NATO" if the list has no "Nato": it is not correct.
-            if word != candidate && !source.contains_candidate(&word) {
-                candidate.clone_into(&mut word);
-            }
-            if word != misspelled {
-                let frequency = source.candidate_frequency(candidate);
-                found.push((distance, Reverse(frequency), word));
-            }
+            found.push((distance, Reverse(frequency), word.to_owned()));
         }
-        true
     });
+    for (_, _, word) in &mut found {
+        // "Nato" has to become "NATO" if there is no "Nato": it is not correct.
+        let recased = case.apply(word);
+        if recased != *word && dictionary.contains(&recased) {
+            *word = recased;
+        }
+    }
+    found.retain(|(_, _, word)| word != misspelled);
     found.sort_unstable();
     let mut seen = HashSet::new();
     found.retain(|(_, _, word)| seen.insert(word.clone()));
@@ -144,24 +149,38 @@ impl EditDistance {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::{EditDistance, MAX_CHARS, similar_words};
-    use ferrolex_core::{CandidateSource, WordList};
+    use ferrolex_core::{Candidate, CandidateSource, Dictionary, WordList};
     use proptest::prelude::*;
 
-    /// Lists words in the given order, with their frequency.
-    struct Candidates<'words>(&'words [(&'words str, Option<u64>)]);
+    /// Lists words in the given order, with their frequency. Like a dictionary that can
+    /// change, it is locked while it is in use.
+    #[derive(Debug)]
+    struct Candidates<'words>(Mutex<&'words [(&'words str, Option<u64>)]>);
 
-    impl CandidateSource for Candidates<'_> {
-        fn visit_candidates(&self, visitor: &mut dyn FnMut(&str) -> bool) {
-            for (word, _) in self.0 {
-                if !visitor(word) {
-                    break;
-                }
-            }
+    impl Dictionary for Candidates<'_> {
+        fn contains(&self, word: &str) -> bool {
+            let words = self.0.try_lock().expect("the search is over");
+            words.iter().any(|(known, _)| *known == word)
         }
 
-        fn candidate_frequency(&self, candidate: &str) -> Option<u64> {
-            self.0.iter().find(|(word, _)| *word == candidate)?.1
+        fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {
+            Some(self)
+        }
+    }
+
+    impl CandidateSource for Candidates<'_> {
+        fn visit_candidates(
+            &self,
+            _word: &str,
+            _max_distance: usize,
+            visitor: &mut dyn FnMut(Candidate<'_>),
+        ) {
+            for &(word, frequency) in *self.0.lock().expect("nothing has failed") {
+                visitor(Candidate::new(word).with_frequency(frequency));
+            }
         }
     }
 
@@ -200,12 +219,15 @@ mod tests {
 
     #[test]
     fn frequent_words_come_first_at_the_same_distance() {
-        let source = Candidates(&[("cat", Some(1)), ("cit", None), ("cut", Some(100))]);
-        let words: Vec<_> = similar_words(&source, "cot")
-            .into_iter()
-            .map(|w| w.word)
-            .collect();
-        assert_eq!(words, ["cut", "cat", "cit"]);
+        let words = [("cat", Some(1)), ("cit", None), ("cut", Some(100))];
+        let source = Candidates(Mutex::new(&words));
+        for misspelled in ["cot", "Cot"] {
+            let words: Vec<_> = similar_words(&source, misspelled)
+                .into_iter()
+                .map(|similar| similar.word)
+                .collect();
+            assert_eq!(words, ["cut", "cat", "cit"]);
+        }
     }
 
     #[test]

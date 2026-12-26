@@ -54,15 +54,16 @@ impl Default for SuggestOptions {
 }
 
 /// Finds suggestions for misspelled words in a dictionary.
-pub struct Suggester<'dictionary, D: ?Sized> {
-    dictionary: &'dictionary D,
+#[derive(Clone, Copy)]
+pub struct Suggester<'dictionary> {
+    dictionary: &'dictionary dyn Dictionary,
     options: SuggestOptions,
 }
 
-impl<'dictionary, D: Dictionary + ?Sized> Suggester<'dictionary, D> {
+impl<'dictionary> Suggester<'dictionary> {
     /// Creates a suggester for a dictionary.
     #[must_use]
-    pub const fn new(dictionary: &'dictionary D, options: SuggestOptions) -> Self {
+    pub const fn new(dictionary: &'dictionary dyn Dictionary, options: SuggestOptions) -> Self {
         Self {
             dictionary,
             options,
@@ -80,10 +81,7 @@ impl<'dictionary, D: Dictionary + ?Sized> Suggester<'dictionary, D> {
         if max_results == 0 {
             return Suggestions::default();
         }
-        let mut similar = self
-            .dictionary
-            .as_candidate_source()
-            .map_or_default(|source| similar_words(source, word));
+        let mut similar = similar_words(self.dictionary, word);
         similar.truncate(self.options.max_results.unwrap_or(DEFAULT_SIMILAR_WORDS));
         // They are sorted by distance.
         let distant = similar.split_off(similar.partition_point(|word| word.distance <= 1));

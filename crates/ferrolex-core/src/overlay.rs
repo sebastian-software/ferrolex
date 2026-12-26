@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::{LockResult, PoisonError, RwLock};
 
 use crate::lexicon::{text_entries, trim_entry};
-use crate::{CandidateSource, Dictionary, Normalization};
+use crate::{Candidate, CandidateSource, Dictionary, Normalization};
 
 /// Why a [`UserDictionary`] cannot contain a word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -189,6 +189,20 @@ impl Dictionary for UserDictionary {
 
     fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {
         Some(self)
+    }
+}
+
+impl CandidateSource for UserDictionary {
+    fn visit_candidates(
+        &self,
+        _word: &str,
+        _max_distance: usize,
+        visitor: &mut dyn FnMut(Candidate<'_>),
+    ) {
+        // The copy keeps the dictionary unlocked while the visitor works.
+        for word in self.snapshot() {
+            visitor(Candidate::new(&word));
+        }
     }
 }
 

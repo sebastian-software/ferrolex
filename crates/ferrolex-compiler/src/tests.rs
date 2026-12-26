@@ -112,18 +112,22 @@ fn compiled_dictionary_uses_allocation_free_exact_utf8_lookup() {
 }
 
 #[test]
-fn exposes_serialized_words_as_suggestion_candidates() {
+fn similar_words_are_candidates_with_their_frequency() {
     let dictionary = CompiledDictionary::load(
-        compile_words(["zebra", "東京", "apple"]).expect("valid words compile"),
+        compile_frequency_word_list("zebra\t1\n東京\t2\napple\t3\napply\t0\n")
+            .expect("valid words compile"),
     )
     .expect("artifact loads");
     let mut candidates = Vec::new();
-    dictionary.visit_candidates(&mut |word| {
-        candidates.push(word.to_owned());
-        true
+    dictionary.visit_candidates("aple", 1, &mut |candidate| {
+        candidates.push((candidate.word.to_owned(), candidate.frequency));
     });
 
-    assert_eq!(candidates, ["apple", "zebra", "東京"]);
+    // The index does not calculate the exact distance.
+    assert_eq!(
+        candidates,
+        [("apple".to_owned(), Some(3)), ("apply".to_owned(), None)]
+    );
 }
 
 #[test]

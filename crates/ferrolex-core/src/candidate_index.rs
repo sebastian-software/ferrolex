@@ -1,309 +1,188 @@
-use std::collections::{BTreeMap, BTreeSet};
+//! Finds the words of a list that can be similar to another word.
 
-/// A lazily-built, source-neutral index for bounded spelling candidates.
+use std::fmt;
+
+/// Longer words get no suggestions and are not suggested.
+const MAX_CHARS: usize = 64;
+
+/// An index for word lists that implement [`crate::CandidateSource`].
 ///
-/// The index keeps candidates in their source order and uses lowercase scalar
-/// lengths plus character postings to discard words that cannot be within a
-/// requested edit distance. The character-overlap bound is conservative for
-/// insertions, deletions, substitutions, and adjacent transpositions, so it
-/// never removes a candidate accepted by an OSA-distance check.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+/// It keeps the positions of the words, but no copies. The number of characters and the
+/// set of characters are enough to leave most of the words out.
+///
+/// ```
+/// use ferrolex_core::CandidateIndex;
+///
+/// let index = CandidateIndex::new(["apple", "word", "words"]);
+/// assert_eq!(index.similar_to("wrod", 1).collect::<Vec<_>>(), [1, 2]);
+/// ```
+#[derive(Clone, Default)]
 pub struct CandidateIndex {
-    candidates: Vec<Box<str>>,
-    lowercase_characters: Vec<Option<Box<[char]>>>,
-    indices_by_length: BTreeMap<usize, Vec<usize>>,
-    indices_by_character: BTreeMap<char, Vec<usize>>,
-    indexed_maximum_word_scalars: usize,
+    /// The words with each number of characters.
+    by_length: Vec<Vec<Entry>>,
+}
+
+impl fmt::Debug for CandidateIndex {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let words: usize = self.by_length.iter().map(Vec::len).sum();
+        formatter
+            .debug_struct("CandidateIndex")
+            .field("words", &words)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    characters: CharacterSet,
+    position: usize,
 }
 
 impl CandidateIndex {
-    /// Builds an index from candidates already arranged in deterministic order.
+    /// Creates an index for words. Their positions count from zero.
+    ///
+    /// Empty words and those with more than 64 lowercase characters have a position, but are
+    /// never found.
     #[must_use]
-    pub fn new<'candidate>(
-        candidates: impl IntoIterator<Item = &'candidate str>,
-        maximum_word_scalars: usize,
-    ) -> Self {
-        let mut index = Self {
-            indexed_maximum_word_scalars: maximum_word_scalars,
-            ..Self::default()
-        };
-        for candidate in candidates {
-            let candidate_index = index.candidates.len();
-            index.candidates.push(Box::from(candidate));
-            let Some(mut characters) = lowercase_bounded(candidate, maximum_word_scalars) else {
-                index.lowercase_characters.push(None);
-                continue;
-            };
-            index
-                .indices_by_length
-                .entry(characters.len())
-                .or_default()
-                .push(candidate_index);
-            characters.sort_unstable();
-            for character in characters.iter().copied() {
-                let postings = index.indices_by_character.entry(character).or_default();
-                if postings.last() != Some(&candidate_index) {
-                    postings.push(candidate_index);
+    pub fn new<'word>(words: impl IntoIterator<Item = &'word str>) -> Self {
+        let mut by_length = Vec::new();
+        for (position, word) in words.into_iter().enumerate() {
+            if let Some((length, characters)) = summarize(word) {
+                if by_length.len() <= length {
+                    by_length.resize_with(length + 1, Vec::new);
                 }
+                by_length[length].push(Entry {
+                    characters,
+                    position,
+                });
             }
-            index.lowercase_characters.push(Some(characters.into()));
         }
-        index
+        Self { by_length }
     }
 
-    /// Visits candidates that can still be within `maximum_distance` of `query`.
+    /// Returns the positions of all words that are at most `max_distance` edits away from
+    /// `word`, and of some others.
     ///
-    /// Query scalars are lowercased internally using the same Unicode mapping
-    /// applied to indexed candidates.
-    ///
-    /// Candidates are emitted in their original deterministic order. Returning
-    /// `false` from `visitor` stops the traversal.
-    pub fn visit_nearby(
-        &self,
-        query: &[char],
-        maximum_distance: usize,
-        maximum_word_scalars: usize,
-        visitor: &mut dyn FnMut(&str) -> bool,
-    ) {
-        let Some(query) = lowercase_characters_bounded(query.iter().copied(), maximum_word_scalars)
-        else {
-            return;
-        };
-        let query_length = query.len();
-        if maximum_word_scalars > self.indexed_maximum_word_scalars {
-            self.visit_nearby_linear(&query, maximum_distance, maximum_word_scalars, visitor);
-            return;
-        }
-        let minimum_length = query.len().saturating_sub(maximum_distance);
-        let maximum_length = query
-            .len()
-            .saturating_add(maximum_distance)
-            .min(maximum_word_scalars);
-        let mut possible = BTreeSet::new();
-
-        if query.is_empty() || maximum_distance >= query.len() {
-            for (_, indices) in self
-                .indices_by_length
-                .range(minimum_length..=maximum_length)
-            {
-                possible.extend(indices.iter().copied());
-            }
+    /// Edits are counted as in [`crate::CandidateSource::visit_candidates`]. There are no
+    /// similar words if `word` is empty or has more than 64 lowercase characters.
+    pub fn similar_to(&self, word: &str, max_distance: usize) -> impl Iterator<Item = usize> {
+        let (length, characters) = summarize(word).unwrap_or_default();
+        let lengths = if length == 0 {
+            0..0
         } else {
-            for character in query.iter().copied().collect::<BTreeSet<_>>() {
-                if let Some(indices) = self.indices_by_character.get(&character) {
-                    possible.extend(indices.iter().copied());
-                }
-            }
-        }
-
-        let mut sorted_query = query;
-        sorted_query.sort_unstable();
-        for candidate_index in possible {
-            let Some(candidate_characters) = &self.lowercase_characters[candidate_index] else {
-                continue;
-            };
-            if candidate_characters.len() < minimum_length
-                || candidate_characters.len() > maximum_length
-            {
-                continue;
-            }
-            let minimum_overlap = query_length
-                .max(candidate_characters.len())
-                .saturating_sub(maximum_distance);
-            if multiset_overlap(&sorted_query, candidate_characters) < minimum_overlap {
-                continue;
-            }
-            if !visitor(&self.candidates[candidate_index]) {
-                break;
-            }
-        }
-    }
-
-    fn visit_nearby_linear(
-        &self,
-        query: &[char],
-        maximum_distance: usize,
-        maximum_word_scalars: usize,
-        visitor: &mut dyn FnMut(&str) -> bool,
-    ) {
-        let mut sorted_query = query.to_vec();
-        sorted_query.sort_unstable();
-        let minimum_length = query.len().saturating_sub(maximum_distance);
-        let maximum_length = query
-            .len()
-            .saturating_add(maximum_distance)
-            .min(maximum_word_scalars);
-        for candidate in &self.candidates {
-            let Some(mut candidate_characters) = lowercase_bounded(candidate, maximum_word_scalars)
-            else {
-                continue;
-            };
-            if candidate_characters.len() < minimum_length
-                || candidate_characters.len() > maximum_length
-            {
-                continue;
-            }
-            candidate_characters.sort_unstable();
-            let minimum_overlap = query
-                .len()
-                .max(candidate_characters.len())
-                .saturating_sub(maximum_distance);
-            if multiset_overlap(&sorted_query, &candidate_characters) < minimum_overlap {
-                continue;
-            }
-            if !visitor(candidate) {
-                break;
-            }
-        }
+            let end = length.saturating_add(max_distance).saturating_add(1);
+            length.saturating_sub(max_distance)..end.min(self.by_length.len())
+        };
+        self.by_length
+            .get(lengths)
+            .unwrap_or_default()
+            .iter()
+            .flatten()
+            .filter(move |entry| characters.is_within(entry.characters, max_distance))
+            .map(|entry| entry.position)
     }
 }
 
-fn lowercase_bounded(word: &str, maximum: usize) -> Option<Vec<char>> {
-    lowercase_characters_bounded(word.chars(), maximum)
+/// Returns the number of lowercase characters and their set, unless the word is empty or
+/// too long.
+fn summarize(word: &str) -> Option<(usize, CharacterSet)> {
+    let mut length = 0;
+    let mut characters = CharacterSet::default();
+    for character in word.chars().flat_map(char::to_lowercase) {
+        if length == MAX_CHARS {
+            return None;
+        }
+        length += 1;
+        characters.insert(character);
+    }
+    (length > 0).then_some((length, characters))
 }
 
-fn lowercase_characters_bounded(
-    characters: impl IntoIterator<Item = char>,
-    maximum: usize,
-) -> Option<Vec<char>> {
-    let mut lowercase = Vec::new();
-    for character in characters {
-        for lowercase_character in character.to_lowercase() {
-            if lowercase.len() == maximum {
-                return None;
-            }
-            lowercase.push(lowercase_character);
-        }
-    }
-    Some(lowercase)
-}
+/// A set of characters in which some of them share a place.
+///
+/// The letters of an alphabet are close together in Unicode, so they have different places.
+#[derive(Clone, Copy, Default)]
+struct CharacterSet(u64);
 
-fn multiset_overlap(left: &[char], right: &[char]) -> usize {
-    let (mut left_index, mut right_index, mut overlap) = (0, 0, 0);
-    while left_index < left.len() && right_index < right.len() {
-        match left[left_index].cmp(&right[right_index]) {
-            std::cmp::Ordering::Less => left_index += 1,
-            std::cmp::Ordering::Greater => right_index += 1,
-            std::cmp::Ordering::Equal => {
-                overlap += 1;
-                left_index += 1;
-                right_index += 1;
-            }
-        }
+impl CharacterSet {
+    fn insert(&mut self, character: char) {
+        self.0 |= 1 << (u32::from(character) % u64::BITS);
     }
-    overlap
+
+    /// Whether so few edits can be enough to turn words with these characters into each other.
+    ///
+    /// One edit removes at most one character of the first word and adds at most one of the
+    /// second. Characters that share a place can only hide a difference.
+    const fn is_within(self, other: Self, max_distance: usize) -> bool {
+        (self.0 & !other.0).count_ones() as usize <= max_distance
+            && (other.0 & !self.0).count_ones() as usize <= max_distance
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use proptest::prelude::*;
 
     use super::CandidateIndex;
-    use proptest::prelude::*;
+
+    fn similar(words: &[&str], word: &str, max_distance: usize) -> Vec<usize> {
+        let index = CandidateIndex::new(words.iter().copied());
+        index.similar_to(word, max_distance).collect()
+    }
+
+    /// Changes a word with one edit per number.
+    fn edit(word: &str, edits: &[(usize, char)]) -> String {
+        let mut characters: Vec<_> = word.chars().collect();
+        for &(number, character) in edits {
+            let position = number / 4 % (characters.len() + 1);
+            match number % 4 {
+                0 => characters.insert(position, character),
+                1 if position < characters.len() => characters[position] = character,
+                2 if position < characters.len() => _ = characters.remove(position),
+                3 if position + 1 < characters.len() => characters.swap(position, position + 1),
+                _ => {}
+            }
+        }
+        characters.into_iter().collect()
+    }
 
     proptest! {
         #[test]
-        fn filtering_retains_every_bounded_osa_neighbor(
-            candidates in proptest::collection::vec("[a-z]{1,8}", 1..32),
-            query in "[a-z]{0,8}",
-            maximum_distance in 0_usize..=3,
+        fn similar_words_are_never_missing(
+            word in "[a-eäß東京и]{1,12}",
+            edits in prop::collection::vec((any::<usize>(), "[a-eäß東京и]"), 0..=3),
         ) {
-            let index = CandidateIndex::new(candidates.iter().map(String::as_str), 8);
-            let query_characters = query.chars().collect::<Vec<_>>();
-            let mut visited = BTreeSet::new();
-            index.visit_nearby(&query_characters, maximum_distance, 8, &mut |candidate| {
-                visited.insert(candidate.to_owned());
-                true
-            });
-
-            for candidate in &candidates {
-                if osa_distance(&query, candidate) <= maximum_distance {
-                    prop_assert!(visited.contains(candidate), "filtered valid candidate {candidate:?} for query {query:?}");
-                }
-            }
+            let edits: Vec<_> = edits
+                .iter()
+                .map(|(number, character)| (*number, character.chars().next().unwrap_or('a')))
+                .collect();
+            let edited = edit(&word, &edits);
+            prop_assume!(!edited.is_empty());
+            prop_assert_eq!(similar(&[&word], &edited, edits.len()), [0]);
+            prop_assert_eq!(similar(&[&edited], &word, edits.len()), [0]);
         }
     }
 
     #[test]
-    fn retains_transpositions_and_late_lexical_neighbors() {
-        let index = CandidateIndex::new(["aaaaaaa", "receive", "zzzzzzz"], 64);
-        let query = "recieve".chars().collect::<Vec<_>>();
-        let mut candidates = Vec::new();
-
-        index.visit_nearby(&query, 1, 64, &mut |candidate| {
-            candidates.push(candidate.to_owned());
-            true
-        });
-
-        assert_eq!(candidates, ["receive"]);
+    fn leaves_out_words_that_are_too_different() {
+        let words = ["word", "Word", "words", "wordings", "sword", "wxyz", "abcd"];
+        assert_eq!(similar(&words, "WORD", 0), [0, 1]);
+        assert_eq!(similar(&words, "word", 1), [0, 1, 2, 4]);
+        assert_eq!(similar(&words, "word", usize::MAX).len(), words.len());
+        assert_eq!(similar(&[], "word", 2), []);
     }
 
     #[test]
-    fn lowercases_public_query_input_before_filtering() {
-        let index = CandidateIndex::new(["receive"], 64);
-        let query = "RECIEVE".chars().collect::<Vec<_>>();
-        let mut candidates = Vec::new();
-
-        index.visit_nearby(&query, 1, 64, &mut |candidate| {
-            candidates.push(candidate.to_owned());
-            true
-        });
-
-        assert_eq!(candidates, ["receive"]);
-    }
-
-    #[test]
-    fn preserves_duplicates_in_character_overlap_counts() {
-        let index = CandidateIndex::new(["book", "back", "cook"], 64);
-        let query = "boook".chars().collect::<Vec<_>>();
-        let mut candidates = Vec::new();
-
-        index.visit_nearby(&query, 1, 64, &mut |candidate| {
-            candidates.push(candidate.to_owned());
-            true
-        });
-
-        assert_eq!(candidates, ["book"]);
-    }
-
-    #[test]
-    fn a_later_larger_limit_falls_back_without_losing_candidates() {
-        let index = CandidateIndex::new(["short", "tiny"], 4);
-        let query = "shrot".chars().collect::<Vec<_>>();
-        let mut candidates = Vec::new();
-
-        index.visit_nearby(&query, 1, 5, &mut |candidate| {
-            candidates.push(candidate.to_owned());
-            true
-        });
-
-        assert_eq!(candidates, ["short"]);
-    }
-
-    fn osa_distance(left: &str, right: &str) -> usize {
-        let left = left.chars().collect::<Vec<_>>();
-        let right = right.chars().collect::<Vec<_>>();
-        let mut previous_previous = vec![0; right.len() + 1];
-        let mut previous = (0..=right.len()).collect::<Vec<_>>();
-        for (left_index, left_character) in left.iter().enumerate() {
-            let mut current = vec![left_index + 1; right.len() + 1];
-            for (right_index, right_character) in right.iter().enumerate() {
-                let cost = usize::from(left_character != right_character);
-                current[right_index + 1] = (previous[right_index + 1] + 1)
-                    .min(current[right_index] + 1)
-                    .min(previous[right_index] + cost);
-                if left_index > 0
-                    && right_index > 0
-                    && *left_character == right[right_index - 1]
-                    && left[left_index - 1] == *right_character
-                {
-                    current[right_index + 1] =
-                        current[right_index + 1].min(previous_previous[right_index - 1] + 1);
-                }
-            }
-            previous_previous = previous;
-            previous = current;
-        }
-        previous[right.len()]
+    fn never_finds_empty_and_very_long_words() {
+        let longest = "x".repeat(64);
+        let too_long = "x".repeat(65);
+        let words = ["", &longest, &too_long];
+        assert_eq!(similar(&words, "a", 2), []);
+        assert_eq!(similar(&words, "", 100), []);
+        assert_eq!(similar(&words, &longest, 1), [1]);
+        assert_eq!(similar(&words, &too_long, 1), []);
+        // In lower case, each of these letters is two characters.
+        let expanding = "İ".repeat(33);
+        assert_eq!(similar(&[&expanding], &expanding, 0), []);
     }
 }
