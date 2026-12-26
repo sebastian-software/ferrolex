@@ -7,7 +7,7 @@ coverage_min_lines := `grep -m1 -oE "COVERAGE_MIN_LINES: '?[0-9]+" .github/workf
 # Fast feedback for the product crates most commonly changed together.
 quick:
     cargo +{{toolchain}} fmt --all -- --check
-    cargo +{{toolchain}} clippy --workspace --all-targets -- -D warnings
+    cargo +{{toolchain}} clippy --workspace --all-targets --all-features -- -D warnings
     cargo +{{toolchain}} test -p ferrolex-cli -p ferrolex-core -p ferrolex-hunspell -p ferrolex-suggest
 
 # Deterministic CI parity. Network-, credential-, and licensed-fixture-dependent
@@ -15,10 +15,7 @@ quick:
 gate: quick
     RUSTDOCFLAGS="-D warnings" cargo +{{toolchain}} doc --workspace --no-deps
     cargo +{{toolchain}} test --workspace
-    cargo +{{toolchain}} bench -p ferrolex-core --no-run
-    cargo +{{toolchain}} bench -p ferrolex-compiler --no-run
-    cargo +{{toolchain}} bench -p ferrolex-suggest --no-run
-    cargo +{{toolchain}} bench -p ferrolex-hunspell --no-run
+    cargo +{{toolchain}} bench --workspace --no-run
     FERROLEX_SUGGESTION_QUALITY_REQUIRE_APPROVED=1 cargo +{{toolchain}} test -p ferrolex-suggest --test suggestion_quality -- --nocapture
     cmp LICENSE crates/ferrolex-hunspell/LICENSE
     cmp NOTICE crates/ferrolex-hunspell/NOTICE
