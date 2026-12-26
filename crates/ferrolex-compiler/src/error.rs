@@ -57,7 +57,8 @@ impl fmt::Display for FrequencyListError {
 impl Error for FrequencyListError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Compile(source) => Some(source),
+            // The message is already the one of this error.
+            Self::Compile(error) => error.source(),
             Self::InvalidEntry { .. } | Self::InvalidFrequency { .. } => None,
         }
     }

@@ -110,7 +110,7 @@ impl fmt::Display for FetchError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Transport(message) => write!(formatter, "dictionary download failed: {message}"),
-            Self::Read(source) => write!(formatter, "could not read dictionary response: {source}"),
+            Self::Read(_) => formatter.write_str("could not read dictionary response"),
             Self::FileTooLarge { url, limit, actual } => {
                 write!(
                     formatter,
@@ -125,29 +125,25 @@ impl fmt::Display for FetchError {
                 formatter,
                 "SHA-256 mismatch for `{url}` (expected {expected}, got {actual})"
             ),
-            Self::CreateCache { path, source } => {
+            Self::CreateCache { path, .. } => {
                 write!(
                     formatter,
-                    "could not create cache directory `{}`: {source}",
+                    "could not create cache directory `{}`",
                     path.display()
                 )
             }
-            Self::ReadCache { path, source } => {
-                write!(
-                    formatter,
-                    "could not read cache file `{}`: {source}",
-                    path.display()
-                )
+            Self::ReadCache { path, .. } => {
+                write!(formatter, "could not read cache file `{}`", path.display())
             }
             Self::CacheConflict(path) => write!(
                 formatter,
                 "cache file `{}` is already occupied; its bytes were not replaced",
                 path.display()
             ),
-            Self::WriteCache { path, source } => {
+            Self::WriteCache { path, .. } => {
                 write!(
                     formatter,
-                    "could not atomically write cache file `{}`: {source}",
+                    "could not atomically write cache file `{}`",
                     path.display()
                 )
             }
