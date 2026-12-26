@@ -190,10 +190,10 @@ mod tests {
             [0, 12, 3]
         );
         assert_eq!(FlagParsing::DefaultAsUtf8.parse_flags("Ã©").unwrap(), [233]);
-        assert!(FlagParsing::Num.parse_flags("65510").is_err());
-        assert!(FlagParsing::Num.parse_flags("99999999999").is_err());
-        assert!(FlagParsing::Long.parse_flags("Zł").is_err());
-        assert!(FlagParsing::Simple.parse_flag("").is_err());
+        FlagParsing::Num.parse_flags("65510").unwrap_err();
+        FlagParsing::Num.parse_flags("99999999999").unwrap_err();
+        FlagParsing::Long.parse_flags("Zł").unwrap_err();
+        FlagParsing::Simple.parse_flag("").unwrap_err();
     }
 
     #[test]

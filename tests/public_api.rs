@@ -1,3 +1,5 @@
+//! Uses the library only through the `ferrolex` crate.
+
 use ferrolex::{
     Checker, Completeness, Dictionary, Explanation, HunspellDictionary, ImportOptions, Rejection,
     SuggestOptions, Suggester, WordList, catalog_import_options, find_locale, import,
@@ -52,8 +54,8 @@ fn only_malformed_catalog_dictionaries_need_tolerance() {
     assert_eq!(options, ImportOptions::tolerant());
 
     let affix = b"SET UTF-8\nREP 1\nREP a b\nREP c d\n";
-    assert!(import(affix, b"1\nword\n").is_err());
-    assert!(import_with_options(affix, b"1\nword\n", options).is_ok());
+    import(affix, b"1\nword\n").unwrap_err();
+    import_with_options(affix, b"1\nword\n", options).unwrap();
 }
 
 #[test]

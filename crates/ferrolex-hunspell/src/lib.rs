@@ -18,7 +18,6 @@
 //! [Apache Lucene]: https://lucene.apache.org/
 
 #![forbid(unsafe_code)]
-#![warn(missing_docs)]
 
 use std::fmt;
 use std::time::Duration;

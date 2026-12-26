@@ -166,7 +166,7 @@ fn flags_before_the_flag_directive() {
 
 fn load_tolerantly(affix: &str, words: &str) -> Dictionary {
     let (affix, words) = (fixture(affix), fixture(words));
-    assert!(load(&affix, &[&words], ImportOptions::default()).is_err());
+    load(&affix, &[&words], ImportOptions::default()).unwrap_err();
     load_with(&affix, &words, ImportOptions::tolerant())
 }
 
@@ -185,7 +185,7 @@ fn forgivable_errors() {
 fn common_forgivable_errors() {
     let dictionary = load_tolerantly("common-errors.aff", "common-errors.dic");
     for suffix in ["gni", "de"] {
-        assert!(!affixes(&dictionary, AffixKind::Suffix, suffix).is_empty());
+        assert_ne!(affixes(&dictionary, AffixKind::Suffix, suffix), []);
     }
 }
 

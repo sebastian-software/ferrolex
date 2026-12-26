@@ -213,8 +213,8 @@ impl WordList {
     }
 
     /// Returns an iterator over entries in deterministic lexical order.
-    #[must_use]
-    pub fn words(&self) -> impl ExactSizeIterator<Item = &str> + DoubleEndedIterator + '_ {
+    #[must_use = "iterators do nothing unless they are consumed"]
+    pub fn words(&self) -> impl ExactSizeIterator<Item = &str> + DoubleEndedIterator {
         self.offsets
             .iter()
             .enumerate()

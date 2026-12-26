@@ -3,9 +3,10 @@
 //! A checker combines one word list or Hunspell dictionary with user words that
 //! can change at any time.
 
-// napi-rs generates Node-API registration glue with unsafe code. The
-// handwritten adapter below remains safe Rust; core crates still forbid it.
-#![allow(unsafe_code)]
+#![allow(
+    unsafe_code,
+    reason = "napi-rs generates the registration with unsafe code; the code below is safe"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -469,7 +470,7 @@ mod tests {
 
         let result = suggest(Some(1), Some(f64::INFINITY)).expect("the options are valid");
         assert_eq!(result.suggestions, ["ferrolex"]);
-        assert!(suggest(None, Some(0.5)).is_ok());
+        suggest(None, Some(0.5)).unwrap();
         assert!(suggest(None, Some(-1.0)).is_err());
         assert!(suggest(None, Some(f64::NAN)).is_err());
     }
@@ -506,7 +507,7 @@ mod tests {
             tolerant: Some(true),
             ..HunspellOptions::default()
         };
-        assert!(files.load(Some(tolerant)).is_ok());
+        files.load(Some(tolerant)).unwrap();
     }
 
     #[test]

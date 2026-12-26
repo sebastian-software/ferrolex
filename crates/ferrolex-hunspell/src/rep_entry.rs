@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn replaces_every_occurrence_separately() {
         assert_eq!(substitute("aa", "b", "aaa"), ["ba", "ab"]);
-        assert!(substitute("x", "b", "aaa").is_empty());
+        assert_eq!(substitute("x", "b", "aaa"), [""; 0]);
     }
 
     #[test]
@@ -127,6 +127,6 @@ mod tests {
         assert_eq!(substitute("^a", "b", "aa"), ["ba"]);
         assert_eq!(substitute("a$", "b", "aa"), ["ab"]);
         assert_eq!(substitute("^alot$", "a_lot", "alot"), ["a lot"]);
-        assert!(substitute("^alot$", "a_lot", "alots").is_empty());
+        assert_eq!(substitute("^alot$", "a_lot", "alots"), [""; 0]);
     }
 }

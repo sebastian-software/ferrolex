@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(split_by_space("a  b\tc"), ["a", "b", "c"]);
         assert_eq!(split_by_space(" a b "), ["", "a", "b"]);
         assert_eq!(split_by_space(""), [""]);
-        assert!(split_by_space("  ").is_empty());
+        assert_eq!(split_by_space("  "), [] as [&str; 0]);
         assert_eq!(split_by_space("a\u{a0}b"), ["a\u{a0}b"]);
     }
 

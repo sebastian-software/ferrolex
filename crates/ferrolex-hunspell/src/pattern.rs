@@ -779,6 +779,6 @@ mod tests {
         for invalid in ["a)", "(a", "[a", "*a", "[c-a]", "a**", "{", "(?<=a*)b"] {
             assert!(parse_java(invalid).is_err(), "{invalid}");
         }
-        assert!(parse_java("\\p{L}").is_err());
+        parse_java("\\p{L}").unwrap_err();
     }
 }

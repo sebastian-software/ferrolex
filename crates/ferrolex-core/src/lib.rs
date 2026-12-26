@@ -13,7 +13,6 @@
 //! ```
 
 #![forbid(unsafe_code)]
-#![warn(missing_docs)]
 
 mod candidate_index;
 mod candidate_source;

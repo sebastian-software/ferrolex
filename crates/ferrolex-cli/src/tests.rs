@@ -176,7 +176,7 @@ fn parses_explain_with_one_hunspell_source_and_word() {
             word: "Haustürschlüssel".to_owned(),
         })
     );
-    assert!(parse_arguments(["ferrolex", "explain", "word"].map(str::to_owned)).is_err());
+    parse_arguments(["ferrolex", "explain", "word"].map(str::to_owned)).unwrap_err();
 }
 
 #[test]
@@ -1446,7 +1446,7 @@ fn slightly_malformed_files_need_tolerance() {
         |options| import_hunspell_files(&sources.affix_path, &sources.dictionary_path, options);
     let error = import(ImportOptions::default()).expect_err("the count is wrong");
     assert!(error.to_string().ends_with("; `--tolerant` accepts it"));
-    assert!(import(ImportOptions::tolerant()).is_ok());
+    import(ImportOptions::tolerant()).unwrap();
 }
 
 #[test]
