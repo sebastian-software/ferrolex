@@ -83,3 +83,19 @@ The benchmarks use generated words, so they need no dictionary. To measure a rea
 well, set `FERROLEX_BENCH_DICTIONARY` to its path without the extension, for example
 `dictionaries/de_DE` for `de_DE.aff` and `de_DE.dic`. CI only compiles the benchmarks,
 because measurements on shared machines are not reliable.
+
+To see what a change does, measure the version without it first:
+
+```sh
+cargo bench -p ferrolex-hunspell --bench hunspell -- --save-baseline before
+```
+
+Then measure the version with the change. The output names the differences:
+
+```sh
+cargo bench -p ferrolex-hunspell --bench hunspell -- --baseline before
+```
+
+Differences of a few percent also occur without any change. Real languages have more
+different letters and affixes than the generated words, so confirm the result with
+`reference/measure.sh`.
