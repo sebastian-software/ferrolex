@@ -76,11 +76,11 @@ pub struct SuggestionOptions {
 
 impl SuggestionOptions {
     fn resolve(&self) -> Result<SuggestOptions> {
-        let defaults = SuggestOptions::default();
-        let time_limit = match self.time_limit_ms {
-            None => defaults.time_limit,
-            Some(f64::INFINITY) => None,
-            Some(milliseconds) => Some(
+        let options = SuggestOptions::default().with_max_results(self.max_results.map(as_usize));
+        Ok(match self.time_limit_ms {
+            None => options,
+            Some(f64::INFINITY) => options.with_time_limit(None),
+            Some(milliseconds) => options.with_time_limit(
                 Duration::try_from_secs_f64(milliseconds / 1000.0).map_err(|_| {
                     Error::new(
                         Status::InvalidArg,
@@ -88,10 +88,6 @@ impl SuggestionOptions {
                     )
                 })?,
             ),
-        };
-        Ok(SuggestOptions {
-            max_results: self.max_results.map(as_usize),
-            time_limit,
         })
     }
 }

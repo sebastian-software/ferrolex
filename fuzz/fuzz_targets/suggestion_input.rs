@@ -50,10 +50,9 @@ fn dictionaries() -> &'static Dictionaries {
 fuzz_target!(|data: &[u8]| {
     let query = String::from_utf8_lossy(data);
     let Dictionaries { words, checker } = dictionaries();
-    let options = SuggestOptions {
-        max_results: Some(8),
-        time_limit: Some(Duration::from_millis(50)),
-    };
+    let options = SuggestOptions::default()
+        .with_max_results(8)
+        .with_time_limit(Duration::from_millis(50));
 
     let own_words = Suggester::new(words, options).suggest(&query);
     assert!(own_words.words.iter().all(|word| words.contains(word)));
