@@ -32,7 +32,8 @@ const DOWNLOADS: &str = "resource.download";
 const PURPOSE: &str = "\
 Ferrolex can download the dictionaries that you ask for. Without online services, you \
 download them yourself from https://ferrolex.dev/guide/dictionaries/. Usage reports help us \
-decide which languages and platforms to maintain. They never contain checked text.";
+decide which languages and platforms to maintain. They never contain checked text. What ferrolex \
+sends, and to whom: https://ferrolex.dev/privacy/";
 
 fn config() -> HostedCliConfig {
     HostedCliConfig::new("ferrolex", VERSION, "ferrolex telemetry", PURPOSE).with_online_services()
