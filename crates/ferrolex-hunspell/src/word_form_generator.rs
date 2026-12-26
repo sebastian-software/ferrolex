@@ -31,7 +31,7 @@ use crate::affix_condition::AffixKind;
 use crate::dictionary::{AffixId, Dictionary};
 use crate::flags::{DEFAULT_FLAGS, Flag};
 use crate::priority_queue::PriorityQueue;
-use crate::stemmer::Stemmer;
+use crate::stemmer::{SearchEnd, Stemmer};
 
 /// Lucene uses this flag for directives that the affix file does not have.
 const UNSET: Flag = 0;
@@ -166,11 +166,11 @@ impl<'d> WordFormGenerator<'d> {
                 let word = candidate.word();
                 if self.is_forbidden_word(&word) {
                     found_forbidden = true;
-                    return ControlFlow::Break(());
+                    return ControlFlow::Break(SearchEnd::Settled);
                 }
                 found_stem |= *word == *derived.stem;
                 if found_stem {
-                    ControlFlow::Break(())
+                    ControlFlow::Break(SearchEnd::Settled)
                 } else {
                     ControlFlow::Continue(())
                 }

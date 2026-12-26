@@ -21,6 +21,7 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::convert::Infallible;
 use std::ops::ControlFlow;
 
 use crate::affix_condition::AffixKind;
@@ -34,7 +35,7 @@ use crate::word_case::WordCase;
 use crate::word_context::WordContext;
 use crate::word_storage::{Forms, Joined, WordHash};
 
-/// No word has that many prefixes, so the search is going round in circles.
+/// No word has that many prefixes, so the search is most likely going round in circles.
 const MAX_EXTRA_PREFIXES: usize = 256;
 
 /// The affixes that were removed from a word, at most three.
@@ -106,12 +107,29 @@ struct Search {
     extra_prefixes: usize,
 }
 
+/// Why a search ended before it had tried everything.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SearchEnd {
+    /// The rest does not matter for the result.
+    Settled,
+    /// The time was over, so the result is not known.
+    Stopped,
+}
+
+/// Goes on with a search unless the time is over.
+pub(crate) fn unless_stopped<T>(result: Checked<T>) -> ControlFlow<SearchEnd, T> {
+    match result {
+        Ok(value) => ControlFlow::Continue(value),
+        Err(Stopped) => ControlFlow::Break(SearchEnd::Stopped),
+    }
+}
+
 /// Receives the roots of a word and decides whether the search goes on.
-pub(crate) type RootProcessor<'p> = dyn FnMut(&FoundRoot<'_>) -> ControlFlow<()> + 'p;
+pub(crate) type RootProcessor<'p> = dyn FnMut(&FoundRoot<'_>) -> ControlFlow<SearchEnd> + 'p;
 
 /// Receives the words that remain after removing affixes.
 pub(crate) type CandidateProcessor<'p, 'd> =
-    dyn FnMut(&StemCandidate<'_, 'd>) -> ControlFlow<()> + 'p;
+    dyn FnMut(&StemCandidate<'_, 'd>) -> ControlFlow<SearchEnd> + 'p;
 
 /// Receives the case variants of a word. The case is missing for guesses about "ß".
 pub(crate) type VariantProcessor<'p, B> =
@@ -133,7 +151,6 @@ impl<'d> Stemmer<'d> {
         }
     }
 
-    /// Every search ends early when the time is over. The caller has to check that.
     pub(crate) fn with_time_limit(self, time_limit: &'d TimeLimit) -> Self {
         Self {
             time_limit: Some(time_limit),
@@ -141,8 +158,8 @@ impl<'d> Stemmer<'d> {
         }
     }
 
-    fn spend(self, work: usize) -> ControlFlow<()> {
-        end_if_stopped(timeout::spend(self.time_limit, work))
+    fn spend(self, work: usize) -> ControlFlow<SearchEnd> {
+        unless_stopped(timeout::spend(self.time_limit, work))
     }
 
     /// Finds the stems of a word, including those of its case variants.
@@ -167,20 +184,20 @@ impl<'d> Stemmer<'d> {
             return;
         }
         let mut process = |word: &[char]| {
-            self.find_roots(word, WordContext::SimpleWord, &mut |root| {
+            // There is no time limit, so the search cannot be stopped.
+            let _ = self.find_roots(word, WordContext::SimpleWord, &mut |root| {
                 processor(root);
                 ControlFlow::Continue(())
-            })
+            });
         };
-        // Neither call can be interrupted by the processor, but a flag may forbid
-        // the word.
-        if process(&word).is_break() {
-            return;
-        }
+        process(&word);
         let word_case = self.case_of(&word);
         if matches!(word_case, WordCase::Upper | WordCase::Title) {
-            let _: ControlFlow<()> =
-                self.vary_case(&word, word_case, &mut |variant, _| process(variant));
+            let ControlFlow::Continue(()) =
+                self.vary_case::<Infallible>(&word, word_case, &mut |variant, _| {
+                    process(variant);
+                    ControlFlow::Continue(())
+                });
         }
     }
 
@@ -234,14 +251,28 @@ impl<'d> Stemmer<'d> {
         title
     }
 
-    /// Finds the dictionary entries that the word can be derived from. The processor
-    /// can stop the search. So does a root that must not occur in a compound.
+    /// Finds the dictionary entries that the word can be derived from, until the
+    /// processor needs no more of them or a flag forbids the word in this context.
+    ///
+    /// An error means that the time is over, and that there may be more roots.
     pub(crate) fn find_roots(
         self,
         word: &[char],
         context: WordContext,
         processor: &mut RootProcessor<'_>,
-    ) -> ControlFlow<()> {
+    ) -> Checked<()> {
+        match self.search_roots(word, context, processor) {
+            ControlFlow::Continue(()) | ControlFlow::Break(SearchEnd::Settled) => Ok(()),
+            ControlFlow::Break(SearchEnd::Stopped) => Err(Stopped),
+        }
+    }
+
+    fn search_roots(
+        self,
+        word: &[char],
+        context: WordContext,
+        processor: &mut RootProcessor<'_>,
+    ) -> ControlFlow<SearchEnd> {
         let dictionary = self.dictionary;
         for form in dictionary
             .lookup_word(word)
@@ -258,7 +289,7 @@ impl<'d> Stemmer<'d> {
                 WordContext::CompoundBegin | WordContext::CompoundMiddle
             ) && dictionary.has_flag(form.flag_set, dictionary.directives.compound_forbid)
             {
-                return ControlFlow::Break(());
+                return ControlFlow::Break(SearchEnd::Settled);
             }
             if self.is_root_compatible(context, None, form.flag_set) {
                 processor(&FoundRoot {
@@ -290,7 +321,7 @@ impl<'d> Stemmer<'d> {
         self,
         word: &[char],
         processor: &mut CandidateProcessor<'_, 'd>,
-    ) -> ControlFlow<()> {
+    ) -> ControlFlow<SearchEnd> {
         let search = Search {
             context: WordContext::SimpleWord,
             known_only: false,
@@ -305,7 +336,7 @@ impl<'d> Stemmer<'d> {
         candidate: &StemCandidate<'_, 'd>,
         context: WordContext,
         processor: &mut RootProcessor<'_>,
-    ) -> ControlFlow<()> {
+    ) -> ControlFlow<SearchEnd> {
         let dictionary = self.dictionary;
         let stripped = candidate.stripped;
         let Some(forms) = stripped.forms(dictionary) else {
@@ -377,7 +408,7 @@ impl<'d> Stemmer<'d> {
         do_prefix: bool,
         affixes: Affixes,
         processor: &mut CandidateProcessor<'_, 'd>,
-    ) -> ControlFlow<()> {
+    ) -> ControlFlow<SearchEnd> {
         let hash = word.hash();
         let word = word.to_word();
         self.spend(word.len())?;
@@ -393,7 +424,7 @@ impl<'d> Stemmer<'d> {
         search: Search,
         affixes: Affixes,
         processor: &mut CandidateProcessor<'_, 'd>,
-    ) -> ControlFlow<()> {
+    ) -> ControlFlow<SearchEnd> {
         let dictionary = self.dictionary;
         let trie = &dictionary.prefixes;
         let mut node = AffixNode::ROOT;
@@ -439,7 +470,7 @@ impl<'d> Stemmer<'d> {
         search: Search,
         affixes: Affixes,
         processor: &mut CandidateProcessor<'_, 'd>,
-    ) -> ControlFlow<()> {
+    ) -> ControlFlow<SearchEnd> {
         let dictionary = self.dictionary;
         let needs_permit = search.context.is_compound()
             && !search
@@ -518,7 +549,7 @@ impl<'d> Stemmer<'d> {
         stem: &[char],
         affixes: Affixes,
         context: WordContext,
-    ) -> ControlFlow<(), bool> {
+    ) -> ControlFlow<SearchEnd, bool> {
         let affix_id = affix;
         let affix = self.dictionary.affix(affix);
         if !self.is_affix_compatible(affix_id, kind, affixes, context)
@@ -527,7 +558,7 @@ impl<'d> Stemmer<'d> {
             return ControlFlow::Continue(false);
         }
         match self.dictionary.condition(affix) {
-            Some(condition) => end_if_stopped(condition.accepts_stem(stem, self.time_limit)),
+            Some(condition) => unless_stopped(condition.accepts_stem(stem, self.time_limit)),
             None => ControlFlow::Continue(true),
         }
     }
@@ -581,7 +612,7 @@ impl<'d> Stemmer<'d> {
         mut search: Search,
         previous: Affixes,
         processor: &mut CandidateProcessor<'_, 'd>,
-    ) -> ControlFlow<()> {
+    ) -> ControlFlow<SearchEnd> {
         let dictionary = self.dictionary;
         let &StrippedWord {
             word, affix, kind, ..
@@ -629,9 +660,10 @@ impl<'d> Stemmer<'d> {
         } else if is_prefix && dictionary.directives.complex_prefixes {
             // We took away the second prefix: go look for another suffix. Like Lucene,
             // this also tries more prefixes. If they do not make the word shorter,
-            // Lucene never stops and reports a stack overflow.
+            // Lucene never stops and reports a stack overflow. Here, the search ends
+            // with the roots that were found so far.
             if search.extra_prefixes == MAX_EXTRA_PREFIXES {
-                return ControlFlow::Break(());
+                return ControlFlow::Break(SearchEnd::Settled);
             }
             search.extra_prefixes += 1;
             true
@@ -687,14 +719,6 @@ impl<'d> Stemmer<'d> {
                 || has_flag(previous_affix, SpecialFlag::NeedAffix);
         }
         false
-    }
-}
-
-/// Ends a search when the time is over.
-fn end_if_stopped<T>(result: Checked<T>) -> ControlFlow<(), T> {
-    match result {
-        Ok(value) => ControlFlow::Continue(value),
-        Err(Stopped) => ControlFlow::Break(()),
     }
 }
 

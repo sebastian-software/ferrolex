@@ -32,7 +32,7 @@ use crate::compound_rule::{CompoundRule, PartFlags};
 use crate::dictionary::Dictionary;
 use crate::flag_enumerator::FlagSetId;
 use crate::flags::HIDDEN_FLAG;
-use crate::stemmer::{Affixes, FoundRoot, Stemmer};
+use crate::stemmer::{Affixes, FoundRoot, SearchEnd, Stemmer, unless_stopped};
 use crate::timeout::{self, Checked, TimeLimit};
 use crate::word_case::WordCase;
 use crate::word_context::WordContext;
@@ -369,21 +369,19 @@ impl<'d> Hunspell<'d> {
             _ => original_case,
         };
         let mut result = None;
-        let _ = self.stemmer.find_roots(word, context, &mut |root| {
+        self.stemmer.find_roots(word, context, &mut |root| {
             if !self.accepts_case(original_case, root.flag_set, root.stem) {
                 return if self.dictionary.has_flag(root.flag_set, HIDDEN_FLAG) {
                     ControlFlow::Continue(())
                 } else {
-                    ControlFlow::Break(())
+                    ControlFlow::Break(SearchEnd::Settled)
                 };
             }
             if self.accepts_stem(root.flag_set) {
                 result = Some(Root::from(root));
             }
-            ControlFlow::Break(())
-        });
-        // The search may have been stopped.
-        self.spend(0)?;
+            ControlFlow::Break(SearchEnd::Settled)
+        })?;
         Ok(result)
     }
 
@@ -721,21 +719,19 @@ impl<'d> Hunspell<'d> {
     ) -> Checked<bool> {
         let last = parts.len();
         parts.push(PartFlags::Entry(FlagSetId::EMPTY));
-        let found = self
-            .stemmer
+        let mut found = false;
+        self.stemmer
             .find_roots(word, WordContext::CompoundRuleEnd, &mut |root| {
                 parts[last] = PartFlags::Entry(root.flag_set);
-                if self.spend_for_compound_rules(parts).is_err() {
-                    return ControlFlow::Break(());
-                }
-                let matches = self
+                unless_stopped(self.spend_for_compound_rules(parts))?;
+                found = self
                     .dictionary
                     .directives
                     .compound_rules
                     .iter()
                     .flatten()
                     .any(|rule| rule.fully_matches(self.dictionary, parts));
-                if matches {
+                if found {
                     self.record(|| {
                         let part = FoundPart {
                             text: word.to_vec(),
@@ -743,15 +739,13 @@ impl<'d> Hunspell<'d> {
                         };
                         Finding::Word(word.to_vec(), vec![part])
                     });
-                    ControlFlow::Break(())
+                    ControlFlow::Break(SearchEnd::Settled)
                 } else {
                     ControlFlow::Continue(())
                 }
-            });
+            })?;
         parts.pop();
-        // The search may have been stopped.
-        self.spend(0)?;
-        Ok(found.is_break())
+        Ok(found)
     }
 
     fn try_breaks(&self, word: &[char]) -> Checked<bool> {
