@@ -94,6 +94,7 @@ categories = ["text-processing"]
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+missing_debug_implementations = "warn"
 missing_docs = "warn"
 unreachable_pub = "warn"
 ambiguous_negative_literals = "warn"

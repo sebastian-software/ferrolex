@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
-use ferrolex_core::{Dictionary as _, Normalization, UserDictionary, WordList};
+use ferrolex_core::{Normalization, UserDictionary, WordList};
 
 use crate::error::CliError;
 use crate::output::{RunOutcome, print_line};

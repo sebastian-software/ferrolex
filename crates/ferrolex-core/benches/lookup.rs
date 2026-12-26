@@ -3,7 +3,7 @@
 use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use ferrolex_core::{Dictionary, WordList};
+use ferrolex_core::WordList;
 
 fn lookup(c: &mut Criterion) {
     let mut group = c.benchmark_group("word-list lookup");

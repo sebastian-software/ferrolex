@@ -9,8 +9,9 @@ use crate::{Candidate, CandidateIndex, CandidateSource, SuggestionSource};
 /// An immutable collection that can recognize words.
 ///
 /// Dictionaries are safe to share across threads. Lookup only observes the
-/// dictionary and never mutates it.
-pub trait Dictionary: Send + Sync {
+/// dictionary and never mutates it. References, [`Box`], and [`Arc`] are
+/// dictionaries as well, so a [`crate::Checker`] can also share one.
+pub trait Dictionary: fmt::Debug + Send + Sync {
     /// Returns whether this dictionary recognizes `word`.
     fn contains(&self, word: &str) -> bool;
 
@@ -28,6 +29,26 @@ pub trait Dictionary: Send + Sync {
         None
     }
 }
+
+macro_rules! impl_for_pointers {
+    ($($pointer:ty),*) => {$(
+        impl<D: Dictionary + ?Sized> Dictionary for $pointer {
+            fn contains(&self, word: &str) -> bool {
+                (**self).contains(word)
+            }
+
+            fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {
+                (**self).as_candidate_source()
+            }
+
+            fn as_suggestion_source(&self) -> Option<&dyn SuggestionSource> {
+                (**self).as_suggestion_source()
+            }
+        }
+    )*};
+}
+
+impl_for_pointers!(&D, Box<D>, Arc<D>);
 
 /// The lookup transformation applied to both dictionary entries and queries.
 ///
@@ -126,12 +147,22 @@ impl std::error::Error for WordListError {}
 /// representation keeps exact lookup deterministic and allocation-free. The
 /// word bytes live in one arena; `offsets` stores one 32-bit start offset per
 /// word, with each end offset derived from the next entry.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct WordList {
     arena: String,
     offsets: Vec<u32>,
     normalization: Normalization,
     candidate_index: Arc<OnceLock<CandidateIndex>>,
+}
+
+impl fmt::Debug for WordList {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("WordList")
+            .field("len", &self.len())
+            .field("normalization", &self.normalization)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PartialEq for WordList {
@@ -192,6 +223,25 @@ impl WordList {
     /// indexed by compact 32-bit offsets.
     pub fn from_text(normalization: Normalization, text: &str) -> Result<Self, WordListError> {
         Self::from_entries(normalization, text_entries(text).map(|(_, word)| word))
+    }
+
+    /// Returns whether the list has this word after normalization.
+    #[must_use]
+    pub fn contains(&self, word: &str) -> bool {
+        let word = self.normalization.normalize(word);
+        let mut left = 0;
+        let mut right = self.len();
+
+        while left < right {
+            let middle = left + (right - left) / 2;
+            match self.word_at(middle).cmp(word.as_ref()) {
+                std::cmp::Ordering::Less => left = middle + 1,
+                std::cmp::Ordering::Greater => right = middle,
+                std::cmp::Ordering::Equal => return true,
+            }
+        }
+
+        false
     }
 
     /// Returns the number of unique words in this dictionary.
@@ -322,20 +372,7 @@ fn word_slice(arena: &str, (start, end): (u32, u32)) -> &str {
 
 impl Dictionary for WordList {
     fn contains(&self, word: &str) -> bool {
-        let word = self.normalization.normalize(word);
-        let mut left = 0;
-        let mut right = self.len();
-
-        while left < right {
-            let middle = left + (right - left) / 2;
-            match self.word_at(middle).cmp(word.as_ref()) {
-                std::cmp::Ordering::Less => left = middle + 1,
-                std::cmp::Ordering::Greater => right = middle,
-                std::cmp::Ordering::Equal => return true,
-            }
-        }
-
-        false
+        self.contains(word)
     }
 
     fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {
@@ -363,6 +400,8 @@ impl CandidateSource for WordList {
 mod tests {
     use proptest::prelude::*;
 
+    use std::sync::Arc;
+
     use super::{Dictionary, Normalization, WordList, WordListError};
 
     proptest! {
@@ -385,6 +424,31 @@ mod tests {
         assert!(dictionary.contains("🦀"));
         assert!(!dictionary.contains("Strasse"));
         assert!(!dictionary.contains("straße"));
+    }
+
+    #[test]
+    fn pointers_to_dictionaries_are_dictionaries() {
+        fn assert_same(dictionary: impl Dictionary) {
+            assert!(dictionary.contains("word"));
+            assert!(!dictionary.contains("wrod"));
+            assert!(dictionary.as_candidate_source().is_some());
+            assert!(dictionary.as_suggestion_source().is_none());
+        }
+
+        let dictionary = WordList::new(["word"]).expect("test entry is non-empty");
+        assert_same(&dictionary);
+        assert_same(Box::new(dictionary.clone()) as Box<dyn Dictionary>);
+        assert_same(Arc::new(dictionary));
+    }
+
+    #[test]
+    fn debug_output_does_not_contain_the_words() {
+        let dictionary = WordList::new(["one", "two"]).expect("test entries are non-empty");
+
+        assert_eq!(
+            format!("{dictionary:?}"),
+            "WordList { len: 2, normalization: Exact, .. }"
+        );
     }
 
     #[test]

@@ -44,7 +44,7 @@ impl From<NormalizationMode> for Normalization {
 
 /// Options for creating a checker.
 #[napi(object)]
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct CheckerOptions {
     /// Explicit Unicode normalization policy. Defaults to `exact`.
     pub normalization: Option<NormalizationMode>,
@@ -52,7 +52,7 @@ pub struct CheckerOptions {
 
 /// Options for loading Hunspell files.
 #[napi(object)]
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct HunspellOptions {
     /// Explicit Unicode normalization policy. Defaults to `exact`.
     pub normalization: Option<NormalizationMode>,
@@ -63,7 +63,7 @@ pub struct HunspellOptions {
 
 /// Limits for the search for suggestions.
 #[napi(object)]
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SuggestionOptions {
     /// Maximum number of returned suggestions. By default, all suggestions of a
     /// Hunspell dictionary are returned, and up to eight from word lists.
@@ -109,6 +109,7 @@ pub enum SuggestionCompleteness {
 
 /// Suggestions for a misspelled word.
 #[napi(object)]
+#[derive(Debug)]
 pub struct SuggestionResult {
     /// The suggested words, the best one first.
     pub suggestions: Vec<String>,
@@ -118,6 +119,7 @@ pub struct SuggestionResult {
 
 /// Spell checker backed by a word list or a Hunspell dictionary.
 #[napi]
+#[derive(Debug)]
 pub struct SpellChecker {
     /// The dictionary and the user dictionary.
     checker: Checker,
@@ -242,7 +244,7 @@ impl SpellChecker {
         Self {
             checker: Checker::builder()
                 .dictionary(dictionary)
-                .shared_dictionary(Arc::clone(&user_dictionary) as Arc<dyn Dictionary>)
+                .dictionary(Arc::clone(&user_dictionary))
                 .build(),
             normalization,
             user_dictionary,
@@ -384,8 +386,8 @@ mod tests {
         let result = suggest(Some(1), Some(f64::INFINITY)).expect("the options are valid");
         assert_eq!(result.suggestions, ["ferrolex"]);
         suggest(None, Some(0.5)).unwrap();
-        assert!(suggest(None, Some(-1.0)).is_err());
-        assert!(suggest(None, Some(f64::NAN)).is_err());
+        suggest(None, Some(-1.0)).expect_err("a limit is not negative");
+        suggest(None, Some(f64::NAN)).expect_err("a limit is a number");
     }
 
     #[test]
@@ -414,7 +416,7 @@ mod tests {
     fn malformed_hunspell_files_are_reported_with_their_position() {
         let files = Files::new("SET UTF-8\nREP 1\nREP a b\nREP c d\n", "1\nferrolex\n");
 
-        let error = files.load(None).err().expect("the count is wrong");
+        let error = files.load(None).expect_err("the count is wrong");
         assert!(error.reason.contains("test.aff:4: "), "{}", error.reason);
         let tolerant = HunspellOptions {
             tolerant: Some(true),

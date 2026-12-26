@@ -1,7 +1,6 @@
 #![no_main]
 
 use ferrolex_compiler::{inspect_compiled_artifact, CompiledDictionary};
-use ferrolex_core::Dictionary;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

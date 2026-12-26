@@ -54,7 +54,7 @@ impl Default for SuggestOptions {
 }
 
 /// Finds suggestions for misspelled words in a dictionary.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Suggester<'dictionary> {
     dictionary: &'dictionary dyn Dictionary,
     options: SuggestOptions,
@@ -121,6 +121,7 @@ mod tests {
     };
 
     /// Suggests the same words for everything.
+    #[derive(Debug)]
     struct Hunspell(&'static [&'static str]);
 
     impl Dictionary for Hunspell {

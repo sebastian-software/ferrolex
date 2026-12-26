@@ -1,6 +1,7 @@
 //! Looks up words in compiled word lists.
 
 use std::cmp::Ordering;
+use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use ferrolex_core::{Candidate, CandidateIndex, CandidateSource, Dictionary};
@@ -17,7 +18,7 @@ use crate::{LayoutError, LoadError, MAX_COMPILED_ARTIFACT_BYTES, ValidationError
 /// The backing byte vector is intentionally retained rather than decoded into
 /// pointer-heavy runtime objects. A caller that later supplies a memory map can
 /// use the same layout and bounds-checking rules.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CompiledDictionary {
     bytes: Vec<u8>,
     word_count: usize,
@@ -26,6 +27,16 @@ pub struct CompiledDictionary {
     data_len: usize,
     frequency_offset: Option<usize>,
     candidate_index: Arc<OnceLock<CandidateIndex>>,
+}
+
+impl fmt::Debug for CompiledDictionary {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CompiledDictionary")
+            .field("len", &self.len())
+            .field("has_frequencies", &self.frequency_offset.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl PartialEq for CompiledDictionary {
@@ -157,6 +168,12 @@ impl CompiledDictionary {
         Err(ValidationError::UnexpectedBytes { offset: unexpected })
     }
 
+    /// Returns whether the list has exactly this word.
+    #[must_use]
+    pub fn contains(&self, word: &str) -> bool {
+        self.word_index(word).is_some()
+    }
+
     /// Returns the number of compiled unique words.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -267,7 +284,7 @@ impl CandidateSource for CompiledDictionary {
 
 impl Dictionary for CompiledDictionary {
     fn contains(&self, word: &str) -> bool {
-        self.word_index(word).is_some()
+        self.contains(word)
     }
 
     fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {

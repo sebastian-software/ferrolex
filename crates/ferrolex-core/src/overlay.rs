@@ -68,10 +68,35 @@ impl Error for UserDictionaryError {
 /// Base dictionaries remain immutable. This overlay intentionally owns its
 /// synchronization so that a shared [`std::sync::Arc`] can take effect in
 /// concurrent checkers immediately without a global lock.
-#[derive(Debug)]
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use ferrolex_core::{Checker, Normalization, UserDictionary, WordList};
+///
+/// let user_dictionary = Arc::new(UserDictionary::new(Normalization::Nfc));
+/// let checker = Checker::builder()
+///     .dictionary(WordList::new(["word"])?)
+///     .dictionary(Arc::clone(&user_dictionary))
+///     .build();
+/// assert!(!checker.contains("ferrolex"));
+/// user_dictionary.insert("ferrolex")?;
+/// assert!(checker.contains("ferrolex"));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct UserDictionary {
     normalization: Normalization,
     words: RwLock<BTreeSet<Box<str>>>,
+}
+
+impl fmt::Debug for UserDictionary {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("UserDictionary")
+            .field("len", &self.len())
+            .field("normalization", &self.normalization)
+            .finish_non_exhaustive()
+    }
 }
 
 impl UserDictionary {
@@ -154,6 +179,13 @@ impl UserDictionary {
         recover_lock(self.words.write()).remove(word.as_ref())
     }
 
+    /// Returns whether the overlay has this word after normalization.
+    #[must_use]
+    pub fn contains(&self, word: &str) -> bool {
+        let word = self.normalization.normalize(word);
+        recover_lock(self.words.read()).contains(word.as_ref())
+    }
+
     /// Returns the number of words in this overlay.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -183,8 +215,7 @@ fn stored_form(normalization: Normalization, word: &str) -> Result<Cow<'_, str>,
 
 impl Dictionary for UserDictionary {
     fn contains(&self, word: &str) -> bool {
-        let word = self.normalization.normalize(word);
-        recover_lock(self.words.read()).contains(word.as_ref())
+        self.contains(word)
     }
 
     fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {
@@ -221,7 +252,7 @@ mod tests {
 
     use proptest::prelude::*;
 
-    use crate::{Dictionary, Normalization, UserDictionary, UserWordError};
+    use crate::{Normalization, UserDictionary, UserWordError};
 
     const NORMALIZATIONS: [Normalization; 3] = [
         Normalization::Exact,

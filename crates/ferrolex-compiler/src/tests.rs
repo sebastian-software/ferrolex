@@ -1,6 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use ferrolex_core::{CandidateSource, Dictionary};
+use ferrolex_core::CandidateSource;
 use ferrolex_suggest::{SuggestOptions, Suggester};
 use proptest::prelude::*;
 

@@ -7,7 +7,7 @@ This supporting crate defines `Dictionary`, `CandidateSource`, normalization,
 compiled loaders implement these interfaces at their own boundaries.
 
 ```rust
-use ferrolex_core::{Dictionary, WordList};
+use ferrolex_core::WordList;
 
 let dictionary = WordList::new(["ferrolex"])?;
 assert!(dictionary.contains("ferrolex"));

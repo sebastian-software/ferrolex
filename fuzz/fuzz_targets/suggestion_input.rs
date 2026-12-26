@@ -3,7 +3,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use ferrolex_core::{Checker, Dictionary, WordList};
+use ferrolex_core::{Checker, WordList};
 use ferrolex_hunspell::import;
 use ferrolex_suggest::{SuggestOptions, Suggester};
 use libfuzzer_sys::fuzz_target;
@@ -40,7 +40,7 @@ fn dictionaries() -> &'static Dictionaries {
         let hunspell = import(AFFIX.as_bytes(), DICTIONARY.as_bytes())
             .expect("the static dictionary is valid");
         let checker = Checker::builder()
-            .shared_dictionary(words.clone())
+            .dictionary(words.clone())
             .dictionary(hunspell)
             .build();
         Dictionaries { words, checker }
@@ -55,7 +55,7 @@ fuzz_target!(|data: &[u8]| {
         time_limit: Some(Duration::from_millis(50)),
     };
 
-    let own_words = Suggester::new(words.as_ref(), options).suggest(&query);
+    let own_words = Suggester::new(words, options).suggest(&query);
     assert!(own_words.words.iter().all(|word| words.contains(word)));
 
     let mixed = Suggester::new(checker, options).suggest(&query);
