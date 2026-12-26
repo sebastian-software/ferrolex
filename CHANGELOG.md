@@ -1,5 +1,59 @@
 # Changelog
 
+## [0.6.0](https://github.com/sebastian-software/ferrolex/compare/ferrolex-v0.5.0...ferrolex-v0.6.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* The modules `hunspell` and `suggest` are gone, because everything from them is in the root of the crate. The catalog is only in `ferrolex::dictionaries`. `CandidateIndex` is only in `ferrolex-core`.
+* **dictionaries:** `DictionaryCache` replaces `DictionaryInstaller` and `Fetcher`, and `CacheError` replaces `FetchError`. `VerifiedDictionary`, `VerifiedFile`, and `ManifestError` are gone: `LibreOfficeDictionary` has the names and digests of its files. `LIBREOFFICE_CATALOG` is a slice.
+* **code:** `ProjectConfig` implements `FromStr` and `Display` instead of `from_text` and `to_text`. `ProjectConfigError` has the methods `line` and `message`. `IgnorePatternError` replaces `AnalyzerConfigError`. `CommentSyntax` can get more variants.
+* **suggest:** `SuggestOptions` can no longer be written as a literal outside of its crate. Use `SuggestOptions::default().with_max_results(3).with_time_limit(None)`.
+* **core:** `Dictionary` requires `Debug`. `CheckerBuilder::dictionary` replaces `shared_dictionary`. `check_text` and `Analyzer::builder` take `&dyn Dictionary`.
+* **core:** `CandidateSource::visit_candidates` takes the misspelled word and the largest distance, and its visitor gets a `Candidate`. The other methods of the trait are gone. `CandidateIndex` returns the positions of similar words. `Suggester` is no longer generic, so `Suggester::new` takes any `&dyn Dictionary`.
+* **cli:** `check --file=PATH` takes exactly one file; use `--file PATH...` for several. Malformed directives in the text output of `analyze` have the same codes as in the JSON output. The error messages have changed, and hints are on their own line.
+* `UreqFetcher` and the `InsecureUrl`, `Redirect`, and `Timeout` variants of `FetchError` no longer exist. `DictionaryInstaller` needs a `Fetcher` from the caller. The Node.js package no longer has `SpellChecker.install`, `dictionaryCatalog`, and `CatalogDictionary`. Load the files with `SpellChecker.fromHunspell`.
+* **cli:** the CLI no longer downloads dictionaries from the LibreOffice repository. In CI and other automation, download the archive and unpack it into the cache directory.
+* **dictionaries:** `find_locale("sv_SE")` returns `None`, and the command-line tool no longer installs `sv_SE`. The dictionary from another source still works.
+* **core:** keep every word of a saved user dictionary
+
+### Features
+
+* **cli:** describe the command line with clap ([c5c5b7c](https://github.com/sebastian-software/ferrolex/commit/c5c5b7ccacfe7feafc98917f113a79f0fba9b9d6))
+* **cli:** download dictionaries through online services ([451deb3](https://github.com/sebastian-software/ferrolex/commit/451deb388984de01a9ae71ebe77c98d6aebe2aa8))
+* **code:** parse and print a project configuration with the standard traits ([dc1f9c7](https://github.com/sebastian-software/ferrolex/commit/dc1f9c77db7d1d9b064fd65df99ba0aa792d7fee))
+* **core:** ask word lists for similar words with one method ([cdfea2c](https://github.com/sebastian-software/ferrolex/commit/cdfea2c43f76e39217fd2a9c3512151dc7f189e8))
+* **core:** make dictionaries easier to share and to use ([c3712ac](https://github.com/sebastian-software/ferrolex/commit/c3712acf758bb4aa238b746fa88ed2e3900fdb6a))
+* **dictionaries:** leave Swedish out of the catalog ([ba3934a](https://github.com/sebastian-software/ferrolex/commit/ba3934a7716403c228ede3527bb576d587deede8))
+* **dictionaries:** offer every dictionary as a ZIP archive ([ee7d728](https://github.com/sebastian-software/ferrolex/commit/ee7d728121654576b1c0750f040d0eedeb518d59))
+* **dictionaries:** offer the source files of generated dictionaries ([2fe9743](https://github.com/sebastian-software/ferrolex/commit/2fe97431328264910ba785370f4da83a8fdaf582))
+* **dictionaries:** replace the installer with a cache ([ef791d1](https://github.com/sebastian-software/ferrolex/commit/ef791d19e571241ab89853fc43b648865f440934))
+* export every name of the main crate only once ([b9fe82f](https://github.com/sebastian-software/ferrolex/commit/b9fe82f04f65072f14be1541e72be0d0ffc44f4d))
+* remove dictionary downloads from the library and the Node.js package ([f8549e4](https://github.com/sebastian-software/ferrolex/commit/f8549e4d45475f9826723b935341dce4c2831155))
+* **suggest:** set suggestion options with methods ([2e67f3d](https://github.com/sebastian-software/ferrolex/commit/2e67f3d2a282c84b9db3522d44f1f7ee42364e92))
+
+
+### Bug Fixes
+
+* **code:** accept dictionary words that look like hashes ([3173f7b](https://github.com/sebastian-software/ferrolex/commit/3173f7b3d04916b629625274cf38004a5f6ff3ad))
+* **code:** classify identifiers the way they are split ([395d4f0](https://github.com/sebastian-software/ferrolex/commit/395d4f069ce193567d1cf92bfa2f490761117d4a))
+* **code:** leave punctuation after a word out of its token ([58827d9](https://github.com/sebastian-software/ferrolex/commit/58827d92207a06efa621720cbdff3d0d660274ec))
+* **code:** treat composed and decomposed identifiers alike ([5b9e128](https://github.com/sebastian-software/ferrolex/commit/5b9e1282de6e64af559bb58dc4b34f34caa68977))
+* **core:** keep every word of a saved user dictionary ([3c67735](https://github.com/sebastian-software/ferrolex/commit/3c67735c1d4f10633aabcbb8a1491b9a8bbbf0cb))
+* **dictionaries:** complete the license texts in the archives ([ff82b57](https://github.com/sebastian-software/ferrolex/commit/ff82b57644a28c48503745ea7115f327ad764bed))
+* **dictionaries:** offer the source of the extra German words ([ec915bc](https://github.com/sebastian-software/ferrolex/commit/ec915bc35314b9037e0c23d4e38b7f66368c3584))
+* **hunspell:** explain a text without a word as what it is ([e4633c3](https://github.com/sebastian-software/ferrolex/commit/e4633c30b5a093e625adf6ca15a3c8cef4c7f667))
+* **hunspell:** tell a finished search for roots from a stopped one ([465605f](https://github.com/sebastian-software/ferrolex/commit/465605fb4c6cf1b0e5808a4a1cc47a3d39da7714))
+* include the license and the files of the tests in all packages ([ab31710](https://github.com/sebastian-software/ferrolex/commit/ab3171019348ea44e59d5553c2b867e49bd3a5a4))
+* name the cause of an error only once ([7807752](https://github.com/sebastian-software/ferrolex/commit/78077521a02fd1c93cd907302da5b7a2176008ae))
+* **text:** leave the marks of symbols out of words ([e51ed8b](https://github.com/sebastian-software/ferrolex/commit/e51ed8be5f60d1358ac347f9ec0fa335b83d45e0))
+
+
+### Performance Improvements
+
+* **hunspell:** count common trigrams faster ([4b805bf](https://github.com/sebastian-software/ferrolex/commit/4b805bf8613bd72231c24816468bc51b5e1e7e88))
+* **hunspell:** skip more corrections that no word starts with ([c31ea7a](https://github.com/sebastian-software/ferrolex/commit/c31ea7a9c78a40f1156966f80b0fa64acbf696bf))
+
 ## [0.5.0](https://github.com/sebastian-software/ferrolex/compare/ferrolex-v0.4.0...ferrolex-v0.5.0) (2026-12-25)
 
 
