@@ -80,8 +80,8 @@ Some dictionaries were generated from other files, and their licenses ask us to 
 those files as well. They are unchanged copies from the projects:
 
 - `en_US`: [scowl-2020.12.07.tar.gz](https://assets.ferrolex.dev/dictionaries/en_US/5587667caa20c489/scowl-2020.12.07.tar.gz), 2.6&nbsp;MB
-- `de_DE`: [igerman98-20161207.tar.bz2](https://assets.ferrolex.dev/dictionaries/de_DE/17296f03c5fea62d/igerman98-20161207.tar.bz2), 470&nbsp;KB, and
-  [frami-20170108.tar.bz2](https://assets.ferrolex.dev/dictionaries/de_DE/3efd84ea2cc684bf/frami-20170108.tar.bz2), 610&nbsp;KB, with the words that the
+- `de_DE`: [igerman98-20161207.tar.bz2](https://assets.ferrolex.dev/dictionaries/de_DE/17296f03c5fea62d/igerman98-20161207.tar.bz2), 470&nbsp;KB
+- `de_DE`: [frami-20170108.tar.bz2](https://assets.ferrolex.dev/dictionaries/de_DE/3efd84ea2cc684bf/frami-20170108.tar.bz2), 610&nbsp;KB, with the words that the
   `frami` version adds
 - `ko_KR`: [hunspell-dict-ko-0.7.94.tar.gz](https://assets.ferrolex.dev/dictionaries/ko_KR/8c80596ad5108448/hunspell-dict-ko-0.7.94.tar.gz), 16.0&nbsp;MB
 
