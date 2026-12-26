@@ -9,10 +9,9 @@ The root README uses native mdtheme composition from `README.md.src`, with
 Sebastian outside and Ferramenta inside. See [README themes](readme-theme.md). Its
 badge row contains the crates.io package, docs.rs API, CI, license, MSRV
 policy, and coverage-gate links. The coverage badge is static: it states the
-line-coverage threshold that the `Rust coverage` job in
-[the CI workflow](../.github/workflows/ci.yml) enforces, and links to that
-workflow. Raising the threshold means editing `COVERAGE_MIN_LINES` in that
-job and the badge text in the README. The canonical tagline is **Spell
+minimum in [`scripts/check-coverage.sh`](../scripts/check-coverage.sh), which CI
+runs, and links to that script. Raising it means editing the script and the badge
+in `README.md.src`. The canonical tagline is **Spell
 checking for text and code**. Product prose uses the lowercase `ferrolex`
 wordmark, including at the beginning of sentences.
 

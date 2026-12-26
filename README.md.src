@@ -6,7 +6,7 @@
 [![CI](https://github.com/sebastian-software/ferrolex/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sebastian-software/ferrolex/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![MSRV: 1.98](https://img.shields.io/badge/MSRV-1.98-blue.svg)](CONTRIBUTING.md#rust-toolchain-and-msrv)
-[![Coverage gate: ≥ 87%](https://img.shields.io/badge/coverage%20gate-%E2%89%A5%2087%25-blue.svg)](.github/workflows/ci.yml)
+[![Coverage gate: ≥ 92%](https://img.shields.io/badge/coverage%20gate-%E2%89%A5%2092%25-blue.svg)](scripts/check-coverage.sh)
 <!-- mdtheme:badges:end -->
 
 Spell checking for text and code.

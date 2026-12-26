@@ -155,26 +155,22 @@ compression library, which can change the bytes, does not matter.
 
 ### Coverage gate
 
-The `Rust coverage` job in the [CI workflow](.github/workflows/ci.yml) runs the
-workspace test suite under instrumentation and fails when line coverage falls
-below the threshold. That threshold is declared once, as the job's
-`COVERAGE_MIN_LINES` environment variable; the README badge and this document
-describe it but never set it. Coverage is enforced by this repository's own CI,
-with no external coverage service and no token secret. Every run, including a
-failing one, appends `Line coverage: X% (gate: ≥ N%)` to the workflow run
-summary.
+The `Rust coverage` job in the [CI workflow](.github/workflows/ci.yml) runs
+`scripts/check-coverage.sh`. The script fails when the tests cover too few lines, and is
+the only place that sets the minimum; the README badge repeats it. Test files that only
+run in the comparison with Lucene do not count, because they would hide how well the code
+of the products is covered. No external coverage service is involved. Every run appends
+the result to the workflow run summary.
 
 Run the same check locally with
-[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) installed and the
-`llvm-tools-preview` component added:
+[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) 0.9 or newer installed and the
+`llvm-tools` component added:
 
 ```sh
 just coverage
 ```
 
-The recipe reads the threshold from the workflow, so it enforces exactly what
-CI enforces. It stays out of `just gate` because it needs a tool the gate does
-not otherwise install.
+It stays out of `just gate` because it needs a tool the gate does not otherwise install.
 
 ### Project-owned Node workspace configuration
 

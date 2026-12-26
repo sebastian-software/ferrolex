@@ -1,7 +1,6 @@
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
 toolchain := `python3 scripts/workspace-rust-version.py`
-coverage_min_lines := `grep -m1 -oE "COVERAGE_MIN_LINES: '?[0-9]+" .github/workflows/ci.yml | tr -dc '0-9'`
 
 # Fast feedback for the product crates most commonly changed together.
 quick:
@@ -22,10 +21,9 @@ gate: quick
     python3 scripts/mirror-readme-footer.py --check
 
 # The line-coverage gate exactly as CI enforces it. Stays out of `gate` because
-# it needs cargo-llvm-cov and the llvm-tools-preview component; the threshold is
-# read from the workflow, which is the single place that declares it.
+# it needs cargo-llvm-cov and the llvm-tools component.
 coverage:
-    cargo +{{toolchain}} llvm-cov --workspace --all-features --fail-under-lines {{coverage_min_lines}}
+    RUSTUP_TOOLCHAIN={{toolchain}} scripts/check-coverage.sh
 
 # Look for breaking API changes that no commit announces; needs cargo-semver-checks.
 public-api base="origin/main":

@@ -51,11 +51,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    env:
-      # Single source of truth for the line-coverage gate. CONTRIBUTING.md
-      # explains how to reproduce the same check locally, and the README badge
-      # states this number.
-      COVERAGE_MIN_LINES: '87'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the Rust version of rust-toolchain.toml
@@ -66,26 +61,7 @@ jobs:
       - uses: taiki-e/install-action@1ed6d7be6168f6c9046541087ff549b6bc581fdf # v2.87.2
         with:
           tool: cargo-llvm-cov
-      - name: Run tests with coverage instrumentation
-        run: cargo llvm-cov --workspace --all-features --no-report
-      # `report` needs `--workspace` too: without it the report covers only the
-      # root umbrella crate, whose 12 instrumented lines are always fully
-      # covered, so the gate could never fail. The measured value reaches the
-      # run summary before the gate runs, so a failing run still reports how
-      # far below the threshold it landed.
-      - name: Report and enforce line coverage
-        run: |
-          cargo llvm-cov report --workspace --json --summary-only --output-path coverage-summary.json
-          percent="$(python3 - <<'PY'
-          import json
-
-          with open("coverage-summary.json", encoding="utf-8") as handle:
-              totals = json.load(handle)["data"][0]["totals"]
-          print(format(totals["lines"]["percent"], ".2f"))
-          PY
-          )"
-          echo "Line coverage: ${percent}% (gate: ≥ ${COVERAGE_MIN_LINES}%)" >> "$GITHUB_STEP_SUMMARY"
-          cargo llvm-cov report --workspace --fail-under-lines "$COVERAGE_MIN_LINES"
+      - run: scripts/check-coverage.sh
 
   test:
     name: Test (${{ matrix.os }}, Rust ${{ matrix.label }})
