@@ -78,6 +78,7 @@ struct BaselineRow {
     change_rationale: String,
 }
 
+#[derive(Debug)]
 struct QualitySource {
     candidates: Vec<(String, Option<u64>)>,
 }

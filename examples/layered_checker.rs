@@ -3,7 +3,7 @@
 use std::error::Error;
 
 use ferrolex::{
-    Checker, Dictionary, Normalization, SuggestOptions, Suggester, UserDictionary, WordList, import,
+    Checker, Normalization, SuggestOptions, Suggester, UserDictionary, WordList, import,
 };
 
 fn main() -> Result<(), Box<dyn Error>> {

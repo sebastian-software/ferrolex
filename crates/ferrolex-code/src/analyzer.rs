@@ -71,6 +71,8 @@ impl Error for AnalyzerConfigError {
 }
 
 /// Configures a generic source-code [`Analyzer`].
+#[derive(Debug)]
+#[must_use]
 pub struct AnalyzerBuilder<'dictionary> {
     dictionary: &'dictionary dyn Dictionary,
     config: AnalyzerConfig,
@@ -106,21 +108,18 @@ impl<'dictionary> AnalyzerBuilder<'dictionary> {
     }
 
     /// Ignores every token with `class`.
-    #[must_use]
     pub fn ignore_class(mut self, class: TokenClass) -> Self {
         self.config.ignored_classes.insert(class);
         self
     }
 
     /// Removes the default or previously configured ignore for `class`.
-    #[must_use]
     pub fn check_class(mut self, class: TokenClass) -> Self {
         self.config.ignored_classes.remove(&class);
         self
     }
 
     /// Ignores this exact source word or identifier segment.
-    #[must_use]
     pub fn ignore_word(mut self, word: impl Into<Box<str>>) -> Self {
         self.config.ignored_words.insert(word.into());
         self
@@ -140,14 +139,12 @@ impl<'dictionary> AnalyzerBuilder<'dictionary> {
     }
 
     /// Sets the shortest alphabetic segment that will be checked.
-    #[must_use]
     pub fn minimum_word_length(mut self, minimum_word_length: usize) -> Self {
         self.config.minimum_word_length = minimum_word_length;
         self
     }
 
     /// Sets the identifier-segmentation policy.
-    #[must_use]
     pub fn identifier_split(mut self, identifier_split: IdentifierSplitConfig) -> Self {
         self.config.identifier_split = identifier_split;
         self
@@ -164,6 +161,7 @@ impl<'dictionary> AnalyzerBuilder<'dictionary> {
 }
 
 /// A generic source-code spell checker.
+#[derive(Debug)]
 pub struct Analyzer<'dictionary> {
     dictionary: &'dictionary dyn Dictionary,
     config: AnalyzerConfig,
@@ -171,8 +169,7 @@ pub struct Analyzer<'dictionary> {
 
 impl<'dictionary> Analyzer<'dictionary> {
     /// Starts configuring analysis against `dictionary`.
-    #[must_use]
-    pub fn builder(dictionary: &'dictionary impl Dictionary) -> AnalyzerBuilder<'dictionary> {
+    pub fn builder(dictionary: &'dictionary dyn Dictionary) -> AnalyzerBuilder<'dictionary> {
         AnalyzerBuilder {
             dictionary,
             config: AnalyzerConfig::default(),

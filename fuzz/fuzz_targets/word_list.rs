@@ -1,7 +1,7 @@
 #![no_main]
 
 use ferrolex_code::{split_identifier, IdentifierSplitConfig};
-use ferrolex_core::{Dictionary, Normalization, WordList};
+use ferrolex_core::{Normalization, WordList};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

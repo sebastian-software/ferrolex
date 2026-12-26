@@ -4,7 +4,7 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use ferrolex_compiler::{CompiledDictionary, compile_words};
-use ferrolex_core::{Dictionary, Normalization, WordList};
+use ferrolex_core::{Normalization, WordList};
 use fst::{Set, SetBuilder};
 
 /// A deterministic UTF-8 corpus used by every benchmark lane in this file.

@@ -13,6 +13,7 @@ fn classify(token: &str) -> TokenClass {
     crate::token::classify(token, IdentifierSplitConfig::default())
 }
 
+#[derive(Debug)]
 struct CountingDictionary {
     accepted: &'static str,
     lookups: AtomicUsize,
@@ -34,6 +35,7 @@ impl Dictionary for CountingDictionary {
     }
 }
 
+#[derive(Debug)]
 struct ChangingDictionary {
     lookups: AtomicUsize,
 }
@@ -260,7 +262,9 @@ fn project_configuration_reports_line_or_pattern_errors() {
     let config =
         ProjectConfig::from_text("ignore-pattern = [\n").expect("syntax alone is preserved");
     let empty = WordList::new(std::iter::empty::<&str>()).expect("empty dictionary is valid");
-    assert!(Analyzer::builder(&empty).project_config(&config).is_err());
+    Analyzer::builder(&empty)
+        .project_config(&config)
+        .expect_err("the pattern is not valid");
 }
 
 #[test]

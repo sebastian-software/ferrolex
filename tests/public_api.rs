@@ -1,7 +1,7 @@
 //! Uses the library only through the `ferrolex` crate.
 
 use ferrolex::{
-    Checker, Completeness, Dictionary, Explanation, HunspellDictionary, ImportOptions, Rejection,
+    Checker, Completeness, Explanation, HunspellDictionary, ImportOptions, Rejection,
     SuggestOptions, Suggester, WordList, catalog_import_options, find_locale, import,
     import_with_options,
 };

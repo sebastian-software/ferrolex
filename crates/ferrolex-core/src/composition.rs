@@ -6,11 +6,10 @@ use crate::{Candidate, CandidateSource, Completeness, Dictionary, SuggestionSour
 /// A read-only composition of dictionaries.
 ///
 /// A word is recognized when at least one constituent dictionary recognizes
-/// it. Dictionaries keep their own storage and may be shared with other
-/// checkers through [`Arc`]. Suggestions come from all constituents that
+/// it. An [`Arc`] shares a dictionary with other checkers. Suggestions come from all constituents that
 /// provide candidates or suggestions of their own. The others are only used
 /// for lookup.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Checker {
     dictionaries: Vec<Arc<dyn Dictionary>>,
 }
@@ -19,6 +18,14 @@ impl Checker {
     /// Starts building an empty dictionary composition.
     pub fn builder() -> CheckerBuilder {
         CheckerBuilder::default()
+    }
+
+    /// Returns whether at least one dictionary recognizes `word`.
+    #[must_use]
+    pub fn contains(&self, word: &str) -> bool {
+        self.dictionaries
+            .iter()
+            .any(|dictionary| dictionary.contains(word))
     }
 
     /// Returns the number of constituent dictionaries.
@@ -42,9 +49,7 @@ impl Checker {
 
 impl Dictionary for Checker {
     fn contains(&self, word: &str) -> bool {
-        self.dictionaries
-            .iter()
-            .any(|dictionary| dictionary.contains(word))
+        self.contains(word)
     }
 
     fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {
@@ -117,25 +122,16 @@ impl CandidateSource for Checker {
 }
 
 /// Builds an immutable [`Checker`] composition.
-#[derive(Default)]
+#[derive(Debug, Default)]
 #[must_use]
 pub struct CheckerBuilder {
     dictionaries: Vec<Arc<dyn Dictionary>>,
 }
 
 impl CheckerBuilder {
-    /// Adds a dictionary, transferring ownership into the checker.
-    pub fn dictionary<D>(mut self, dictionary: D) -> Self
-    where
-        D: Dictionary + 'static,
-    {
+    /// Adds a dictionary, which can also be an [`Arc`] that the caller shares.
+    pub fn dictionary(mut self, dictionary: impl Dictionary + 'static) -> Self {
         self.dictionaries.push(Arc::new(dictionary));
-        self
-    }
-
-    /// Adds a dictionary that is already shared by the caller.
-    pub fn shared_dictionary(mut self, dictionary: Arc<dyn Dictionary>) -> Self {
-        self.dictionaries.push(dictionary);
         self
     }
 
@@ -181,7 +177,7 @@ mod tests {
         let dictionary: Arc<dyn Dictionary> =
             Arc::new(WordList::new(["shared"]).expect("all test entries are non-empty"));
         let checker = Checker::builder()
-            .shared_dictionary(Arc::clone(&dictionary))
+            .dictionary(Arc::clone(&dictionary))
             .build();
 
         assert!(checker.contains("shared"));
@@ -229,6 +225,7 @@ mod tests {
     }
 
     /// Knows a few words and always suggests all of them.
+    #[derive(Debug)]
     struct Suggesting {
         words: Vec<&'static str>,
         completeness: Completeness,
@@ -287,8 +284,8 @@ mod tests {
         let first = Arc::new(Suggesting::new(&["a"], Completeness::Complete));
         let second = Arc::new(Suggesting::new(&["b"], Completeness::Complete));
         let checker = Checker::builder()
-            .shared_dictionary(Arc::clone(&first) as Arc<dyn Dictionary>)
-            .shared_dictionary(Arc::clone(&second) as Arc<dyn Dictionary>)
+            .dictionary(Arc::clone(&first))
+            .dictionary(Arc::clone(&second))
             .build();
         let limit = Duration::from_secs(60);
 

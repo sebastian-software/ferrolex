@@ -5,7 +5,7 @@
 //! respective boundaries.
 //!
 //! ```
-//! use ferrolex_core::{Dictionary, WordList};
+//! use ferrolex_core::WordList;
 //!
 //! let dictionary = WordList::new(["word"])?;
 //! assert!(dictionary.contains("word"));

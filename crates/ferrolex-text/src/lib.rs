@@ -45,6 +45,7 @@ impl<'text> Misspelling<'text> {
 }
 
 /// An iterator over misspelled tokens in a plain-text input.
+#[derive(Clone, Debug)]
 pub struct Misspellings<'dictionary, 'text> {
     dictionary: &'dictionary dyn Dictionary,
     tokens: WordTokens<'text>,
@@ -70,7 +71,7 @@ impl<'text> Iterator for Misspellings<'_, 'text> {
 /// boundaries in `text`.
 #[must_use]
 pub fn check_text<'dictionary, 'text>(
-    dictionary: &'dictionary impl Dictionary,
+    dictionary: &'dictionary dyn Dictionary,
     text: &'text str,
 ) -> Misspellings<'dictionary, 'text> {
     Misspellings {
@@ -79,6 +80,7 @@ pub fn check_text<'dictionary, 'text>(
     }
 }
 
+#[derive(Clone, Debug)]
 struct WordTokens<'text> {
     text: &'text str,
     next_byte: usize,
@@ -169,6 +171,7 @@ mod tests {
 
     use super::check_text;
 
+    #[derive(Debug)]
     struct CountingDictionary {
         accepted: &'static str,
         lookups: AtomicUsize,

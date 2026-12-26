@@ -346,6 +346,7 @@ mod tests {
     use super::*;
 
     /// Suggests "receive" for everything, always too late, and counts how often it is asked.
+    #[derive(Debug)]
     struct CountingDictionary {
         searches: AtomicUsize,
     }

@@ -83,7 +83,7 @@ assert_eq!(dictionary.suggest("wrods").words, ["words"]);
 `Checker` combines several dictionaries, and `Suggester` searches all of them:
 
 ```rust
-use ferrolex::{Checker, Dictionary, SuggestOptions, Suggester, WordList, import};
+use ferrolex::{Checker, SuggestOptions, Suggester, WordList, import};
 
 let checker = Checker::builder()
     .dictionary(import(b"SET UTF-8\n", b"1\ndictionary\n")?)
