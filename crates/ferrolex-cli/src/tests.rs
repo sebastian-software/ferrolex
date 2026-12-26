@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use ferrolex_code::{Analyzer, CommentSyntax, Document};
 use ferrolex_compiler::{CompiledDictionary, LoadError, MAX_COMPILED_ARTIFACT_BYTES};
 use ferrolex_core::{
-    Completeness, Dictionary, SuggestionSource, Suggestions, WordList, WordListError,
+    Completeness, Dictionary, SuggestionSource, Suggestions, UserWordError, WordList,
 };
 use ferrolex_hunspell::{ImportOptions, import};
 use ferrolex_suggest::{SuggestOptions, Suggester};
@@ -289,7 +289,7 @@ fn add_word_keeps_everything_else_in_the_file() {
     // With another form of the last letter.
     add_word("cafe\u{301}", &dictionary.path).expect("the word is valid");
     assert_eq!(read(), "# Names\nZoe\n\n# Terms\ncafé");
-    add_word(" Adele\u{301} ", &dictionary.path).expect("the word is valid");
+    add_word("Adele\u{301}", &dictionary.path).expect("the word is valid");
     assert_eq!(read(), "# Names\nZoe\n\n# Terms\ncafé\nAdelé\n");
 }
 
@@ -1535,7 +1535,7 @@ fn add_word_rejects_entries_that_would_be_lost_on_reload() {
 
     assert!(matches!(
         error,
-        CliError::InvalidUserWord(WordListError::InvalidEntry { position: 1 })
+        CliError::InvalidUserWord(UserWordError::NotStorable)
     ));
     assert_eq!(
         fs::read_to_string(&dictionary.path).expect("dictionary remains readable"),

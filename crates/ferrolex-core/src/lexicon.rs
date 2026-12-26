@@ -91,18 +91,12 @@ pub fn contains_normalized(dictionary: &dyn Dictionary, word: &str) -> bool {
 /// The zero-width non-joiner and joiner.
 const JOINERS: [char; 2] = ['\u{200c}', '\u{200d}'];
 
-/// A structured error encountered while building or updating a plain-word-list
-/// dictionary.
+/// A structured error encountered while building a [`WordList`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum WordListError {
-    /// An entry was empty after line-oriented input whitespace was removed.
+    /// An entry was empty.
     EmptyEntry {
-        /// One-based position of the invalid entry.
-        position: usize,
-    },
-    /// An entry contains syntax that cannot survive a plain-word-list round-trip.
-    InvalidEntry {
         /// One-based position of the invalid entry.
         position: usize,
     },
@@ -116,10 +110,6 @@ impl fmt::Display for WordListError {
             Self::EmptyEntry { position } => {
                 write!(formatter, "dictionary entry {position} is empty")
             }
-            Self::InvalidEntry { position } => write!(
-                formatter,
-                "dictionary entry {position} cannot be represented by plain-word-list syntax"
-            ),
             Self::DictionaryTooLarge => write!(
                 formatter,
                 "dictionary data exceeds the 4 GiB plain-word-list limit"
@@ -190,29 +180,18 @@ impl WordList {
 
     /// Builds a dictionary from UTF-8 plain-word-list text.
     ///
-    /// Each non-empty line supplies one word. Leading and trailing whitespace
-    /// is ignored, and a line is a comment only when its first non-whitespace
+    /// Each non-empty line supplies one word. Whitespace and byte order marks
+    /// around it are ignored, and a line is a comment only when its first other
     /// character is `#`. Internal whitespace and inline `#` remain part of the
     /// entry. This deliberately small syntax is independent of Hunspell
     /// dictionary files.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics when the resulting arena exceeds the 4 GiB compact-offset limit.
-    #[must_use]
-    pub fn from_text(normalization: Normalization, text: &str) -> Self {
-        let entries = text.lines().enumerate().filter_map(|(line_number, line)| {
-            let line = if line_number == 0 {
-                line.strip_prefix('\u{feff}').unwrap_or(line)
-            } else {
-                line
-            };
-            let word = line.trim();
-
-            (!word.is_empty() && !word.starts_with('#')).then_some(word)
-        });
-        Self::from_entries(normalization, entries)
-            .expect("plain word-list exceeds the 4 GiB offset-table limit")
+    /// Returns [`WordListError::DictionaryTooLarge`] when the words cannot be
+    /// indexed by compact 32-bit offsets.
+    pub fn from_text(normalization: Normalization, text: &str) -> Result<Self, WordListError> {
+        Self::from_entries(normalization, text_entries(text).map(|(_, word)| word))
     }
 
     /// Returns the number of unique words in this dictionary.
@@ -255,6 +234,25 @@ impl WordList {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
+        Self::from_entries_within(u32::MAX, normalization, words)
+    }
+
+    /// Builds a dictionary whose words take up at most `limit` bytes.
+    fn from_entries_within<I, S>(
+        limit: u32,
+        normalization: Normalization,
+        words: I,
+    ) -> Result<Self, WordListError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let offset = |length: usize| {
+            u32::try_from(length)
+                .ok()
+                .filter(|offset| *offset <= limit)
+                .ok_or(WordListError::DictionaryTooLarge)
+        };
         let mut arena = String::new();
         let mut ranges = Vec::new();
 
@@ -266,10 +264,9 @@ impl WordList {
                 });
             }
 
-            let start =
-                u32::try_from(arena.len()).map_err(|_| WordListError::DictionaryTooLarge)?;
+            let start = offset(arena.len())?;
             arena.push_str(word.as_ref());
-            let end = u32::try_from(arena.len()).map_err(|_| WordListError::DictionaryTooLarge)?;
+            let end = offset(arena.len())?;
             ranges.push((start, end));
         }
 
@@ -305,6 +302,22 @@ impl WordList {
         });
         word_slice(&self.arena, (start, end))
     }
+}
+
+/// The words of a plain word list with their one-based line numbers.
+pub(crate) fn text_entries(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| (index + 1, trim_entry(line)))
+        .filter(|(_, word)| !word.is_empty() && !word.starts_with('#'))
+}
+
+/// Removes what a plain word list ignores around a word.
+///
+/// Byte order marks also end up inside of files, for example when several are
+/// joined into one.
+pub(crate) fn trim_entry(text: &str) -> &str {
+    text.trim_matches(|character: char| character.is_whitespace() || character == '\u{feff}')
 }
 
 fn word_slice(arena: &str, (start, end): (u32, u32)) -> &str {
@@ -372,6 +385,17 @@ mod tests {
             .expect_err("an empty dictionary entry must be rejected");
 
         assert_eq!(error, WordListError::EmptyEntry { position: 2 });
+    }
+
+    #[test]
+    fn rejects_more_text_than_the_offsets_can_address() {
+        let build = |limit| {
+            WordList::from_entries_within(limit, Normalization::Exact, ["four", "more"])
+                .map(|dictionary| dictionary.len())
+        };
+
+        assert_eq!(build(8), Ok(2));
+        assert_eq!(build(7), Err(WordListError::DictionaryTooLarge));
     }
 
     #[test]
@@ -446,9 +470,21 @@ mod tests {
         let dictionary = WordList::from_text(
             Normalization::Exact,
             "\u{feff}# German and Japanese\r\n Straße \r\n\r\n# Comment\n東京\n",
-        );
+        )
+        .expect("the list is small");
 
         assert_eq!(dictionary.words().collect::<Vec<_>>(), ["Straße", "東京"]);
+    }
+
+    #[test]
+    fn ignores_byte_order_marks_of_joined_word_lists() {
+        let dictionary = WordList::from_text(
+            Normalization::Exact,
+            "\u{feff}first\n\u{feff}# second file\n\u{feff}second\n",
+        )
+        .expect("the list is small");
+
+        assert_eq!(dictionary.words().collect::<Vec<_>>(), ["first", "second"]);
     }
 
     #[test]
@@ -456,7 +492,8 @@ mod tests {
         let dictionary = WordList::from_text(
             Normalization::Exact,
             "word # data\n two words \n# comment\n",
-        );
+        )
+        .expect("the list is small");
 
         assert!(dictionary.contains("word # data"));
         assert!(dictionary.contains("two words"));

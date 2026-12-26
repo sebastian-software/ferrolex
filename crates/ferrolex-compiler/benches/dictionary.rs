@@ -122,7 +122,7 @@ fn loading(c: &mut Criterion) {
         let bytes = compile_words(&entries).expect("generated entries compile");
 
         // Check semantic parity before timing format-specific construction.
-        let plain = WordList::from_text(Normalization::Exact, &text);
+        let plain = WordList::from_text(Normalization::Exact, &text).expect("the list is small");
         let compiled = CompiledDictionary::load(bytes.clone()).expect("artifact loads");
         assert_eq!(plain.len(), compiled.len());
         assert!(
@@ -141,7 +141,8 @@ fn loading(c: &mut Criterion) {
                     // bytes supplied by its caller. File I/O is deliberately
                     // outside this benchmark.
                     let input = black_box(text.clone());
-                    let dictionary = WordList::from_text(Normalization::Exact, &input);
+                    let dictionary = WordList::from_text(Normalization::Exact, &input)
+                        .expect("the list is small");
                     black_box(dictionary.len())
                 });
             },

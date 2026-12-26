@@ -137,11 +137,15 @@ impl SpellChecker {
     /// Blank lines and lines whose first non-whitespace character is `#` are
     /// ignored. Leading and trailing line whitespace is removed; internal
     /// whitespace and inline `#` characters remain part of a word.
+    ///
+    /// # Errors
+    ///
+    /// Throws an error when the words take up more than 4 GiB.
     #[napi(constructor)]
-    #[must_use]
-    pub fn new(words: String, options: Option<CheckerOptions>) -> Self {
+    pub fn new(words: String, options: Option<CheckerOptions>) -> Result<Self> {
         let normalization = resolve(options.and_then(|options| options.normalization));
-        Self::with_dictionary(WordList::from_text(normalization, &words), normalization)
+        let words = WordList::from_text(normalization, &words).map_err(node_error)?;
+        Ok(Self::with_dictionary(words, normalization))
     }
 
     /// Creates a checker from Hunspell files.
@@ -233,13 +237,11 @@ impl SpellChecker {
 
     /// Removes one word from the live user-dictionary overlay.
     ///
-    /// # Errors
-    ///
-    /// Returns an error when the word is empty, a comment entry, or contains a
-    /// line break.
+    /// Returns whether the word was there.
     #[napi]
-    pub fn remove_user_word(&self, word: String) -> Result<bool> {
-        self.user_dictionary.remove(&word).map_err(node_error)
+    #[must_use]
+    pub fn remove_user_word(&self, word: String) -> bool {
+        self.user_dictionary.remove(&word)
     }
 
     /// Returns the current user-dictionary words in deterministic order.
@@ -381,9 +383,13 @@ mod tests {
 
     static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
 
+    fn checker(words: &str, options: Option<CheckerOptions>) -> SpellChecker {
+        SpellChecker::new(words.to_owned(), options).expect("the list is small")
+    }
+
     #[test]
     fn exposes_word_list_checking_and_suggestions() {
-        let checker = SpellChecker::new("ferrolex\nFerris".to_owned(), None);
+        let checker = checker("ferrolex\nFerris", None);
 
         assert!(checker.check("ferrolex".to_owned()));
         assert!(!checker.check("ferolex".to_owned()));
@@ -396,11 +402,11 @@ mod tests {
 
     #[test]
     fn normalization_and_user_words_are_explicit() {
-        let exact = SpellChecker::new("café\n".to_owned(), None);
+        let exact = checker("café\n", None);
         assert!(!exact.check("cafe\u{301}".to_owned()));
 
-        let checker = SpellChecker::new(
-            "café\n".to_owned(),
+        let checker = checker(
+            "café\n",
             Some(CheckerOptions {
                 normalization: Some(NormalizationMode::Nfc),
             }),
@@ -414,11 +420,8 @@ mod tests {
         );
         assert!(checker.check("projectword".to_owned()));
         assert_eq!(checker.user_words(), ["projectword"]);
-        assert!(
-            checker
-                .remove_user_word("projectword".to_owned())
-                .expect("word is valid")
-        );
+        assert!(checker.remove_user_word("projectword".to_owned()));
+        assert!(!checker.remove_user_word("#comment".to_owned()));
         assert!(!checker.check("projectword".to_owned()));
     }
 
@@ -455,7 +458,7 @@ mod tests {
 
     #[test]
     fn suggestion_limits_are_validated() {
-        let checker = SpellChecker::new("ferrolex\nferrolax".to_owned(), None);
+        let checker = checker("ferrolex\nferrolax", None);
         let suggest = |max_results, time_limit_ms| {
             let options = SuggestionOptions {
                 max_results,

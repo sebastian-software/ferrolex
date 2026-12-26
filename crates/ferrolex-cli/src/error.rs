@@ -9,6 +9,7 @@ use ferralk::WalkError;
 use ferralk::ferralk_glob::PatternError;
 use ferrolex_code::{AnalyzerConfigError, ProjectConfigError};
 use ferrolex_compiler::{CompileError, FrequencyListError, LoadError};
+use ferrolex_core::{UserWordError, WordListError};
 use ferrolex_dictionaries::{FetchError, ManifestError};
 use ferrolex_hunspell::ImportError;
 
@@ -40,7 +41,7 @@ pub(crate) enum CliError {
     },
     CompileDictionary(CompileError),
     CompileFrequencyList(FrequencyListError),
-    InvalidDictionary(ferrolex_core::WordListError),
+    InvalidDictionary(WordListError),
     LoadArtifact {
         path: PathBuf,
         source: LoadError,
@@ -49,7 +50,7 @@ pub(crate) enum CliError {
         path: PathBuf,
         source: io::Error,
     },
-    InvalidUserWord(ferrolex_core::WordListError),
+    InvalidUserWord(UserWordError),
     ReadProjectConfig {
         path: PathBuf,
         source: io::Error,
@@ -210,7 +211,8 @@ impl Error for CliError {
             Self::ApplyProjectConfig { source, .. } => Some(source),
             Self::DictionaryManifest(source) => Some(source),
             Self::FetchDictionary(source) => Some(source),
-            Self::InvalidDictionary(source) | Self::InvalidUserWord(source) => Some(source),
+            Self::InvalidDictionary(source) => Some(source),
+            Self::InvalidUserWord(source) => Some(source),
         }
     }
 }

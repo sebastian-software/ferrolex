@@ -20,7 +20,7 @@ pub(crate) fn load_word_list(text: &str) -> Result<WordList, CliError> {
         return WordList::new(entries.into_iter().map(|(word, _)| word))
             .map_err(CliError::InvalidDictionary);
     }
-    Ok(WordList::from_text(Normalization::Exact, text))
+    WordList::from_text(Normalization::Exact, text).map_err(CliError::InvalidDictionary)
 }
 
 /// Loads the user dictionaries and the dictionaries that a command names.

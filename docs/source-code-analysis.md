@@ -90,7 +90,9 @@ is the mutable overlay: adding a word is immediately visible to concurrent
 lookups without mutating base dictionaries. Its `from_text` and `to_text`
 methods use the same deterministic UTF-8 word-list syntax as base lists, so a
 caller can atomically persist an overlay without imposing filesystem policy on
-the core crate.
+the core crate. Words that this syntax would lose or change, such as `#tag`, are
+rejected when they are added. A list with a word that only becomes one of them
+through normalization is rejected as well; lines that begin with `#` are comments.
 
 The CLI stores workspace additions in `.ferrolex/words.txt` and global
 additions in `$XDG_CONFIG_HOME/ferrolex/words.txt` (or

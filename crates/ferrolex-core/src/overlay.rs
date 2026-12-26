@@ -1,8 +1,67 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::error::Error;
+use std::fmt;
 use std::sync::{LockResult, PoisonError, RwLock};
 
-use crate::{CandidateSource, Dictionary, Normalization, WordListError};
+use crate::lexicon::{text_entries, trim_entry};
+use crate::{CandidateSource, Dictionary, Normalization};
+
+/// Why a [`UserDictionary`] cannot contain a word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum UserWordError {
+    /// There is nothing but whitespace.
+    Empty,
+    /// The word would get lost or change when the dictionary is saved. It begins
+    /// or ends with whitespace or a byte order mark, begins with `#`, or contains
+    /// a line break, at least in its normalized form.
+    NotStorable,
+}
+
+impl fmt::Display for UserWordError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Empty => "the word is empty",
+            Self::NotStorable => "a plain word list cannot store the word",
+        })
+    }
+}
+
+impl Error for UserWordError {}
+
+/// A line of a saved [`UserDictionary`] that has no valid word.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UserDictionaryError {
+    line: usize,
+    source: UserWordError,
+}
+
+impl UserDictionaryError {
+    /// Returns the one-based number of the line.
+    #[must_use]
+    pub fn line(&self) -> usize {
+        self.line
+    }
+
+    /// Returns what is wrong with the word in this line.
+    #[must_use]
+    pub fn reason(&self) -> UserWordError {
+        self.source
+    }
+}
+
+impl fmt::Display for UserDictionaryError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "invalid word in line {}", self.line)
+    }
+}
+
+impl Error for UserDictionaryError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.source)
+    }
+}
 
 /// A small, mutable dictionary layer for user- or project-specific words.
 ///
@@ -30,16 +89,26 @@ impl UserDictionary {
     /// Blank lines and lines beginning with `#` are ignored, matching
     /// [`crate::WordList::from_text`]. The returned overlay is immediately
     /// available for concurrent updates and lookups.
-    #[must_use]
-    pub fn from_text(normalization: Normalization, text: &str) -> Self {
-        let words = crate::WordList::from_text(normalization, text)
-            .words()
-            .map(Box::<str>::from)
-            .collect();
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns an error with the number of the first line whose word
+    /// [`Self::insert`] rejects.
+    pub fn from_text(
+        normalization: Normalization,
+        text: &str,
+    ) -> Result<Self, UserDictionaryError> {
+        let words = text_entries(text)
+            .map(|(line, word)| {
+                stored_form(normalization, word)
+                    .map(Box::from)
+                    .map_err(|source| UserDictionaryError { line, source })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
             normalization,
             words: RwLock::new(words),
-        }
+        })
     }
 
     /// Returns a deterministic snapshot of the current overlay entries.
@@ -55,6 +124,7 @@ impl UserDictionary {
     ///
     /// The output ends with a newline when non-empty, which makes it suitable
     /// for atomic replacement by a caller-owned persistence layer.
+    /// [`Self::from_text`] reads exactly the same words from it.
     #[must_use]
     pub fn to_text(&self) -> String {
         let words = recover_lock(self.words.read());
@@ -66,36 +136,22 @@ impl UserDictionary {
         text
     }
 
-    /// Adds `word` to this overlay.
-    ///
-    /// Returns whether the word was newly added.
+    /// Adds `word` and returns whether it is new.
     ///
     /// # Errors
     ///
-    /// Returns [`WordListError::EmptyEntry`] when `word` is empty after
-    /// line-oriented whitespace is removed. Returns
-    /// [`WordListError::InvalidEntry`] when `word` contains a comment marker or
-    /// line break that would be lost or reinterpreted by [`Self::to_text`].
-    pub fn insert(&self, word: &str) -> Result<bool, WordListError> {
-        let word = self.normalize_word(word)?;
-
-        Ok(recover_lock(self.words.write()).insert(Box::<str>::from(word.as_ref())))
+    /// Returns [`UserWordError::Empty`] when only whitespace was given, and
+    /// [`UserWordError::NotStorable`] when [`Self::to_text`] could not
+    /// represent the word.
+    pub fn insert(&self, word: &str) -> Result<bool, UserWordError> {
+        let word = stored_form(self.normalization, word)?;
+        Ok(recover_lock(self.words.write()).insert(Box::from(word)))
     }
 
-    /// Removes `word` from this overlay.
-    ///
-    /// Returns whether the word existed.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`WordListError::EmptyEntry`] when `word` is empty after
-    /// line-oriented whitespace is removed. Returns
-    /// [`WordListError::InvalidEntry`] when `word` contains a comment marker or
-    /// line break that would be lost or reinterpreted by [`Self::to_text`].
-    pub fn remove(&self, word: &str) -> Result<bool, WordListError> {
-        let word = self.normalize_word(word)?;
-
-        Ok(recover_lock(self.words.write()).remove(word.as_ref()))
+    /// Removes `word` and returns whether it existed.
+    pub fn remove(&self, word: &str) -> bool {
+        let word = self.normalization.normalize(word);
+        recover_lock(self.words.write()).remove(word.as_ref())
     }
 
     /// Returns the number of words in this overlay.
@@ -109,28 +165,20 @@ impl UserDictionary {
     pub fn is_empty(&self) -> bool {
         recover_lock(self.words.read()).is_empty()
     }
+}
 
-    fn normalize_word<'a>(&self, word: &'a str) -> Result<Cow<'a, str>, WordListError> {
-        if word.contains(['\r', '\n']) {
-            return Err(WordListError::InvalidEntry { position: 1 });
-        }
-
-        let word = word.trim();
-        let normalized = self.normalization.normalize(word);
-        let trimmed = normalized.trim();
-
-        if trimmed.is_empty() {
-            return Err(WordListError::EmptyEntry { position: 1 });
-        }
-        if trimmed.contains(['\r', '\n']) || trimmed.starts_with('#') {
-            return Err(WordListError::InvalidEntry { position: 1 });
-        }
-        if trimmed.len() == normalized.len() {
-            Ok(normalized)
-        } else {
-            Ok(Cow::Owned(trimmed.to_owned()))
-        }
+/// Returns a word the way it is kept in memory and in a saved word list.
+fn stored_form(normalization: Normalization, word: &str) -> Result<Cow<'_, str>, UserWordError> {
+    if trim_entry(word).is_empty() {
+        return Err(UserWordError::Empty);
     }
+    let stored = normalization.normalize(word);
+    let is_storable = [word, &stored].map(trim_entry) == [word, &stored]
+        && !stored.starts_with('#')
+        && !stored.contains(['\r', '\n']);
+    is_storable
+        .then_some(stored)
+        .ok_or(UserWordError::NotStorable)
 }
 
 impl Dictionary for UserDictionary {
@@ -153,69 +201,114 @@ fn recover_lock<T>(result: LockResult<T>) -> T {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
     use std::sync::Arc;
     use std::thread;
 
-    use crate::{Dictionary, Normalization, UserDictionary, WordListError};
+    use proptest::prelude::*;
+
+    use crate::{Dictionary, Normalization, UserDictionary, UserWordError};
+
+    const NORMALIZATIONS: [Normalization; 3] = [
+        Normalization::Exact,
+        Normalization::Nfc,
+        Normalization::Nfkc,
+    ];
+
+    fn load(normalization: Normalization, text: &str) -> UserDictionary {
+        UserDictionary::from_text(normalization, text).expect("the text has only valid words")
+    }
+
+    proptest! {
+        /// The interesting characters are those that the syntax or the
+        /// normalization treats specially.
+        #[test]
+        fn words_survive_saving_and_loading(
+            words in prop::collection::vec("[a#＃ \u{a0}¨é\u{301}\u{feff}\u{2028}\r\n]{1,4}|\\PC{1,4}", 0..8),
+        ) {
+            for normalization in NORMALIZATIONS {
+                let dictionary = UserDictionary::new(normalization);
+                for word in &words {
+                    if dictionary.insert(word).is_ok() {
+                        prop_assert!(dictionary.contains(word));
+                    }
+                }
+                let loaded = load(normalization, &dictionary.to_text());
+                prop_assert_eq!(loaded.snapshot(), dictionary.snapshot());
+
+                if let Ok(dictionary) = UserDictionary::from_text(normalization, &words.join("\n")) {
+                    let loaded = load(normalization, &dictionary.to_text());
+                    prop_assert_eq!(loaded.snapshot(), dictionary.snapshot());
+                }
+            }
+        }
+    }
 
     #[test]
     fn changes_are_immediately_visible_to_lookup() {
         let dictionary = UserDictionary::new(Normalization::Nfc);
 
-        assert!(dictionary.insert("café").expect("word is non-empty"));
+        assert_eq!(dictionary.insert("café"), Ok(true));
         assert!(dictionary.contains("cafe\u{301}"));
-        assert!(!dictionary.insert("café").expect("word is non-empty"));
-        assert!(dictionary.remove("cafe\u{301}").expect("word is non-empty"));
+        assert_eq!(dictionary.insert("café"), Ok(false));
+        assert!(dictionary.remove("cafe\u{301}"));
         assert!(!dictionary.contains("café"));
+        assert!(!dictionary.remove("café"));
     }
 
     #[test]
     fn rejects_empty_words() {
         let dictionary = UserDictionary::new(Normalization::Exact);
 
-        assert_eq!(
-            dictionary.insert("").expect_err("empty words are invalid"),
-            WordListError::EmptyEntry { position: 1 }
-        );
+        for word in ["", " \t", "\u{feff}", "\r\n"] {
+            assert_eq!(dictionary.insert(word), Err(UserWordError::Empty));
+        }
     }
 
     #[test]
-    fn rejects_entries_that_cannot_round_trip() {
+    fn rejects_words_that_saving_would_change() {
         let dictionary = UserDictionary::new(Normalization::Exact);
+        for word in [
+            "#hashtag",
+            "multi\nline",
+            "multi\rline",
+            "line\n",
+            " padded",
+            "separated\u{2028}",
+            "\u{feff}marked",
+        ] {
+            assert_eq!(dictionary.insert(word), Err(UserWordError::NotStorable));
+            assert!(!dictionary.remove(word));
+        }
 
-        for word in ["#hashtag", "multi\nline", "multi\rline"] {
-            assert_eq!(
-                dictionary
-                    .insert(word)
-                    .expect_err("non-round-trippable words are invalid"),
-                WordListError::InvalidEntry { position: 1 }
-            );
+        // NFKC turns these into `#hashtag` and into a space with a diaeresis.
+        let dictionary = UserDictionary::new(Normalization::Nfkc);
+        for word in ["＃hashtag", "¨"] {
+            assert_eq!(dictionary.insert(word), Err(UserWordError::NotStorable));
         }
         assert!(dictionary.is_empty());
-
-        let compatibility_dictionary = UserDictionary::new(Normalization::Nfkc);
-        assert_eq!(
-            compatibility_dictionary
-                .insert("＃hashtag")
-                .expect_err("normalized comment markers are invalid"),
-            WordListError::InvalidEntry { position: 1 }
-        );
     }
 
     #[test]
-    fn trims_line_oriented_input_before_persisting() {
-        let dictionary = UserDictionary::new(Normalization::Exact);
+    fn reports_the_line_of_a_word_that_saving_would_change() {
+        let error = UserDictionary::from_text(Normalization::Nfkc, "# words\nfirst\n＃tag\n")
+            .expect_err("the word would become a comment");
 
-        assert!(
-            dictionary
-                .insert("  padded  ")
-                .expect("trimmed word is valid")
+        assert_eq!(error.line(), 3);
+        assert_eq!(error.reason(), UserWordError::NotStorable);
+        assert_eq!(error.to_string(), "invalid word in line 3");
+        assert_eq!(
+            error.source().map(ToString::to_string).as_deref(),
+            Some("a plain word list cannot store the word")
         );
+        assert!(load(Normalization::Nfc, "＃tag\n").contains("＃tag"));
+    }
+
+    #[test]
+    fn ignores_whitespace_around_the_words_of_a_list() {
+        let dictionary = load(Normalization::Exact, "\u{feff}  padded  \r\n");
+
         assert_eq!(dictionary.to_text(), "padded\n");
-        assert!(
-            UserDictionary::from_text(Normalization::Exact, &dictionary.to_text())
-                .contains("padded")
-        );
     }
 
     #[test]
@@ -225,7 +318,7 @@ mod tests {
         thread::scope(|scope| {
             let writer = Arc::clone(&dictionary);
             scope.spawn(move || {
-                writer.insert("shared").expect("word is non-empty");
+                writer.insert("shared").expect("word is valid");
             });
         });
 
@@ -234,7 +327,7 @@ mod tests {
 
     #[test]
     fn round_trips_a_deterministic_persistent_word_list() {
-        let dictionary = UserDictionary::from_text(
+        let dictionary = load(
             Normalization::Nfc,
             "\u{feff}# project vocabulary\n cafe\u{301}\n\nAlpha\n",
         );

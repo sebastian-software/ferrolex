@@ -12,7 +12,8 @@ fuzz_target!(|data: &[u8]| {
         Normalization::Nfc,
         Normalization::Nfkc,
     ] {
-        let dictionary = WordList::from_text(normalization, &text);
+        let dictionary = WordList::from_text(normalization, &text)
+            .expect("fuzz inputs are far below 4 GiB");
         for word in dictionary.words() {
             assert!(dictionary.contains(word));
         }
