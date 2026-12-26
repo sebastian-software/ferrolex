@@ -24,4 +24,4 @@ reference/lucene/run.sh "$directory/results" \
 
 FERROLEX_HUNSPELL_SUITE="$directory/suite/tests" \
   FERROLEX_LUCENE_PARITY="$directory/results" \
-  cargo test --release -p ferrolex-hunspell --lib -- --nocapture
+  cargo test --release -p ferrolex-hunspell --lib -- --include-ignored --nocapture

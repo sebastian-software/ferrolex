@@ -12,4 +12,4 @@ git -C "$target" init --quiet
 git -C "$target" fetch --quiet --depth 1 https://github.com/hunspell/hunspell.git "$revision"
 git -C "$target" -c advice.detachedHead=false checkout --quiet FETCH_HEAD -- tests
 
-echo "Test with: FERROLEX_HUNSPELL_SUITE=$(cd "$target" && pwd)/tests cargo test --release -p ferrolex-hunspell --lib"
+echo "Test with: FERROLEX_HUNSPELL_SUITE=$(cd "$target" && pwd)/tests cargo test --release -p ferrolex-hunspell --lib -- --ignored hunspell_suite"

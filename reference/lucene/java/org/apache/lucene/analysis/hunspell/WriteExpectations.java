@@ -372,7 +372,7 @@ public final class WriteExpectations {
         checks.write(word + "\t" + (result == null ? "timeout" : result) + "\n");
         if (index++ % 3 == 0) {
           String roots = within(() -> String.join(SEPARATOR, hunspell.getRoots(word)));
-          if (roots != null) stems.write(word + "\t" + roots + "\n");
+          stems.write(word + "\t" + (roots == null ? "timeout" : "found\t" + roots) + "\n");
         }
       }
     }

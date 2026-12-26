@@ -50,29 +50,31 @@ seed always gives the same dictionaries. Others are compared with
 python3 reference/lucene/random-dictionaries.py target/random/dictionaries 300 2
 reference/lucene/run.sh target/random/results "random=$PWD/target/random/dictionaries"
 FERROLEX_LUCENE_PARITY="$PWD/target/random/results" \
-  cargo test --release -p ferrolex-hunspell --lib parity
+  cargo test --release -p ferrolex-hunspell --lib -- --ignored parity
 ```
 
 where 300 is the number of dictionaries and 2 the seed.
 
 `FERROLEX_LUCENE_SAMPLE` sets the number of dictionary entries and misspelled words for
 each dictionary, by default `1500 300`. Words on which Lucene spends more than five
-seconds are skipped, and the output says how many.
+seconds are skipped, and the output says how many. The comparison fails if more than a
+tenth of the words were skipped, or if one of the points above was not compared at all.
 
 ## Running single steps
 
-The tests read three environment variables. Without them, the comparisons do nothing.
+The comparisons are ignored by `cargo test` unless they are requested with `--ignored` or
+`--include-ignored`. They read three environment variables:
 
 | Variable | Content |
 | --- | --- |
 | `FERROLEX_LUCENE_PARITY` | Directory with the results of `reference/lucene/run.sh` |
-| `FERROLEX_LUCENE_PARITY_ONLY` | Compares only the dictionary with this name |
+| `FERROLEX_LUCENE_PARITY_ONLY` | Compares only the dictionary with this name, no matter how many of its words were skipped |
 | `FERROLEX_HUNSPELL_SUITE` | Directory with the test files of Hunspell |
 
 ```sh
 FERROLEX_LUCENE_PARITY="$PWD/target/compatibility/results" \
   FERROLEX_LUCENE_PARITY_ONLY=en_US \
-  cargo test --release -p ferrolex-hunspell --lib parity -- --nocapture
+  cargo test --release -p ferrolex-hunspell --lib -- --ignored parity --nocapture
 ```
 
 ## Comparing with Hunspell
