@@ -533,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ferrolex-code",
  "ferrolex-compiler",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "app-tracking",
  "clap",
@@ -569,7 +569,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-code"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ferrolex-core",
  "proptest",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-compiler"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "criterion",
  "ferrolex-core",
@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "criterion",
  "proptest",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-dictionaries"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "flate2",
  "rawzip",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-hunspell"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "criterion",
  "ferrolex-core",
@@ -621,7 +621,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-node"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ferrolex-core",
  "ferrolex-hunspell",
@@ -633,7 +633,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-suggest"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "criterion",
  "ferrolex-core",
@@ -642,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolex-text"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ferrolex-core",
  "unicode-normalization",

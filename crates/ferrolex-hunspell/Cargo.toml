@@ -1,6 +1,6 @@
 [package]
 name = "ferrolex-hunspell"
-version = "0.5.0"
+version = "0.6.0"
 description = "Spell checking with Hunspell dictionaries, ported from Apache Lucene"
 authors.workspace = true
 edition.workspace = true
