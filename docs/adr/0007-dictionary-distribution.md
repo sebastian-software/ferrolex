@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-08-10
-- Last updated: 2026-12-26
+- Last updated: 2026-12-27
 - Deciders: Sebastian Werner
 
 ## Context
@@ -39,6 +39,10 @@ project alone would not be enough: the project can remove the file at any time.
 Archives are immutable. Their address contains a part of their digest, the catalog pins
 size and digest, and nothing on the server is replaced or deleted, because released
 versions refer to it.
+
+The server keeps a request log for three days, without IP addresses. It shows errors and how
+often each file is downloaded, also by hand. All our public download servers have the same
+settings, and the [privacy notice](../privacy.md) describes them.
 
 `ferrolex dictionary fetch <locale>` unpacks the archive into a cache that the caller
 chooses. It verifies the files before it writes one of them. It never downloads
