@@ -1,6 +1,6 @@
 [package]
 name = "ferrolex-suggest"
-version = "0.5.0"
+version = "0.6.0"
 description = "Spelling suggestions for ferrolex dictionaries"
 authors.workspace = true
 edition.workspace = true

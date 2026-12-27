@@ -1,6 +1,6 @@
 [package]
 name = "ferrolex-compiler"
-version = "0.5.0"
+version = "0.6.0"
 description = "Compiled word lists for ferrolex"
 authors.workspace = true
 edition.workspace = true
