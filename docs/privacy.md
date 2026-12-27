@@ -41,9 +41,18 @@ online services. The server then receives your IP address, the address of the fi
 information about your browser.
 
 We need this data to deliver the file and to protect the server. That is our legitimate interest
-under Article 6(1)(f) GDPR. We keep no log of the downloads. Our provider BunnyWay d.o.o.
-(Bunny.net) in Slovenia runs the server for us and
-[explains how it handles data](https://bunny.net/gdpr/).
+under Article 6(1)(f) GDPR. Our provider BunnyWay d.o.o. (Bunny.net) in Slovenia runs the server
+for us and [explains how it handles data](https://bunny.net/gdpr/).
+
+The server keeps a log of the downloads for three days. An entry has the time, the address of the
+file, the result, and the name and version of ferrolex or of your browser. It also has technical
+details of the connection, such as the country, the network provider, and the type of encryption,
+and the page with the link if your browser sends it. Bunny.net removes your IP address before we
+can see the entry.
+
+We use the log to find errors and misuse, and to count how often each file is downloaded. That is
+our legitimate interest as well. We only keep the totals for longer, and they say nothing about
+you.
 
 ## Update notices, statistics, and usage reports
 
