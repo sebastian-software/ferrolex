@@ -301,7 +301,18 @@ public final class WriteExpectations {
 
   private static String describe(List<DictEntry> entries) {
     return String.join(
-        SEPARATOR, entries.stream().map(e -> e.getStem() + "/" + e.getFlags()).toList());
+        SEPARATOR, entries.stream().map(e -> e.getStem() + "/" + displayFlags(e.getFlags())).toList());
+  }
+
+  // Lucene treats each UTF-16 code unit as a separate simple flag. Compression can
+  // return just half of an emoji flag. Match ferrolex's print_flag for each unit.
+  private static String displayFlags(String flags) {
+    var text = new StringBuilder(flags.length());
+    for (int i = 0; i < flags.length(); i++) {
+      char flag = flags.charAt(i);
+      text.append(Character.isSurrogate(flag) ? '\uFFFD' : flag);
+    }
+    return text.toString();
   }
 
   private void generateWords(List<String> roots, Set<String> words, Set<String> typos) {

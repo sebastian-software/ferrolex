@@ -45,6 +45,12 @@ the same in every run. For these words, the test compares
 In addition, there are tests for the conversion of malformed UTF-8 and for the conditions
 of affix rules with several hundred thousand combinations.
 
+The comparison also runs the small dictionaries in `reference/lucene/fixtures`.
+The surrogate test uses an emoji prefix flag like those in Spanish. Lucene can return
+one half of the flag when compressing words. In the compression report, both programs
+print U+FFFD for each surrogate code unit. The entry comparison still checks the
+numeric value of every flag.
+
 The random dictionaries combine directives that no real dictionary uses together. The same
 seed always gives the same dictionaries. Others are compared with
 
