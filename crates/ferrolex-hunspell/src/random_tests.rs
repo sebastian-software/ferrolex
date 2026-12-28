@@ -76,11 +76,12 @@ proptest! {
     #[test]
     fn caches_do_not_change_suggestions(
         rules in affix_rules(),
+        compound in "(COMPOUNDFLAG A\nCOMPOUNDMIN 1\n)?",
         map in "([abc]|\\([abc]{1,3}\\)){2,3}",
         entries in prop::collection::btree_map("[ABCabc][abc]{0,6}", "(/[A-D]{1,2})?", 1..300),
         words in prop::collection::vec("[abcd]{1,7}|[ABC][abcd]{1,6}", 4),
     ) {
-        let affix = format!("TRY abc\nMAP 1\nMAP {map}\n{rules}");
+        let affix = format!("TRY abc\nMAP 1\nMAP {map}\n{compound}{rules}");
         let entries: Vec<_> = entries.iter().map(|(word, flags)| format!("{word}{flags}")).collect();
         let dictionary = load_dictionary(&affix, &entries);
         let cache = SuggesterCache::default();
@@ -92,4 +93,22 @@ proptest! {
             prop_assert_eq!(actual, expected, "{:?}", word);
         }
     }
+}
+
+#[test]
+fn map_preserves_compounds_with_multiple_boundaries() {
+    let dictionary = load_dictionary(
+        "MAP 1\nMAP xy\nCOMPOUNDMIN 2\nCOMPOUNDBEGIN B\nCOMPOUNDMIDDLE M\nCOMPOUNDEND E\n",
+        &["ab/B".into(), "cd/M".into(), "ey/E".into()],
+    );
+    let cache = SuggesterCache::default();
+    let word: Vec<_> = "abcdex".chars().collect();
+    let expected = Suggester::new(&dictionary).suggest(&word, None);
+    assert!(expected.words.iter().any(|word| word == "abcdey"));
+    assert_eq!(
+        Suggester::new(&dictionary)
+            .with_cache(&cache)
+            .suggest(&word, None),
+        expected
+    );
 }

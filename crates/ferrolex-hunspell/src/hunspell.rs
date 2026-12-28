@@ -338,6 +338,46 @@ impl<'d> Hunspell<'d> {
         Ok(false)
     }
 
+    /// After ruling out a single word, try every reachable compound boundary.
+    /// Each completed part needs a stem in its actual position. The unfinished
+    /// last part only needs a possible beginning. Leave restrictions on pairs
+    /// and the number of parts to the full check.
+    pub(crate) fn might_start_compound(
+        &self,
+        text: &[char],
+        beginnings: &crate::word_beginnings::WordBeginnings,
+    ) -> Checked<bool> {
+        let directives = &self.dictionary.directives;
+        if !directives.have_compound_flags() || text.len() <= directives.compound_min {
+            return Ok(false);
+        }
+        let mut reachable = vec![false; text.len()];
+        reachable[0] = true;
+        for start in 0..text.len() {
+            if !reachable[start] {
+                continue;
+            }
+            let context = if start == 0 {
+                WordContext::CompoundBegin
+            } else {
+                WordContext::CompoundMiddle
+            };
+            for end in start + directives.compound_min..text.len() {
+                if !reachable[end] && self.find_stem(&text[start..end], None, context)?.is_some() {
+                    if beginnings.might_start_with(
+                        self.dictionary,
+                        &text[end..],
+                        self.time_limit,
+                    )? {
+                        return Ok(true);
+                    }
+                    reachable[end] = true;
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn find_stem(
         &self,
         word: &[char],
