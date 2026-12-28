@@ -101,8 +101,10 @@ The catalog covers the 20 languages that
 Chinese, Japanese, and Swedish. These languages are missing:
 
 - Chinese and Japanese: ferrolex cannot split texts without spaces into words.
-- Swedish: the dictionary of the collection works, but its license asks whoever passes it on
-  to offer the source files as well, and we did not find them.
+- Swedish: [hunspell-sv](https://github.com/yeager/hunspell-sv) publishes its
+  source dictionary and build script. Its [copyright notes](https://github.com/yeager/hunspell-sv/blob/be3019cda05ae52822f6554e6e368cfb09979147/debian/copyright)
+  leave the terms for some contributions unresolved. We still need to verify
+  redistribution rights, including those for the SAOL 15 additions.
 - Danish: checking works, but three of four searches for suggestions reach the time limit
   before they find anything.
 - Telugu: the dictionary rejects more than half of the words in correct texts.
