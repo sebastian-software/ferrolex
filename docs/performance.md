@@ -4,8 +4,8 @@
 
 ferrolex checks words and finds suggestions faster than Apache Lucene and Hunspell for
 every dictionary of the [catalog](dictionary-fetching.md). In the median, it checks words
-3.7 times as fast as Lucene and 3.2 times as fast as Hunspell, and it finds suggestions 4.2
-and 7.9 times as fast. It also loads every dictionary faster than Lucene. Hunspell loads
+3.5 times as fast as Lucene and 2.9 times as fast as Hunspell, and it finds suggestions 4.2
+and 7.7 times as fast. It also loads every dictionary faster than Lucene. Hunspell loads
 most of them faster than ferrolex.
 
 Each cell shows ferrolex / Lucene / Hunspell. Lower is better.
@@ -16,20 +16,23 @@ Each cell shows ferrolex / Lucene / Hunspell. Lower is better.
 | `bn_BD` | 11.81 / 30.23 / 23.74 | 12.8 / 38.8 / 60.6 | 39 / 255 / 27 |
 | `cs_CZ` | 2.47 / 4.57 / 7.09 | 14.9 / 64.1 / 78.7 | 89 / 414 / 76 |
 | `da_DK` | 34.40 / 53.41 / 825.92 | 5.8 / 407.9 / 69.5 | 71 / 387 / 61 |
-| `de_DE` | 4.94 / 12.53 / 18.73 | 17.6 / 39.3 / 76.3 | 98 / 336 / 58 |
+| `de_AT` | 9.92 / 14.60 / 25.74 | 23.3 / 45.7 / 139.5 | 121 / 711 / 88 |
+| `de_CH` | 6.55 / 14.05 / 24.29 | 10.9 / 41.0 / 103.5 | 108 / 425 / 91 |
+| `de_DE` | 5.80 / 12.98 / 26.02 | 9.9 / 67.4 / 107.0 | 104 / 464 / 100 |
 | `el_GR` | 0.62 / 1.98 / 1.38 | 14.4 / 108.2 / 236.2 | 313 / 572 / 208 |
-| `en_US` | 0.69 / 2.63 / 2.07 | 1.8 / 4.4 / 7.6 | 13 / 156 / 9 |
-| `es_ES` | 0.73 / 3.13 / 2.31 | 2.5 / 51.2 / 25.1 | 20 / 210 / 20 |
+| `en_GB` | 1.03 / 3.72 / 3.57 | 2.8 / 9.0 / 84.1 | 36 / 431 / 31 |
+| `en_US` | 1.30 / 4.58 / 2.35 | 1.7 / 4.8 / 8.2 | 16 / 244 / 11 |
+| `es_ES` | 0.91 / 8.13 / 2.84 | 4.2 / 43.0 / 29.2 | 22 / 681 / 25 |
 | `fa_IR` | 0.89 / 5.53 / 3.01 | 12.3 / 28.6 / 28.9 | 37 / 280 / 34 |
-| `fr_FR` | 0.94 / 3.71 / 7.44 | 3.0 / 477.9 / 93.0 | 36 / 241 / 26 |
+| `fr_FR` | 1.30 / 7.07 / 8.67 | 5.1 / 436.8 / 108.6 | 40 / 617 / 32 |
 | `hi_IN` | 0.60 / 2.51 / 1.61 | 2.7 / 16.0 / 25.7 | 92 / 364 / 49 |
 | `hu_HU` | 6.43 / 29.07 / 60.41 | 8.6 / 33.7 / 44.8 | 82 / 460 / 88 |
 | `id_ID` | 0.48 / 3.77 / 0.77 | 1.2 / 3.8 / 7.0 | 11 / 151 / 6 |
-| `it_IT` | 0.77 / 2.22 / 2.21 | 4.0 / 45.3 / 36.7 | 30 / 234 / 24 |
+| `it_IT` | 0.98 / 11.51 / 2.41 | 7.8 / 60.6 / 44.4 | 37 / 461 / 27 |
 | `ko_KR` | 3.08 / 6.14 / 15.82 | 19.7 / 42.4 / 120.9 | 167 / 808 / 364 |
-| `nl_NL` | 2.77 / 10.47 / 175.02 | 43.1 / 146.1 / 63.4 | 60 / 317 / 42 |
-| `pl_PL` | 1.63 / 6.74 / 7.69 | 10.6 / 58.9 / 110.2 | 127 / 454 / 82 |
-| `pt_BR` | 1.07 / 5.26 / 7.14 | 7.8 / 239.0 / 87.2 | 123 / 446 / 182 |
+| `nl_NL` | 4.18 / 13.41 / 194.19 | 49.9 / 159.1 / 93.9 | 85 / 447 / 59 |
+| `pl_PL` | 3.76 / 9.32 / 8.99 | 10.3 / 68.7 / 139.3 | 186 / 706 / 134 |
+| `pt_BR` | 0.55 / 10.58 / 1.38 | 2.8 / 55.5 / 28.0 | 18 / 326 / 12 |
 | `pt_PT` | 0.53 / 1.92 / 1.35 | 2.0 / 8.0 / 15.3 | 21 / 222 / 16 |
 | `ro_RO` | 0.96 / 4.28 / 3.20 | 4.5 / 24.8 / 30.2 | 54 / 328 / 49 |
 | `ru_RU` | 0.64 / 2.34 / 2.20 | 3.7 / 14.5 / 25.4 | 63 / 290 / 43 |
@@ -51,8 +54,9 @@ Each run used one dictionary and included the first search that builds the index
 - All programs run in one thread and go through the words twice. Only the second round
   counts, so that Java has compiled its code and the index for suggestions exists.
 - Measured on 2026-12-25 on an Apple M1 Ultra with macOS 27.2, Rust 1.98.1, Java 25,
-  and Clang with `-O2`. Danish was measured on 2026-12-28 on the same processor
-  model with macOS 27.3.1. Lucene is version 10.6.1, Hunspell is commit
+  and Clang with `-O2`. Danish and the eleven ferrolex-words dictionaries were measured
+  on 2026-12-28 on the same processor model with macOS 27.3.1. Some measurements
+  for different locales ran concurrently. Lucene is version 10.6.1, Hunspell is commit
   [`5c3bd546`](https://github.com/hunspell/hunspell/commit/5c3bd54650936e0546b843f0d99be7fe8033a3a8).
 
 To repeat it, let Lucene write down its results first

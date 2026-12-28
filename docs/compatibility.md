@@ -21,20 +21,23 @@ misspellings.
 | `bn_BD` | 9,815 | 0.02% | 0 | 2 | 92% |
 | `cs_CZ` | 13,256 | 0.01% | 1 | 0 | 92% |
 | `da_DK` | 10,237 | 0.14% | 12 | 2 | 59% |
-| `de_DE` | 11,214 | 0.04% | 3 | 2 | 91% |
+| `de_AT` | 11,250 | 0.04% | 4 | 0 | 87% |
+| `de_CH` | 11,248 | 0.03% | 2 | 1 | 94% |
+| `de_DE` | 11,247 | 0.02% | 2 | 0 | 90% |
 | `el_GR` | 9,571 | 0.00% | 0 | 0 | 99% |
-| `en_US` | 10,994 | 0.01% | 0 | 1 | 93% |
-| `es_ES` | 11,342 | 0.00% | 0 | 0 | 93% |
+| `en_GB` | 11,082 | 0.01% | 0 | 1 | 95% |
+| `en_US` | 10,783 | 0.01% | 1 | 0 | 92% |
+| `es_ES` | 11,324 | 0.02% | 0 | 2 | 87% |
 | `fa_IR` | 7,085 | 0.00% | 0 | 0 | 86% |
-| `fr_FR` | 13,209 | 0.73% | 0 | 96 | 92% |
+| `fr_FR` | 13,142 | 0.72% | 0 | 95 | 87% |
 | `hi_IN` | 9,393 | 0.00% | 0 | 0 | 95% |
 | `hu_HU` | 9,879 | 2.55% | 214 | 38 | 74% |
 | `id_ID` | 10,195 | 0.04% | 3 | 1 | 88% |
-| `it_IT` | 11,738 | 0.01% | 0 | 1 | 92% |
+| `it_IT` | 11,706 | 0.05% | 0 | 6 | 91% |
 | `ko_KR` | 6,667 | 0.00% | 0 | 0 | 91% |
-| `nl_NL` | 10,223 | 0.33% | 34 | 0 | 86% |
-| `pl_PL` | 12,336 | 0.00% | 0 | 0 | 91% |
-| `pt_BR` | 11,251 | 0.00% | 0 | 0 | 93% |
+| `nl_NL` | 10,218 | 0.25% | 24 | 2 | 86% |
+| `pl_PL` | 12,164 | 0.00% | 0 | 0 | 90% |
+| `pt_BR` | 10,886 | 0.10% | 0 | 11 | 96% |
 | `pt_PT` | 11,309 | 0.00% | 0 | 0 | 93% |
 | `ro_RO` | 11,910 | 0.01% | 0 | 1 | 92% |
 | `ru_RU` | 12,840 | 0.00% | 0 | 0 | 94% |
@@ -48,7 +51,7 @@ Lucene spends more than five seconds. For Danish, Lucene completed 96 of the
 300 searches. All 96 suggestion lists matched ferrolex in full, including the order.
 The 59% in the table compares the first suggestion with Hunspell.
 
-Measured on 2026-12-25 (Danish on 2026-12-28) with Hunspell at commit
+Measured on 2026-12-25 (Danish and the eleven ferrolex-words dictionaries on 2026-12-28) with Hunspell at commit
 [`5c3bd546`](https://github.com/hunspell/hunspell/commit/5c3bd54650936e0546b843f0d99be7fe8033a3a8)
 and the script `reference/hunspell/compare.sh`. The numbers describe this sample. Words
 in real texts are distributed differently.

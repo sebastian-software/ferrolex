@@ -100,7 +100,7 @@ function verifyHomepage(html) {
   const close = comparison.filter((entry) => entry.different <= entry.words * 0.001).length;
   for (const claim of [
     `Ferrolex ${site.version.split(".").slice(0, 2).join(".")},`,
-    ` ${samples.catalog.locales} LibreOffice dictionaries in the reviewed catalog`,
+    ` ${samples.catalog.locales} dictionaries in the reviewed catalog`,
     ...comparison.map((entry) => entry.locale),
     `${close} of the ${comparison.length} dictionaries in our catalog`,
     `Apache Lucene ${site.luceneVersion}`,

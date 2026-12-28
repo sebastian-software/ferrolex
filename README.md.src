@@ -45,9 +45,9 @@ an archive from the [catalog](docs/dictionary-fetching.md#catalog).
 ```sh
 ferrolex dictionary list
 ferrolex dictionary install de_DE --cache dictionaries
-ferrolex check --hunspell dictionaries/de_DE/de_DE_frami.aff Haustürschlüssel
-ferrolex suggest --hunspell dictionaries/de_DE/de_DE_frami.aff Haustürschlüsel
-ferrolex explain --hunspell dictionaries/de_DE/de_DE_frami.aff Haustürschlüssel
+ferrolex check --hunspell dictionaries/de_DE/de_DE.aff Haustürschlüssel
+ferrolex suggest --hunspell dictionaries/de_DE/de_DE.aff Haustürschlüsel
+ferrolex explain --hunspell dictionaries/de_DE/de_DE.aff Haustürschlüssel
 ```
 
 A word list is a UTF-8 file with one word per line. Lines that begin with `#` are
@@ -114,10 +114,10 @@ silicon, and Windows. It needs Node.js 22.13 or newer. See the
 
 ## Dictionaries
 
-The catalog contains reviewed dictionaries for Arabic, Bengali, Czech, Dutch, English,
+The catalog contains reviewed dictionaries for Arabic, Bengali, Czech, Danish, Dutch, English,
 French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Korean, Persian, Polish,
-Portuguese, Romanian, Russian, Spanish, Turkish, Ukrainian, and Vietnamese from the
-LibreOffice collection. ferrolex downloads them only when you ask for it and verifies
+Portuguese, Romanian, Russian, Spanish, Turkish, Ukrainian, and Vietnamese from
+ferrolex-words and LibreOffice. ferrolex downloads them only when you ask for it and verifies
 their checksums. You can also download them as ZIP archives. Every dictionary has its own
 license; see [Dictionary fetching](docs/dictionary-fetching.md).
 

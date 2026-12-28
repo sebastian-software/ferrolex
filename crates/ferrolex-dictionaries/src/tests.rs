@@ -36,16 +36,23 @@ fn is_sha256(text: &str) -> bool {
 
 #[test]
 fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
-    assert_eq!(CATALOG.len(), 24);
+    assert_eq!(CATALOG.len(), 27);
     for locale in [
-        "en_US", "de_DE", "hu_HU", "es_ES", "fr_FR", "it_IT", "pt_BR", "pt_PT", "nl_NL", "pl_PL",
-        "ru_RU", "tr_TR", "ar", "uk_UA", "id_ID", "hi_IN", "bn_BD", "cs_CZ", "da_DK", "el_GR",
-        "fa_IR", "ko_KR", "ro_RO", "vi_VN",
+        "de_AT", "de_CH", "en_GB", "en_US", "de_DE", "hu_HU", "es_ES", "fr_FR", "it_IT", "pt_BR",
+        "pt_PT", "nl_NL", "pl_PL", "ru_RU", "tr_TR", "ar", "uk_UA", "id_ID", "hi_IN", "bn_BD",
+        "cs_CZ", "da_DK", "el_GR", "fa_IR", "ko_KR", "ro_RO", "vi_VN",
     ] {
         let dictionary = find_locale(locale).expect("catalog contains requested locale");
-        assert_eq!(dictionary.revision(), LIBREOFFICE_REVISION);
-        assert!(dictionary.aff_url().starts_with("https://"));
-        assert!(dictionary.dic_url().starts_with("https://"));
+        if let Some(url) = dictionary.upstream_archive_url() {
+            assert_eq!(dictionary.revision(), crate::WORDS_RELEASE);
+            assert!(url.ends_with(&format!("/{locale}.zip")));
+            assert_eq!(dictionary.aff_url(), None);
+            assert_eq!(dictionary.dic_url(), None);
+        } else {
+            assert_eq!(dictionary.revision(), LIBREOFFICE_REVISION);
+            assert!(dictionary.aff_url().unwrap().starts_with("https://"));
+            assert!(dictionary.dic_url().unwrap().starts_with("https://"));
+        }
         assert!(dictionary.license_notice_url().starts_with("https://"));
         assert_ne!(dictionary.license_spdx_expression(), "");
         assert!(is_sha256(dictionary.aff_sha256()));
@@ -75,17 +82,17 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
         }
     }
     let has_sources = |locale| !find_locale(locale).expect("it exists").sources().is_empty();
-    assert!(["en_US", "de_DE", "ko_KR"].into_iter().all(has_sources));
+    assert!(has_sources("ko_KR"));
     assert!(!has_sources("fr_FR"));
-    assert!(find_locale("en_GB").is_none());
-    // Its license asks for source files, and nobody offers them any more.
+
+    // The Swedish license review is still open.
     assert!(find_locale("sv_SE").is_none());
     let german = find_locale("de_DE").expect("German exists");
-    assert!(german.aff_url().ends_with("/de/de_DE_frami.aff"));
-    assert_eq!(german.aff_file_name(), "de_DE_frami.aff");
+
+    assert_eq!(german.aff_file_name(), "de_DE.aff");
     let french = find_locale("fr_FR").expect("French exists");
-    assert!(french.dic_url().ends_with("/fr_FR/dictionaries/fr.dic"));
-    assert_eq!(french.dic_file_name(), "fr.dic");
+    assert_eq!(french.dic_file_name(), "fr_FR.dic");
+
     let tolerant: Vec<_> = CATALOG
         .iter()
         .filter(|dictionary| dictionary.requires_tolerant_import())
@@ -97,19 +104,22 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
 #[test]
 fn catalog_exposes_reviewed_spdx_expressions_for_each_locale() {
     for (locale, expected) in [
-        ("en_US", "GPL-2.0-only"),
-        ("de_DE", "GPL-2.0-only OR GPL-3.0-only"),
-        ("hu_HU", "MPL-2.0 OR LGPL-3.0-or-later"),
-        ("es_ES", "GPL-3.0-or-later OR LGPL-3.0-or-later OR MPL-1.1"),
-        ("fr_FR", "MPL-2.0"),
-        ("it_IT", "GPL-3.0-only"),
-        ("pt_BR", "LGPL-3.0-only OR MPL-1.1"),
-        ("pt_PT", "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1"),
-        ("nl_NL", "BSD-3-Clause OR CC-BY-3.0"),
+        ("pt_BR", "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1"),
         (
             "pl_PL",
-            "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1 OR Apache-2.0 OR CC-BY-4.0",
+            "Apache-2.0 OR CC-BY-4.0 OR MPL-1.1 OR LGPL-2.1-only OR GPL-2.0-only",
         ),
+        ("nl_NL", "BSD-3-Clause OR CC-BY-3.0"),
+        ("it_IT", "GPL-3.0-only"),
+        ("fr_FR", "MPL-2.0"),
+        ("es_ES", "GPL-3.0-or-later OR LGPL-3.0-or-later OR MPL-1.1+"),
+        ("en_US", "LicenseRef-SCOWL"),
+        ("en_GB", "LGPL-3.0-or-later AND LGPL-2.1-only"),
+        ("de_DE", "GPL-2.0-only OR GPL-3.0-only"),
+        ("de_CH", "GPL-2.0-only OR GPL-3.0-only"),
+        ("de_AT", "GPL-2.0-only OR GPL-3.0-only"),
+        ("hu_HU", "MPL-2.0 OR LGPL-3.0-or-later"),
+        ("pt_PT", "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1"),
         ("ru_RU", "BSD-3-Clause"),
         ("tr_TR", "MPL-2.0"),
         ("ar", "GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1"),

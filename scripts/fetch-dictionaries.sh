@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Downloads dictionaries of the reviewed LibreOffice catalog into one directory. The
+# Downloads dictionaries of the reviewed catalog into one directory. The
 # files have other licenses than ferrolex, so they are never written into the
 # repository.
 set -euo pipefail

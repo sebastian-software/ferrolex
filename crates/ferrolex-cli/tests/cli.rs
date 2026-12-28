@@ -251,6 +251,14 @@ fn downloads_without_online_services_fail_and_name_the_archive() {
     }
 }
 
+#[test]
+fn flat_archives_need_a_locale_directory() {
+    let project = Project::new(NO_FILES);
+    let failed = project.run("dictionary install de_AT --cache dictionaries");
+    let path = std::path::Path::new("dictionaries").join("de_AT");
+    failed.assert_failure(3, &[&format!("unpack it into `{}`", path.display())]);
+}
+
 /// People can unpack an archive into the cache, but also something else.
 #[test]
 fn other_files_in_the_dictionary_cache_are_not_used() {

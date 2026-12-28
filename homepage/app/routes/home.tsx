@@ -40,7 +40,7 @@ const figures = [
   },
   {
     value: String(samples.catalog.locales),
-    label: "LibreOffice dictionaries in the reviewed catalog, none bundled",
+    label: "dictionaries in the reviewed catalog, none bundled",
     href: "#dictionaries",
   },
   {

@@ -5,8 +5,8 @@
  * explanations, checks, suggestions, code findings and the compiled word list
  * that examples/homepage_samples.rs prints.
  *
- * The reviewed LibreOffice en_US and de_DE dictionaries are downloaded into
- * target/homepage-samples, outside the repository's tracked files. No
+ * The reviewed ferrolex-words en_US and de_DE dictionaries are downloaded into
+ * target/homepage-samples/ferrolex-words, outside the repository's tracked files. No
  * dictionary content is committed.
  *
  * - `pnpm sample:write` runs the program and writes the file.
@@ -63,7 +63,7 @@ function render() {
       encoding: "utf8",
       maxBuffer: 16 * 1024 * 1024,
     });
-  const dictionaries = "target/homepage-samples";
+  const dictionaries = "target/homepage-samples/ferrolex-words";
   const archives = ["-p", "ferrolex-dictionaries", "--example", "dictionary_archives", "--"];
   run(...archives, "fetch", dictionaries, "en_US", "de_DE");
   return JSON.parse(run("--example", "homepage_samples", "--", dictionaries));

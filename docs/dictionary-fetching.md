@@ -1,7 +1,7 @@
 # Dictionary fetching
 
-ferrolex contains no dictionaries. The [catalog](#catalog) offers reviewed ones from the
-collection of LibreOffice as ZIP archives. You can download them yourself or let the
+ferrolex contains no dictionaries. The [catalog](#catalog) offers reviewed ones from
+ferrolex-words and LibreOffice as ZIP archives. You can download them yourself or let the
 command-line tool do it. Hunspell dictionaries from other places work as well.
 
 ## With the command line
@@ -35,36 +35,46 @@ Nothing is downloaded implicitly. Checking words, tests, and builds work offline
 
 Download an archive from the [catalog](#catalog) and unpack it into the directory for
 your dictionaries. This is also the way for CI, where online services are not available.
-The files are then in the same place as after `install`:
+For ferrolex-words, create a directory named after the locale and unpack the ZIP
+there. For LibreOffice, unpack into the cache root because the ZIP already contains
+the locale directory.
 
 ```sh
-unzip pl_PL.zip -d .ferrolex-dictionaries
+mkdir -p .ferrolex-dictionaries/pl_PL
+unzip pl_PL.zip -d .ferrolex-dictionaries/pl_PL
 ferrolex check --hunspell .ferrolex-dictionaries/pl_PL/pl_PL.aff słowami
 ```
 
-An archive contains the `.aff` and the `.dic` file exactly as LibreOffice has them, the
-notices of the authors, the license texts, and a short text about the origin. The files also
-work with Hunspell and other programs that read this format.
+Each archive includes the dictionary, the authors' notices, and license information.
+The files also work with Hunspell and other programs that read this format.
 
 ## Catalog
 
-All files come from revision
-[`f2ff9905`](https://github.com/LibreOffice/dictionaries/tree/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d)
-of LibreOffice/dictionaries. A new revision is a reviewed change in a release of
-ferrolex.
+[ferrolex-words v0.1.0](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.1.0)
+supplies `de_AT`, `de_CH`, `de_DE`, `en_GB`, `en_US`, `es_ES`, `fr_FR`, `it_IT`,
+`nl_NL`, `pl_PL`, and `pt_BR`. Report missing words for these dictionaries
+[in ferrolex-words](https://github.com/sebastian-software/ferrolex-words/issues).
+The other dictionaries come from [LibreOffice revision f2ff9905](https://github.com/LibreOffice/dictionaries/tree/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d).
+
+When updating from LibreOffice, change paths ending in `de_DE_frami.aff` or
+`fr.aff` to `de_DE.aff` or `fr_FR.aff`, respectively. The same applies to
+`.dic` files. The old files remain in the cache.
 
 | Locale | Language | Download | License | Notice |
 | --- | --- | --- | --- | --- |
-| `en_US` | English (US) | [en_US.zip](https://assets.ferrolex.dev/dictionaries/en_US/51f5d57269765833/en_US.zip), 212&nbsp;KB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/en/license.txt) |
-| `de_DE` | German | [de_DE.zip](https://assets.ferrolex.dev/dictionaries/de_DE/f1bbaaffaa23c0b9/de_DE.zip), 1.2&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/de/README_de_DE_frami.txt) |
+| `en_GB` | English (UK) | [en_GB.zip](https://assets.ferrolex.dev/dictionaries/en_GB/32133f569a013467/en_GB.zip), 1.5&nbsp;MB | `LGPL-3.0-or-later AND LGPL-2.1-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/en_GB) |
+| `de_CH` | German (Switzerland) | [de_CH.zip](https://assets.ferrolex.dev/dictionaries/de_CH/63eb31ff0db7f4fa/de_CH.zip), 5.8&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/de_CH) |
+| `de_AT` | German (Austria) | [de_AT.zip](https://assets.ferrolex.dev/dictionaries/de_AT/81ed287084509435/de_AT.zip), 5.8&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/de_AT) |
+| `en_US` | English (US) | [en_US.zip](https://assets.ferrolex.dev/dictionaries/en_US/dffa42522930e36b/en_US.zip), 568&nbsp;KB | `LicenseRef-SCOWL` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/en_US) |
+| `de_DE` | German (Germany) | [de_DE.zip](https://assets.ferrolex.dev/dictionaries/de_DE/cf2e28b126531316/de_DE.zip), 5.7&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/de_DE) |
 | `hu_HU` | Hungarian | [hu_HU.zip](https://assets.ferrolex.dev/dictionaries/hu_HU/807212a6f7c83ead/hu_HU.zip), 889&nbsp;KB | `MPL-2.0 OR LGPL-3.0-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/hu_HU/README_hu_HU.txt) |
-| `es_ES` | Spanish | [es_ES.zip](https://assets.ferrolex.dev/dictionaries/es_ES/6d948cd5a128b855/es_ES.zip), 272&nbsp;KB | `GPL-3.0-or-later OR LGPL-3.0-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/es/LICENSE.md) |
-| `fr_FR` | French | [fr_FR.zip](https://assets.ferrolex.dev/dictionaries/fr_FR/c3f2671ddfa19e1f/fr_FR.zip), 348&nbsp;KB | `MPL-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/fr_FR/dictionaries/README_dict_fr.txt) |
-| `it_IT` | Italian | [it_IT.zip](https://assets.ferrolex.dev/dictionaries/it_IT/77954552ba54e4fd/it_IT.zip), 384&nbsp;KB | `GPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/it_IT/README_it_IT.txt) |
-| `pt_BR` | Portuguese (Brazil) | [pt_BR.zip](https://assets.ferrolex.dev/dictionaries/pt_BR/f542ff6f41382bed/pt_BR.zip), 1.4&nbsp;MB | `LGPL-3.0-only OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/pt_BR/README_pt_BR.txt) |
+| `es_ES` | Spanish | [es_ES.zip](https://assets.ferrolex.dev/dictionaries/es_ES/2f91b75a511ccd6c/es_ES.zip), 1.0&nbsp;MB | `GPL-3.0-or-later OR LGPL-3.0-or-later OR MPL-1.1+` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/es_ES) |
+| `fr_FR` | French | [fr_FR.zip](https://assets.ferrolex.dev/dictionaries/fr_FR/9e02b3df7a3050fb/fr_FR.zip), 1.5&nbsp;MB | `MPL-2.0` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/fr_FR) |
+| `it_IT` | Italian | [it_IT.zip](https://assets.ferrolex.dev/dictionaries/it_IT/957003f203e951c9/it_IT.zip), 1.5&nbsp;MB | `GPL-3.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/it_IT) |
+| `pt_BR` | Portuguese (Brazil) | [pt_BR.zip](https://assets.ferrolex.dev/dictionaries/pt_BR/4e663283d6ee6cf2/pt_BR.zip), 771&nbsp;KB | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/pt_BR) |
 | `pt_PT` | Portuguese (Portugal) | [pt_PT.zip](https://assets.ferrolex.dev/dictionaries/pt_PT/85c236e62493fa65/pt_PT.zip), 257&nbsp;KB | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/pt_PT/LICENSES.txt) |
-| `nl_NL` | Dutch | [nl_NL.zip](https://assets.ferrolex.dev/dictionaries/nl_NL/47a078ac77bfb227/nl_NL.zip), 840&nbsp;KB | `BSD-3-Clause OR CC-BY-3.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/nl_NL/LICENSE.txt) |
-| `pl_PL` | Polish | [pl_PL.zip](https://assets.ferrolex.dev/dictionaries/pl_PL/1b4f09d4da36f309/pl_PL.zip), 1.3&nbsp;MB | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1 OR Apache-2.0 OR CC-BY-4.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/pl_PL/README_pl_PL.txt) |
+| `nl_NL` | Dutch | [nl_NL.zip](https://assets.ferrolex.dev/dictionaries/nl_NL/7bb2d0cb8e386551/nl_NL.zip), 2.7&nbsp;MB | `BSD-3-Clause OR CC-BY-3.0` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/nl_NL) |
+| `pl_PL` | Polish | [pl_PL.zip](https://assets.ferrolex.dev/dictionaries/pl_PL/b3ac001b468c246a/pl_PL.zip), 6.1&nbsp;MB | `Apache-2.0 OR CC-BY-4.0 OR MPL-1.1 OR LGPL-2.1-only OR GPL-2.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/pl_PL) |
 | `ru_RU` | Russian | [ru_RU.zip](https://assets.ferrolex.dev/dictionaries/ru_RU/1d39d941bec73514/ru_RU.zip), 604&nbsp;KB | `BSD-3-Clause` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ru_RU/README_ru_RU.txt) |
 | `tr_TR` | Turkish | [tr_TR.zip](https://assets.ferrolex.dev/dictionaries/tr_TR/747751aa5ed3d8e5/tr_TR.zip), 14.6&nbsp;MB | `MPL-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/tr_TR/LICENSE) |
 | `ar` | Arabic | [ar.zip](https://assets.ferrolex.dev/dictionaries/ar/2ea0c6d2decd07bd/ar.zip), 1.6&nbsp;MB | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ar/COPYING.txt) |
@@ -82,20 +92,18 @@ ferrolex.
 
 ### Source files
 
-Some dictionaries were generated from other files, and their licenses ask us to offer
-those files as well. They are unchanged copies from the projects:
+All three German ZIPs include the original igerman98 and frami source archives.
+For Korean, download the source archive separately.
 
-- `en_US`: [scowl-2020.12.07.tar.gz](https://assets.ferrolex.dev/dictionaries/en_US/5587667caa20c489/scowl-2020.12.07.tar.gz), 2.6&nbsp;MB
-- `de_DE`: [igerman98-20161207.tar.bz2](https://assets.ferrolex.dev/dictionaries/de_DE/17296f03c5fea62d/igerman98-20161207.tar.bz2), 470&nbsp;KB
-- `de_DE`: [frami-20170108.tar.bz2](https://assets.ferrolex.dev/dictionaries/de_DE/3efd84ea2cc684bf/frami-20170108.tar.bz2), 610&nbsp;KB, with the words that the
-  `frami` version adds
 - `ko_KR`: [hunspell-dict-ko-0.7.94.tar.gz](https://assets.ferrolex.dev/dictionaries/ko_KR/8c80596ad5108448/hunspell-dict-ko-0.7.94.tar.gz), 16.0&nbsp;MB
 
 ### Licenses
 
 The license expressions were reviewed for the exact files. They are no legal advice.
-`OR` means that you can choose one of the licenses. If you pass a dictionary on, you
-have to comply with its license; the license of ferrolex does not cover it.
+`OR` means that you can choose one of the licenses. `AND` means both apply.
+The US English archive describes `LicenseRef-SCOWL` in `README_en_US.txt`.
+If you pass a dictionary on, you have to comply with its license. The license of
+ferrolex does not cover it.
 
 ### Languages
 
@@ -139,6 +147,10 @@ For downloads with the command line:
 
 ## Rust API
 
+`CatalogDictionary::aff_url()` and `dic_url()` now return `Option<String>`.
+For ferrolex-words, both return `None` because upstream publishes the files together.
+Use `archive().url()` for the verified mirror and `upstream_archive_url()` for provenance.
+
 Neither the `ferrolex` crate nor the [Node.js package](bindings.md) downloads anything. Get
 the files in one of the two ways above, and load them:
 
@@ -148,8 +160,8 @@ use ferrolex::{catalog_import_options, import_with_options};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 let source = find_locale("de_DE").ok_or("de_DE is not in the catalog")?;
-let affix = std::fs::read(".ferrolex-dictionaries/de_DE/de_DE_frami.aff")?;
-let words = std::fs::read(".ferrolex-dictionaries/de_DE/de_DE_frami.dic")?;
+let affix = std::fs::read(".ferrolex-dictionaries/de_DE/de_DE.aff")?;
+let words = std::fs::read(".ferrolex-dictionaries/de_DE/de_DE.dic")?;
 let dictionary = import_with_options(&affix, &words, catalog_import_options(source))?;
 assert!(dictionary.contains("Haustür"));
 # Ok(())

@@ -17,19 +17,16 @@
 //! ```no_run
 //! use ferrolex_dictionaries::{DictionaryCache, find_locale};
 //!
-//! # fn download(url: &str) -> Vec<u8> { unimplemented!() }
+//! let files = std::path::Path::new("unpacked");
 //! let polish = find_locale("pl_PL").expect("the catalog has a Polish dictionary");
 //! let cache = DictionaryCache::new(".ferrolex-dictionaries");
-//! let installed = match cache.find(polish)? {
-//!     Some(installed) => installed,
-//!     None => cache.store(
-//!         polish,
-//!         &download(&polish.aff_url()),
-//!         &download(&polish.dic_url()),
-//!     )?,
-//! };
+//! let installed = cache.store(
+//!     polish,
+//!     &std::fs::read(files.join(polish.aff_file_name()))?,
+//!     &std::fs::read(files.join(polish.dic_file_name()))?,
+//! )?;
 //! println!("{}", installed.aff_path().display());
-//! # Ok::<(), ferrolex_dictionaries::CacheError>(())
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 #![forbid(unsafe_code)]
@@ -45,7 +42,7 @@ mod tests;
 pub use cache::{CacheError, DictionaryCache, InstalledDictionary, MAX_FILE_BYTES};
 pub use catalog::{
     CATALOG, CatalogDictionary, DictionaryArchive, DictionarySource, LIBREOFFICE_REVISION,
-    find_locale,
+    WORDS_RELEASE, find_locale,
 };
 
 // Keep the original public names available to existing consumers.

@@ -18,8 +18,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let directory = std::env::args().nth(1);
     let directory = PathBuf::from(directory.ok_or("the directory of the dictionary is missing")?);
     let source = find_locale("de_DE").ok_or("de_DE is not in the catalog")?;
-    let affix = fs::read(directory.join("de_DE_frami.aff"))?;
-    let words = fs::read(directory.join("de_DE_frami.dic"))?;
+    let affix = fs::read(directory.join("de_DE.aff"))?;
+    let words = fs::read(directory.join("de_DE.dic"))?;
     let dictionary = import_with_options(&affix, &words, catalog_import_options(source))?;
 
     println!("Haustür is correct: {}", dictionary.contains("Haustür"));

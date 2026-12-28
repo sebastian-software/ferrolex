@@ -129,8 +129,14 @@ updates [Compatibility](docs/compatibility.md).
 ### Dictionary archives
 
 The [catalog](docs/dictionary-fetching.md#catalog) links to one ZIP archive per
-dictionary. After a change to a dictionary, its license, or its notices, pack the archives
-and write their checksums into the catalog:
+dictionary. For ferrolex-words, pin the release tag in `WORDS_RELEASE`. Compare each
+ZIP with the size and SHA-256 in the release manifest. Check its notices, license
+expression and included source archives. Record the ZIP size and digest and the
+digests of both extracted files in `catalog.rs`. The archive workflow mirrors the
+original bytes.
+
+For LibreOffice, regenerate the archives and their checksums after changing the
+dictionary, license or notices.
 
 ```sh
 cargo run --release -p ferrolex-dictionaries --example dictionary_archives -- update target/archives
@@ -139,7 +145,8 @@ cargo test --test dictionary_docs
 
 The test prints the rows that have to change in `docs/dictionary-fetching.md`.
 
-If a dictionary with the GPL or LGPL as its only choice was generated from other files, add
+If a dictionary with the GPL or LGPL as its only choice was generated from other files
+and the ZIP does not contain them, add
 an archive with these files to `crates/ferrolex-dictionaries/src/sources.rs`. Its version
 has to be the one from which the dictionary was generated.
 

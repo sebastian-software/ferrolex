@@ -48,8 +48,8 @@ export function Dictionaries() {
       lead={
         <p>
           A dictionary has its own authors and its own license, so Ferrolex bundles none. A reviewed
-          catalog lists {samples.catalog.locales} LibreOffice dictionaries, each pinned to its exact
-          bytes. Nothing is downloaded or updated while you check.
+          catalog lists {samples.catalog.locales} dictionaries, each pinned to its exact bytes.
+          Nothing is downloaded or updated while you check.
         </p>
       }
     >

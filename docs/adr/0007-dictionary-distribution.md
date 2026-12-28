@@ -23,12 +23,11 @@ that ferrolex offers. Every entry pins an immutable upstream revision, paths, SH
 digests of the source bytes, an SPDX license expression, and the license notice.
 
 The catalog offers one dictionary per locale. This keeps the locale sufficient to
-select a dictionary in the CLI and the Rust API. Once
-[ferrolex-words publishes its archives and manifest](https://github.com/sebastian-software/ferrolex-words/issues/14)
-and we verify them, its dictionaries will replace the LibreOffice entries for
+select a dictionary in the CLI and the Rust API. [ferrolex-words v0.1.0](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.1.0)
+replaces the LibreOffice entries for
 `de_DE`, `en_US`, `es_ES`, `fr_FR`, `it_IT`, `nl_NL`, `pl_PL`, and `pt_BR`.
-The same update will add `de_AT`, `de_CH`, and `en_GB`. The remaining locales
-will continue to use LibreOffice.
+The same release adds `de_AT`, `de_CH`, and `en_GB`. The remaining locales
+use LibreOffice.
 
 We offer every dictionary of the catalog as a ZIP archive on our own server,
 `assets.ferrolex.dev`. People can download it by hand, and the command-line tool downloads
@@ -109,10 +108,11 @@ with other programs.
   Checking text always works offline.
 - Old archives stay on the server, so its storage only grows. All archives of the first
   catalog together have 33 MB, and the source files 19 MB.
-- We can only offer source files that we find. The catalog therefore has no Swedish
-  dictionary: it is only available under the LGPL 3 and looks generated, and the site of its
-  project is gone. We also found no source for the additional words of the German dictionary,
-  and the catalog says so.
+- The German ZIPs include the igerman98 and frami sources. Users unpack
+  ferrolex-words archives into the locale directory and LibreOffice archives
+  into the cache root. The CLI handles both layouts.
+- Swedish remains outside the catalog pending the
+  [review of redistribution rights](../dictionary-fetching.md#languages).
 
 ## Validation and review triggers
 
