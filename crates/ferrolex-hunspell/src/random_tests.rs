@@ -112,3 +112,23 @@ fn map_preserves_compounds_with_multiple_boundaries() {
         expected
     );
 }
+
+#[test]
+fn map_prunes_impossible_compound_parts_before_the_work_limit() {
+    // Eight alternatives per letter would exhaust the budget before the final
+    // swap. None of the accented letters starts a dictionary entry.
+    let dictionary = load_dictionary(
+        "MAP 1\nMAP aáàâäãāă\nCOMPOUNDMIN 2\nCOMPOUNDFLAG C\n",
+        &["aa/C".into(), "bc/C".into()],
+    );
+    let word: Vec<_> = "aaaaaacb".chars().collect();
+    let budget = || crate::timeout::TimeLimit::after_work(1_000_000);
+    let suggester = Suggester::new(&dictionary);
+    assert!(suggester.suggest_within(&word, &budget()).is_stopped);
+    let cache = SuggesterCache::default();
+    let result = suggester
+        .with_cache(&cache)
+        .suggest_within(&word, &budget());
+    assert!(!result.is_stopped);
+    assert!(result.words.iter().any(|word| word == "aaaaaabc"));
+}

@@ -20,6 +20,7 @@ misspellings.
 | `ar` | 10,185 | 0.00% | 0 | 0 | 73% |
 | `bn_BD` | 9,815 | 0.02% | 0 | 2 | 92% |
 | `cs_CZ` | 13,256 | 0.01% | 1 | 0 | 92% |
+| `da_DK` | 10,237 | 0.14% | 12 | 2 | 59% |
 | `de_DE` | 11,214 | 0.04% | 3 | 2 | 91% |
 | `el_GR` | 9,571 | 0.00% | 0 | 0 | 99% |
 | `en_US` | 10,994 | 0.01% | 0 | 1 | 93% |
@@ -43,9 +44,11 @@ misspellings.
 
 *Different* is the share of words that only one of the two accepts. *Same first
 suggestion* refers to 300 misspelled words for each language, except for those on which
-Lucene spends more than five seconds.
+Lucene spends more than five seconds. For Danish, Lucene completed 96 of the
+300 searches. All 96 suggestion lists matched ferrolex in full, including the order.
+The 59% in the table compares the first suggestion with Hunspell.
 
-Measured on 2026-12-25 with Hunspell at commit
+Measured on 2026-12-25 (Danish on 2026-12-28) with Hunspell at commit
 [`5c3bd546`](https://github.com/hunspell/hunspell/commit/5c3bd54650936e0546b843f0d99be7fe8033a3a8)
 and the script `reference/hunspell/compare.sh`. The numbers describe this sample. Words
 in real texts are distributed differently.
