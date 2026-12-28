@@ -122,7 +122,11 @@ fn download_dimensions(dictionary: LibreOfficeDictionary) -> BTreeMap<String, St
         ("kind".to_owned(), "dictionary".to_owned()),
         (
             "language".to_owned(),
-            dictionary.locale().to_ascii_lowercase(),
+            match dictionary.locale() {
+                // The hosted event catalog in app-tracking 0.15 predates Danish.
+                "da_DK" => "other".to_owned(),
+                locale => locale.to_ascii_lowercase(),
+            },
         ),
     ])
 }
