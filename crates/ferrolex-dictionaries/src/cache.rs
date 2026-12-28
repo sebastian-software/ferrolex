@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 
-use crate::LibreOfficeDictionary;
+use crate::CatalogDictionary;
 use crate::cache_file::write_new;
 
 /// The size of the largest file that a [`DictionaryCache`] reads, in bytes.
@@ -44,7 +44,7 @@ impl DictionaryCache {
     /// Returns an error if a file cannot be read or differs from the catalog.
     pub fn find(
         &self,
-        dictionary: LibreOfficeDictionary,
+        dictionary: CatalogDictionary,
     ) -> Result<Option<InstalledDictionary>, CacheError> {
         if !is_directory(&self.directory(dictionary))? {
             return Ok(None);
@@ -68,7 +68,7 @@ impl DictionaryCache {
     /// the file system has a problem.
     pub fn store(
         &self,
-        dictionary: LibreOfficeDictionary,
+        dictionary: CatalogDictionary,
         aff: &[u8],
         dic: &[u8],
     ) -> Result<InstalledDictionary, CacheError> {
@@ -86,7 +86,7 @@ impl DictionaryCache {
     /// Returns an error for invalid contents, links, nonregular files, or I/O errors.
     pub fn replace(
         &self,
-        dictionary: LibreOfficeDictionary,
+        dictionary: CatalogDictionary,
         aff: &[u8],
         dic: &[u8],
     ) -> Result<InstalledDictionary, CacheError> {
@@ -95,7 +95,7 @@ impl DictionaryCache {
 
     fn save(
         &self,
-        dictionary: LibreOfficeDictionary,
+        dictionary: CatalogDictionary,
         aff: &[u8],
         dic: &[u8],
         replace: bool,
@@ -131,11 +131,11 @@ impl DictionaryCache {
         Ok(installed)
     }
 
-    fn directory(&self, dictionary: LibreOfficeDictionary) -> PathBuf {
+    fn directory(&self, dictionary: CatalogDictionary) -> PathBuf {
         self.root.join(dictionary.locale())
     }
 
-    fn paths(&self, dictionary: LibreOfficeDictionary) -> InstalledDictionary {
+    fn paths(&self, dictionary: CatalogDictionary) -> InstalledDictionary {
         let directory = self.directory(dictionary);
         InstalledDictionary {
             aff_path: directory.join(dictionary.aff_file_name()),

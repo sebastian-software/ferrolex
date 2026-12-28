@@ -2,7 +2,7 @@
 
 use std::io::{self, Read as _};
 
-use ferrolex_dictionaries::{LibreOfficeDictionary, MAX_FILE_BYTES};
+use ferrolex_dictionaries::{CatalogDictionary, MAX_FILE_BYTES};
 use flate2::bufread::DeflateDecoder;
 use rawzip::{CompressionMethod, ZipArchive};
 
@@ -14,10 +14,7 @@ pub(crate) struct DictionaryFiles {
 }
 
 /// Unpacks the affix file and the dictionary file.
-pub(crate) fn unpack(
-    archive: &[u8],
-    dictionary: LibreOfficeDictionary,
-) -> io::Result<DictionaryFiles> {
+pub(crate) fn unpack(archive: &[u8], dictionary: CatalogDictionary) -> io::Result<DictionaryFiles> {
     let read = |file_name| {
         let path = format!("{}/{file_name}", dictionary.locale());
         read_file(archive, &path, MAX_FILE_BYTES)
@@ -88,7 +85,7 @@ mod tests {
         archive
     }
 
-    fn german() -> LibreOfficeDictionary {
+    fn german() -> CatalogDictionary {
         find_locale("de_DE").expect("the catalog has the dictionary")
     }
 

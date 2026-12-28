@@ -44,6 +44,9 @@ mod tests;
 
 pub use cache::{CacheError, DictionaryCache, InstalledDictionary, MAX_FILE_BYTES};
 pub use catalog::{
-    DictionaryArchive, DictionarySource, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION,
-    LibreOfficeDictionary, find_locale,
+    CATALOG, CatalogDictionary, DictionaryArchive, DictionarySource, LIBREOFFICE_REVISION,
+    find_locale,
 };
+
+// Keep the original public names available to existing consumers.
+pub use catalog::{CATALOG as LIBREOFFICE_CATALOG, CatalogDictionary as LibreOfficeDictionary};

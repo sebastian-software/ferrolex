@@ -3,9 +3,7 @@
 use std::fmt::Write as _;
 use std::fs;
 
-use ferrolex::dictionaries::{
-    DictionarySource, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, LibreOfficeDictionary,
-};
+use ferrolex::dictionaries::{CATALOG, CatalogDictionary, DictionarySource, LIBREOFFICE_REVISION};
 
 /// "1.2 MB", or "212 KB" for less than a megabyte, without a line break.
 fn size(bytes: u64) -> String {
@@ -18,7 +16,7 @@ fn size(bytes: u64) -> String {
 }
 
 /// The end of the table row, after the name of the language.
-fn row_end(source: LibreOfficeDictionary) -> String {
+fn row_end(source: CatalogDictionary) -> String {
     let archive = source.archive();
     let notice = source.license_notice_url().replace(
         &format!(
@@ -36,7 +34,7 @@ fn row_end(source: LibreOfficeDictionary) -> String {
 }
 
 /// The start of the list entry for an archive with source files.
-fn source_entry(dictionary: LibreOfficeDictionary, source: DictionarySource) -> String {
+fn source_entry(dictionary: CatalogDictionary, source: DictionarySource) -> String {
     format!(
         "- `{}`: [{}]({}), {}",
         dictionary.locale(),
@@ -55,7 +53,7 @@ fn the_documented_catalog_is_the_catalog() {
         .filter(|line| line.starts_with("| `"))
         .collect();
     let mut wrong = String::new();
-    for &source in LIBREOFFICE_CATALOG {
+    for &source in CATALOG {
         let start = format!("| `{}` | ", source.locale());
         let end = row_end(source);
         if !rows
@@ -65,7 +63,7 @@ fn the_documented_catalog_is_the_catalog() {
             writeln!(wrong, "{start}<language> {end}").expect("writing to a string works");
         }
     }
-    let sources: Vec<String> = LIBREOFFICE_CATALOG
+    let sources: Vec<String> = CATALOG
         .iter()
         .flat_map(|&dictionary| {
             let entry = move |source: &DictionarySource| source_entry(dictionary, *source);
@@ -81,7 +79,16 @@ fn the_documented_catalog_is_the_catalog() {
         wrong.is_empty(),
         "these rows are missing in {path}:\n{wrong}"
     );
-    assert_eq!(rows.len(), LIBREOFFICE_CATALOG.len());
+    assert_eq!(rows.len(), CATALOG.len());
     let entries = page.lines().filter(|line| line.starts_with("- `"));
     assert_eq!(entries.count(), sources.len());
+}
+
+#[test]
+fn existing_catalog_consumers_can_use_the_new_names() {
+    use ferrolex::dictionaries::{LIBREOFFICE_CATALOG, LibreOfficeDictionary};
+
+    let existing: &[LibreOfficeDictionary] = CATALOG;
+    let current: &[CatalogDictionary] = LIBREOFFICE_CATALOG;
+    assert_eq!(existing, current);
 }

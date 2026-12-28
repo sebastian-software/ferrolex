@@ -12,7 +12,7 @@ use clap::builder::NonEmptyStringValueParser;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use ferrolex_code::CommentSyntax;
 use ferrolex_core::DEFAULT_SUGGESTION_TIME_LIMIT;
-use ferrolex_dictionaries::{LibreOfficeDictionary, find_locale};
+use ferrolex_dictionaries::{CatalogDictionary, find_locale};
 use ferrolex_suggest::SuggestOptions;
 
 const EXIT_STATUS: &str = "\
@@ -300,13 +300,13 @@ pub(crate) enum DictionaryCommand {
 pub(crate) struct DownloadArguments {
     /// Locale from `ferrolex dictionary list`
     #[arg(value_name = "LOCALE", value_parser = catalog_dictionary)]
-    pub(crate) dictionary: LibreOfficeDictionary,
+    pub(crate) dictionary: CatalogDictionary,
     /// Directory for downloaded dictionaries
     #[arg(long, value_name = "PATH")]
     pub(crate) cache: PathBuf,
 }
 
-fn catalog_dictionary(locale: &str) -> Result<LibreOfficeDictionary, &'static str> {
+fn catalog_dictionary(locale: &str) -> Result<CatalogDictionary, &'static str> {
     find_locale(locale).ok_or("`ferrolex dictionary list` prints all locales")
 }
 

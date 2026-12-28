@@ -11,8 +11,8 @@ use tempfile::TempDir;
 use crate::cache::hex_sha256;
 use crate::cache_file::{STALE_TEMPORARY_FILE_AGE, write_new_with_link};
 use crate::{
-    CacheError, DictionaryCache, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, LibreOfficeDictionary,
-    MAX_FILE_BYTES, find_locale,
+    CATALOG, CacheError, CatalogDictionary, DictionaryCache, LIBREOFFICE_REVISION, MAX_FILE_BYTES,
+    find_locale,
 };
 
 /// The SHA-256 digests of `aff` and `dic`.
@@ -20,7 +20,7 @@ const AFF_SHA256: &str = "543b4bb6a59be2120f339bc9963f7a5917a919a90c1d47a5a72fda
 const DIC_SHA256: &str = "f6f8057c7a9964f94fdd4a62ba70ff351ecb7411952760f549d8897b9c4fb201";
 
 /// An entry of the catalog with other files.
-fn dictionary() -> LibreOfficeDictionary {
+fn dictionary() -> CatalogDictionary {
     let mut dictionary = find_locale("en_US").expect("English exists");
     dictionary.aff_sha256 = AFF_SHA256;
     dictionary.dic_sha256 = DIC_SHA256;
@@ -36,7 +36,7 @@ fn is_sha256(text: &str) -> bool {
 
 #[test]
 fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
-    assert_eq!(LIBREOFFICE_CATALOG.len(), 24);
+    assert_eq!(CATALOG.len(), 24);
     for locale in [
         "en_US", "de_DE", "hu_HU", "es_ES", "fr_FR", "it_IT", "pt_BR", "pt_PT", "nl_NL", "pl_PL",
         "ru_RU", "tr_TR", "ar", "uk_UA", "id_ID", "hi_IN", "bn_BD", "cs_CZ", "da_DK", "el_GR",
@@ -86,7 +86,7 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
     let french = find_locale("fr_FR").expect("French exists");
     assert!(french.dic_url().ends_with("/fr_FR/dictionaries/fr.dic"));
     assert_eq!(french.dic_file_name(), "fr.dic");
-    let tolerant: Vec<_> = LIBREOFFICE_CATALOG
+    let tolerant: Vec<_> = CATALOG
         .iter()
         .filter(|dictionary| dictionary.requires_tolerant_import())
         .map(|dictionary| dictionary.locale())

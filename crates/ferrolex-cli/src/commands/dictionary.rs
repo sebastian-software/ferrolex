@@ -4,7 +4,7 @@ use std::path::Path;
 
 use ferrolex::catalog_import_options;
 use ferrolex_dictionaries::{
-    CacheError, DictionaryCache, InstalledDictionary, LIBREOFFICE_CATALOG, LibreOfficeDictionary,
+    CATALOG, CacheError, CatalogDictionary, DictionaryCache, InstalledDictionary,
 };
 
 use crate::archive::unpack;
@@ -18,7 +18,7 @@ use crate::user_dictionary::{add_word, global_user_dictionary_path, workspace_di
 pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliError> {
     match command {
         DictionaryCommand::List => {
-            for &source in LIBREOFFICE_CATALOG {
+            for &source in CATALOG {
                 print_line(format_args!(
                     "{}\trevision={}\timport={}\tspdx={}\tnotice={}\tarchive={}",
                     source.locale(),
@@ -81,7 +81,7 @@ pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliE
 
 fn print_installation(
     label: &str,
-    source: LibreOfficeDictionary,
+    source: CatalogDictionary,
     installed: &InstalledDictionary,
 ) -> Result<(), CliError> {
     for path in [installed.aff_path(), installed.dic_path()] {
@@ -96,7 +96,7 @@ fn print_installation(
     Ok(())
 }
 
-fn print_tolerance_hint(source: LibreOfficeDictionary) -> Result<(), CliError> {
+fn print_tolerance_hint(source: CatalogDictionary) -> Result<(), CliError> {
     if source.requires_tolerant_import() {
         print_line("hint: the files are slightly malformed; use them with `--tolerant`")?;
     }
@@ -129,7 +129,7 @@ fn fetch_catalog_dictionary(
 /// Downloads the archive if the user wants online services.
 ///
 /// Otherwise, or if the download fails, the error says how to get the archive by hand.
-fn download_archive(source: LibreOfficeDictionary, cache_path: &Path) -> Result<Vec<u8>, String> {
+fn download_archive(source: CatalogDictionary, cache_path: &Path) -> Result<Vec<u8>, String> {
     let locale = source.locale();
     let url = source.archive().url();
     let reason = match online::download_client() {
