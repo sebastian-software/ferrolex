@@ -263,10 +263,25 @@ fn other_files_in_the_dictionary_cache_are_not_used() {
                 &[
                     "error: could not use the dictionary cache: `cache",
                     "was not replaced",
+                    "dictionary install --replace",
                 ],
             );
         }
     }
+}
+
+#[test]
+fn only_install_accepts_replace_and_still_requires_a_download() {
+    let project = Project::new(&[("cache/vi_VN/vi_VN.aff", "old")]);
+    project
+        .run("dictionary fetch vi_VN --cache cache --replace")
+        .assert_failure(2, &["--replace"]);
+    project
+        .run("dictionary install vi_VN --cache cache --replace")
+        .assert_failure(3, &["could not download"]);
+    project
+        .run("dictionary install vi_VN --cache cache")
+        .assert_failure(3, &["was not replaced"]);
 }
 
 #[test]

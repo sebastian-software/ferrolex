@@ -118,6 +118,7 @@ fn catalog_exposes_reviewed_spdx_expressions_for_each_locale() {
         ("hi_IN", "GPL-2.0-only"),
         ("bn_BD", "GPL-2.0-only"),
         ("cs_CZ", "GPL-2.0-only"),
+        ("da_DK", "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1"),
         ("el_GR", "GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1"),
         ("fa_IR", "Apache-2.0"),
         ("ko_KR", "GPL-3.0-or-later"),
@@ -178,6 +179,33 @@ fn files_that_differ_from_the_catalog_are_not_stored() {
 }
 
 #[test]
+fn replacement_checks_both_files_before_updating() {
+    let directory = TempDir::new().unwrap();
+    let cache = DictionaryCache::new(directory.path());
+    let locale = directory.path().join("en_US");
+    fs::create_dir(&locale).unwrap();
+    let aff = locale.join("en_US.aff");
+    let dic = locale.join("en_US.dic");
+    fs::write(&aff, "old aff").unwrap();
+    fs::create_dir(&dic).unwrap();
+    assert!(matches!(
+        cache.replace(dictionary(), b"aff", b"dic"),
+        Err(CacheError::WrongKind { .. })
+    ));
+    assert_eq!(fs::read(&aff).unwrap(), b"old aff");
+    fs::remove_dir(&dic).unwrap();
+    fs::write(&dic, "old dic").unwrap();
+    assert!(matches!(
+        cache.replace(dictionary(), b"aff", b"wrong"),
+        Err(CacheError::WrongContents { .. })
+    ));
+    assert_eq!(fs::read(&aff).unwrap(), b"old aff");
+    assert_eq!(fs::read(&dic).unwrap(), b"old dic");
+    let installed = cache.replace(dictionary(), b"aff", b"dic").unwrap();
+    assert_eq!(cache.find(dictionary()).unwrap(), Some(installed));
+}
+
+#[test]
 fn other_files_in_the_cache_are_never_replaced() {
     let directory = TempDir::new().expect("a temporary directory");
     let cache = DictionaryCache::new(directory.path());
@@ -216,6 +244,7 @@ fn links_and_pipes_in_the_cache_are_not_used() {
         for result in [
             cache.find(dictionary()).map(|_| ()),
             cache.store(dictionary(), b"aff", b"dic").map(|_| ()),
+            cache.replace(dictionary(), b"aff", b"dic").map(|_| ()),
         ] {
             let error = result.expect_err("the path is not usable");
             assert!(

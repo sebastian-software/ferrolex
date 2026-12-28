@@ -24,6 +24,11 @@ them on. ferrolex asks for that when you download a dictionary on a terminal for
 time. Without online services, both commands only accept files that are already there, and
 otherwise print the address of the archive.
 
+To update an installed dictionary, run
+`ferrolex dictionary install pl_PL --cache .ferrolex-dictionaries --replace`.
+This overwrites local edits to the two dictionary files. Both new files must match
+the catalog before either is written. If the update stops between files, repeat the command.
+
 Nothing is downloaded implicitly. Checking words, tests, and builds work offline.
 
 ## By hand
@@ -124,7 +129,7 @@ For downloads with the command line:
 - An archive must have the SHA-256 checksum from the catalog before it is unpacked, and
   each file before it is written.
 - A file that is already in the cache and has the right checksum is used without a
-  download. A file with other content is kept, and the command fails. The command also
+  download. A file with other content stops the command unless you use `install --replace`. The command also
   fails if the file or the directory of the dictionary is a link.
 - Each file is written completely or not at all, also when several processes install the
   same dictionary at the same time. If the command fails, one of the two files can already

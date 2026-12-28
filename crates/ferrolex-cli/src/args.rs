@@ -271,7 +271,13 @@ pub(crate) enum DictionaryCommand {
     /// Download and verify a dictionary
     Fetch(DownloadArguments),
     /// Download, verify, and load a dictionary
-    Install(DownloadArguments),
+    Install {
+        #[command(flatten)]
+        download: DownloadArguments,
+        /// Replace existing dictionary files that differ from the catalog
+        #[arg(long)]
+        replace: bool,
+    },
     /// Add a word that `check`, `suggest`, and `analyze` know from now on
     AddWord {
         /// Word to add, after `--` if it begins with a hyphen
