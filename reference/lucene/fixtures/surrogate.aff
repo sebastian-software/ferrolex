@@ -1,0 +1,6 @@
+SET UTF-8
+FLAG UTF-8
+PFX 🔭 Y 1
+PFX 🔭 0 macro .
+SFX S Y 1
+SFX S 0 s .

@@ -25,7 +25,8 @@ run_java() {
 }
 
 run_java WritePrimitives "$output/primitives"
-for set in "lucene=$workspace_root/crates/ferrolex-hunspell/fixtures/lucene" "$@"; do
+for set in "lucene=$workspace_root/crates/ferrolex-hunspell/fixtures/lucene" \
+  "regression=$reference_root/fixtures" "$@"; do
   name=${set%%=*}
   directory=${set#*=}
   mkdir -p "$output/$name/dictionaries"
