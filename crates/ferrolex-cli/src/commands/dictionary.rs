@@ -4,7 +4,7 @@ use std::path::Path;
 
 use ferrolex::catalog_import_options;
 use ferrolex_dictionaries::{
-    DictionaryCache, InstalledDictionary, LIBREOFFICE_CATALOG, LibreOfficeDictionary,
+    CATALOG, CacheError, CatalogDictionary, DictionaryCache, InstalledDictionary,
 };
 
 use crate::archive::unpack;
@@ -18,7 +18,7 @@ use crate::user_dictionary::{add_word, global_user_dictionary_path, workspace_di
 pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliError> {
     match command {
         DictionaryCommand::List => {
-            for &source in LIBREOFFICE_CATALOG {
+            for &source in CATALOG {
                 print_line(format_args!(
                     "{}\trevision={}\timport={}\tspdx={}\tnotice={}\tarchive={}",
                     source.locale(),
@@ -37,15 +37,15 @@ pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliE
         }
         DictionaryCommand::Fetch(download) => {
             let source = download.dictionary;
-            let installed = fetch_catalog_dictionary(download)?;
+            let installed = fetch_catalog_dictionary(download, false)?;
             print_installation("fetched", source, &installed)?;
             print_tolerance_hint(source)?;
             Ok(RunOutcome::Success)
         }
-        DictionaryCommand::Install(download) => {
+        DictionaryCommand::Install { download, replace } => {
             let source = download.dictionary;
             let locale = source.locale();
-            let installed = fetch_catalog_dictionary(download)?;
+            let installed = fetch_catalog_dictionary(download, *replace)?;
             print_installation("installed", source, &installed)?;
             eprintln!("loading {locale}...");
             import_hunspell_files(
@@ -81,7 +81,7 @@ pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliE
 
 fn print_installation(
     label: &str,
-    source: LibreOfficeDictionary,
+    source: CatalogDictionary,
     installed: &InstalledDictionary,
 ) -> Result<(), CliError> {
     for path in [installed.aff_path(), installed.dic_path()] {
@@ -96,7 +96,7 @@ fn print_installation(
     Ok(())
 }
 
-fn print_tolerance_hint(source: LibreOfficeDictionary) -> Result<(), CliError> {
+fn print_tolerance_hint(source: CatalogDictionary) -> Result<(), CliError> {
     if source.requires_tolerant_import() {
         print_line("hint: the files are slightly malformed; use them with `--tolerant`")?;
     }
@@ -104,23 +104,32 @@ fn print_tolerance_hint(source: LibreOfficeDictionary) -> Result<(), CliError> {
 }
 
 /// Takes the dictionary from the cache, or downloads it if it is not there.
-fn fetch_catalog_dictionary(download: &DownloadArguments) -> Result<InstalledDictionary, CliError> {
+fn fetch_catalog_dictionary(
+    download: &DownloadArguments,
+    replace: bool,
+) -> Result<InstalledDictionary, CliError> {
     let dictionary = download.dictionary;
     let cache = DictionaryCache::new(&download.cache);
-    if let Some(installed) = cache.find(dictionary).map_err(CliError::Cache)? {
-        return Ok(installed);
+    match cache.find(dictionary) {
+        Ok(Some(installed)) => return Ok(installed),
+        Ok(None) => {}
+        Err(CacheError::Conflict { .. }) if replace => {}
+        Err(error) => return Err(CliError::Cache(error)),
     }
     let archive = download_archive(dictionary, &download.cache).map_err(CliError::Download)?;
     let files = unpack(&archive, dictionary).map_err(CliError::Unpack)?;
-    cache
-        .store(dictionary, &files.aff, &files.dic)
-        .map_err(CliError::Cache)
+    if replace {
+        cache.replace(dictionary, &files.aff, &files.dic)
+    } else {
+        cache.store(dictionary, &files.aff, &files.dic)
+    }
+    .map_err(CliError::Cache)
 }
 
 /// Downloads the archive if the user wants online services.
 ///
 /// Otherwise, or if the download fails, the error says how to get the archive by hand.
-fn download_archive(source: LibreOfficeDictionary, cache_path: &Path) -> Result<Vec<u8>, String> {
+fn download_archive(source: CatalogDictionary, cache_path: &Path) -> Result<Vec<u8>, String> {
     let locale = source.locale();
     let url = source.archive().url();
     let reason = match online::download_client() {

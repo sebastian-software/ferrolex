@@ -38,8 +38,9 @@ The first consumers to evaluate the shared tokenizer are:
 
 - Palamedes and ferrocat: spell-check extracted PO/catalog strings while
   retaining the catalog entry and source-field location.
-- Ferramenta: use the CLI's text-checking contract for the documentation check,
-  with the repository's own file selection and ignore policy.
+- [The shared documentation check](https://github.com/sebastian-software/standards/issues/96)
+  evaluates the CLI for US English spelling in CI. Each project selects its
+  files and decides which terms to ignore.
 
 These are integration evaluations, not new ferrolex format parsers. Each
 consumer should record its selected fields, dictionary source, ignored-token
@@ -51,6 +52,8 @@ crate as a production dependency.
 The CLI argument boundary uses `clap` while the public command model remains
 owned by `ferrolex-cli`. Release ordering and the Cargo/Node.js
 version invariant remain enforced by the checked-in release scripts until a
-family release action accepts those contracts directly. Filesystem walking is
-still intentionally separate: adopting `ferralk` requires a compatible
-published version or an explicit workspace MSRV decision.
+family release action accepts those contracts directly.
+
+`ferrolex analyze` uses `ferralk` for traversal and byte-based glob matching.
+It honors `.gitignore` and `.ignore` by default. Pass `--no-ignore` to include
+ignored files. Explicit include and exclude patterns still apply.

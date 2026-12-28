@@ -4,8 +4,8 @@
 
 ferrolex checks words and finds suggestions faster than Apache Lucene and Hunspell for
 every dictionary of the [catalog](dictionary-fetching.md). In the median, it checks words
-3.8 times as fast as Lucene and 3.2 times as fast as Hunspell, and it finds suggestions 4
-and 8 times as fast. It also loads every dictionary faster than Lucene. Hunspell loads
+3.7 times as fast as Lucene and 3.2 times as fast as Hunspell, and it finds suggestions 4.2
+and 7.9 times as fast. It also loads every dictionary faster than Lucene. Hunspell loads
 most of them faster than ferrolex.
 
 Each cell shows ferrolex / Lucene / Hunspell. Lower is better.
@@ -15,6 +15,7 @@ Each cell shows ferrolex / Lucene / Hunspell. Lower is better.
 | `ar` | 4.39 / 10.20 / 10.60 | 5.3 / 33.0 / 63.8 | 148 / 761 / 236 |
 | `bn_BD` | 11.81 / 30.23 / 23.74 | 12.8 / 38.8 / 60.6 | 39 / 255 / 27 |
 | `cs_CZ` | 2.47 / 4.57 / 7.09 | 14.9 / 64.1 / 78.7 | 89 / 414 / 76 |
+| `da_DK` | 34.40 / 53.41 / 825.92 | 5.8 / 407.9 / 69.5 | 71 / 387 / 61 |
 | `de_DE` | 4.94 / 12.53 / 18.73 | 17.6 / 39.3 / 76.3 | 98 / 336 / 58 |
 | `el_GR` | 0.62 / 1.98 / 1.38 | 14.4 / 108.2 / 236.2 | 313 / 572 / 208 |
 | `en_US` | 0.69 / 2.63 / 2.07 | 1.8 / 4.4 / 7.6 | 13 / 156 / 9 |
@@ -40,12 +41,18 @@ The times are averages over the words of the
 [compatibility tests](compatibility-testing.md#what-is-compared): 6,700 to 13,300 words
 to check and up to 300 misspelled words for each language. Between a quarter and a half
 of the words to check are misspelled, much more than in real texts, and misspelled words
-take longest. The suggestions were searched without a time limit.
+take longest. The table uses unlimited searches for the words on which Lucene finished
+within five seconds. For Danish, that leaves 96 of the 300 misspellings.
+
+Across all 300 Danish misspellings, ferrolex completed 294 and 296 searches in two
+runs with the default 250 ms limit. The median was 12 and 14 ms, respectively.
+Each run used one dictionary and included the first search that builds the index.
 
 - All programs run in one thread and go through the words twice. Only the second round
   counts, so that Java has compiled its code and the index for suggestions exists.
 - Measured on 2026-12-25 on an Apple M1 Ultra with macOS 27.2, Rust 1.98.1, Java 25,
-  and Clang with `-O2`. Lucene is version 10.6.1, Hunspell is commit
+  and Clang with `-O2`. Danish was measured on 2026-12-28 on the same processor
+  model with macOS 27.3.1. Lucene is version 10.6.1, Hunspell is commit
   [`5c3bd546`](https://github.com/hunspell/hunspell/commit/5c3bd54650936e0546b843f0d99be7fe8033a3a8).
 
 To repeat it, let Lucene write down its results first

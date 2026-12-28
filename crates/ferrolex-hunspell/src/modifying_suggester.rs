@@ -294,7 +294,8 @@ impl<'s> ModifyingSuggester<'s> {
         // Building it takes time, so wait until it is needed.
         let beginnings = self.cache.and_then(|cache| cache.beginnings(dictionary));
         beginnings.map_or(Ok(true), |beginnings| {
-            beginnings.might_start_with(dictionary, text, *time_limit)
+            Ok(beginnings.might_start_with(dictionary, text, *time_limit)?
+                || self.speller.might_start_compound(text, beginnings)?)
         })
     }
 

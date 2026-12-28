@@ -17,7 +17,7 @@ use app_tracking::cli::{
 };
 use app_tracking::client::{Client, DownloadOptions, Error, Resource};
 use app_tracking::project::{Origin, git_origin_from_dir};
-use ferrolex_dictionaries::LibreOfficeDictionary;
+use ferrolex_dictionaries::CatalogDictionary;
 
 use crate::args::Command;
 use crate::error::CliError;
@@ -97,7 +97,7 @@ fn when_free<T>(action: impl Fn() -> Result<T, Error>) -> Result<T, Error> {
 /// Downloads the archive of a dictionary from our server.
 pub(crate) fn download_archive(
     client: &Client,
-    dictionary: LibreOfficeDictionary,
+    dictionary: CatalogDictionary,
 ) -> Result<Vec<u8>, Error> {
     let resource = resource(dictionary)?.reporting(DOWNLOADS, download_dimensions(dictionary));
     let mut download = when_free(|| client.download(&resource, &DownloadOptions::default()))?;
@@ -109,7 +109,7 @@ pub(crate) fn download_archive(
     Ok(bytes)
 }
 
-fn resource(dictionary: LibreOfficeDictionary) -> Result<Resource, Error> {
+fn resource(dictionary: CatalogDictionary) -> Result<Resource, Error> {
     let archive = dictionary.archive();
     let id = format!("dictionary.{}", dictionary.locale().to_ascii_lowercase());
     Resource::new(&id, &archive.url(), archive.bytes(), archive.sha256())?
@@ -117,12 +117,16 @@ fn resource(dictionary: LibreOfficeDictionary) -> Result<Resource, Error> {
         .map(Resource::with_retries)
 }
 
-fn download_dimensions(dictionary: LibreOfficeDictionary) -> BTreeMap<String, String> {
+fn download_dimensions(dictionary: CatalogDictionary) -> BTreeMap<String, String> {
     BTreeMap::from([
         ("kind".to_owned(), "dictionary".to_owned()),
         (
             "language".to_owned(),
-            dictionary.locale().to_ascii_lowercase(),
+            match dictionary.locale() {
+                // The hosted event catalog in app-tracking 0.15 predates Danish.
+                "da_DK" => "other".to_owned(),
+                locale => locale.to_ascii_lowercase(),
+            },
         ),
     ])
 }
@@ -187,7 +191,7 @@ mod tests {
 
     use app_tracking::client::Recorded;
     use clap::Parser as _;
-    use ferrolex_dictionaries::LIBREOFFICE_CATALOG;
+    use ferrolex_dictionaries::CATALOG;
 
     use super::*;
     use crate::args::Cli;
@@ -219,7 +223,7 @@ mod tests {
                 .expect("the service knows the command");
             assert_eq!(recorded, Recorded::Counted, "{arguments}");
         }
-        for &dictionary in LIBREOFFICE_CATALOG {
+        for &dictionary in CATALOG {
             resource(dictionary).expect("the archive can be downloaded");
             let recorded = client
                 .record(DOWNLOADS, || download_dimensions(dictionary))

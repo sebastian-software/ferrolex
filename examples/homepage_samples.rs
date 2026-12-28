@@ -10,7 +10,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ferrolex::dictionaries::{LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, find_locale};
+use ferrolex::dictionaries::{CATALOG, LIBREOFFICE_REVISION, find_locale};
 use ferrolex::{
     AcceptedPiece, AffixKind, Checker, Completeness, Derivation, Dictionary, Explanation,
     HunspellDictionary, Rejection, SuggestOptions, Suggester, WordList, catalog_import_options,
@@ -146,7 +146,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let samples = json!({
-        "catalog": { "locales": LIBREOFFICE_CATALOG.len(), "revision": LIBREOFFICE_REVISION },
+        "catalog": { "locales": CATALOG.len(), "revision": LIBREOFFICE_REVISION },
         "dictionaries": dictionaries,
         "explain": explained,
         "check": verdicts,

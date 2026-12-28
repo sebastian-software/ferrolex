@@ -115,6 +115,9 @@ impl CliError {
     /// What the user can do about it.
     pub(crate) const fn hint(&self) -> Option<&'static str> {
         match self {
+            Self::Cache(CacheError::Conflict { .. }) => {
+                Some("use `dictionary install --replace` to overwrite existing dictionary files")
+            }
             Self::Hunspell {
                 is_tolerable: true, ..
             } => Some("`--tolerant` accepts the files"),

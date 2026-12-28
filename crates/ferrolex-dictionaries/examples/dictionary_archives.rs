@@ -24,8 +24,8 @@ use std::thread;
 use std::time::Duration;
 
 use ferrolex_dictionaries::{
-    DictionaryCache, InstalledDictionary, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION,
-    LibreOfficeDictionary, find_locale,
+    CATALOG, CatalogDictionary, DictionaryCache, InstalledDictionary, LIBREOFFICE_REVISION,
+    find_locale,
 };
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
@@ -72,7 +72,7 @@ fn main() -> Result<()> {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match arguments.as_slice() {
         ["list"] => {
-            for &dictionary in LIBREOFFICE_CATALOG {
+            for &dictionary in CATALOG {
                 for file in files(dictionary) {
                     let File {
                         sha256, bytes, url, ..
@@ -95,9 +95,9 @@ fn main() -> Result<()> {
 }
 
 /// The entries for the locales, or the whole catalog if there are none.
-fn dictionaries(locales: &[&str]) -> Result<Vec<LibreOfficeDictionary>> {
+fn dictionaries(locales: &[&str]) -> Result<Vec<CatalogDictionary>> {
     if locales.is_empty() {
-        return Ok(LIBREOFFICE_CATALOG.to_vec());
+        return Ok(CATALOG.to_vec());
     }
     locales
         .iter()
@@ -106,7 +106,7 @@ fn dictionaries(locales: &[&str]) -> Result<Vec<LibreOfficeDictionary>> {
 }
 
 /// Downloads the original files into `<directory>/<locale>`.
-fn fetch(source: LibreOfficeDictionary, directory: &Path) -> Result<InstalledDictionary> {
+fn fetch(source: CatalogDictionary, directory: &Path) -> Result<InstalledDictionary> {
     let cache = DictionaryCache::new(directory);
     if let Some(installed) = cache.find(source)? {
         return Ok(installed);
@@ -127,7 +127,7 @@ struct File {
 }
 
 /// The archive of a dictionary and those with its sources.
-fn files(dictionary: LibreOfficeDictionary) -> Vec<File> {
+fn files(dictionary: CatalogDictionary) -> Vec<File> {
     let archive = dictionary.archive();
     let mut files = vec![File {
         name: format!("{}.zip", dictionary.locale()),
@@ -151,7 +151,7 @@ fn build(directory: &Path, names: &[&str]) -> Result<()> {
     fs::create_dir_all(directory)?;
     let mut unknown = names.to_vec();
     let mut outdated = Vec::new();
-    for &dictionary in LIBREOFFICE_CATALOG {
+    for &dictionary in CATALOG {
         let files = files(dictionary);
         let is_wanted = |file: &File| names.is_empty() || names.contains(&file.name.as_str());
         // The ZIP archive names the addresses of the sources. New sources need a new one.
@@ -191,7 +191,7 @@ fn build(directory: &Path, names: &[&str]) -> Result<()> {
 
 fn update(directory: &Path) -> Result<()> {
     let mut entries = String::new();
-    let mut sources = LIBREOFFICE_CATALOG.to_vec();
+    let mut sources = CATALOG.to_vec();
     sources.sort_by_key(|source| source.locale());
     for source in sources {
         let archive = pack(source, directory)?;
@@ -219,7 +219,7 @@ fn update(directory: &Path) -> Result<()> {
 
 /// Packs a dictionary. All files are in a folder with the name of the locale. Unpacked into
 /// a cache, they are where `DictionaryCache` looks for them.
-fn pack(source: LibreOfficeDictionary, directory: &Path) -> Result<Vec<u8>> {
+fn pack(source: CatalogDictionary, directory: &Path) -> Result<Vec<u8>> {
     let locale = source.locale();
     let installed = fetch(source, &directory.join("files"))?;
 
@@ -271,7 +271,7 @@ fn pack(source: LibreOfficeDictionary, directory: &Path) -> Result<Vec<u8>> {
     Ok(archive)
 }
 
-fn readme(source: LibreOfficeDictionary) -> String {
+fn readme(source: CatalogDictionary) -> String {
     let locale = source.locale();
     let mut text = format!(
         "Spelling dictionary {locale}\n\n\

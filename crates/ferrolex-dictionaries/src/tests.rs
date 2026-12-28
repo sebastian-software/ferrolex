@@ -11,8 +11,8 @@ use tempfile::TempDir;
 use crate::cache::hex_sha256;
 use crate::cache_file::{STALE_TEMPORARY_FILE_AGE, write_new_with_link};
 use crate::{
-    CacheError, DictionaryCache, LIBREOFFICE_CATALOG, LIBREOFFICE_REVISION, LibreOfficeDictionary,
-    MAX_FILE_BYTES, find_locale,
+    CATALOG, CacheError, CatalogDictionary, DictionaryCache, LIBREOFFICE_REVISION, MAX_FILE_BYTES,
+    find_locale,
 };
 
 /// The SHA-256 digests of `aff` and `dic`.
@@ -20,7 +20,7 @@ const AFF_SHA256: &str = "543b4bb6a59be2120f339bc9963f7a5917a919a90c1d47a5a72fda
 const DIC_SHA256: &str = "f6f8057c7a9964f94fdd4a62ba70ff351ecb7411952760f549d8897b9c4fb201";
 
 /// An entry of the catalog with other files.
-fn dictionary() -> LibreOfficeDictionary {
+fn dictionary() -> CatalogDictionary {
     let mut dictionary = find_locale("en_US").expect("English exists");
     dictionary.aff_sha256 = AFF_SHA256;
     dictionary.dic_sha256 = DIC_SHA256;
@@ -36,11 +36,11 @@ fn is_sha256(text: &str) -> bool {
 
 #[test]
 fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
-    assert_eq!(LIBREOFFICE_CATALOG.len(), 23);
+    assert_eq!(CATALOG.len(), 24);
     for locale in [
         "en_US", "de_DE", "hu_HU", "es_ES", "fr_FR", "it_IT", "pt_BR", "pt_PT", "nl_NL", "pl_PL",
-        "ru_RU", "tr_TR", "ar", "uk_UA", "id_ID", "hi_IN", "bn_BD", "cs_CZ", "el_GR", "fa_IR",
-        "ko_KR", "ro_RO", "vi_VN",
+        "ru_RU", "tr_TR", "ar", "uk_UA", "id_ID", "hi_IN", "bn_BD", "cs_CZ", "da_DK", "el_GR",
+        "fa_IR", "ko_KR", "ro_RO", "vi_VN",
     ] {
         let dictionary = find_locale(locale).expect("catalog contains requested locale");
         assert_eq!(dictionary.revision(), LIBREOFFICE_REVISION);
@@ -86,7 +86,7 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
     let french = find_locale("fr_FR").expect("French exists");
     assert!(french.dic_url().ends_with("/fr_FR/dictionaries/fr.dic"));
     assert_eq!(french.dic_file_name(), "fr.dic");
-    let tolerant: Vec<_> = LIBREOFFICE_CATALOG
+    let tolerant: Vec<_> = CATALOG
         .iter()
         .filter(|dictionary| dictionary.requires_tolerant_import())
         .map(|dictionary| dictionary.locale())
@@ -118,6 +118,7 @@ fn catalog_exposes_reviewed_spdx_expressions_for_each_locale() {
         ("hi_IN", "GPL-2.0-only"),
         ("bn_BD", "GPL-2.0-only"),
         ("cs_CZ", "GPL-2.0-only"),
+        ("da_DK", "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1"),
         ("el_GR", "GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1"),
         ("fa_IR", "Apache-2.0"),
         ("ko_KR", "GPL-3.0-or-later"),
@@ -178,6 +179,33 @@ fn files_that_differ_from_the_catalog_are_not_stored() {
 }
 
 #[test]
+fn replacement_checks_both_files_before_updating() {
+    let directory = TempDir::new().unwrap();
+    let cache = DictionaryCache::new(directory.path());
+    let locale = directory.path().join("en_US");
+    fs::create_dir(&locale).unwrap();
+    let aff = locale.join("en_US.aff");
+    let dic = locale.join("en_US.dic");
+    fs::write(&aff, "old aff").unwrap();
+    fs::create_dir(&dic).unwrap();
+    assert!(matches!(
+        cache.replace(dictionary(), b"aff", b"dic"),
+        Err(CacheError::WrongKind { .. })
+    ));
+    assert_eq!(fs::read(&aff).unwrap(), b"old aff");
+    fs::remove_dir(&dic).unwrap();
+    fs::write(&dic, "old dic").unwrap();
+    assert!(matches!(
+        cache.replace(dictionary(), b"aff", b"wrong"),
+        Err(CacheError::WrongContents { .. })
+    ));
+    assert_eq!(fs::read(&aff).unwrap(), b"old aff");
+    assert_eq!(fs::read(&dic).unwrap(), b"old dic");
+    let installed = cache.replace(dictionary(), b"aff", b"dic").unwrap();
+    assert_eq!(cache.find(dictionary()).unwrap(), Some(installed));
+}
+
+#[test]
 fn other_files_in_the_cache_are_never_replaced() {
     let directory = TempDir::new().expect("a temporary directory");
     let cache = DictionaryCache::new(directory.path());
@@ -216,6 +244,7 @@ fn links_and_pipes_in_the_cache_are_not_used() {
         for result in [
             cache.find(dictionary()).map(|_| ()),
             cache.store(dictionary(), b"aff", b"dic").map(|_| ()),
+            cache.replace(dictionary(), b"aff", b"dic").map(|_| ()),
         ] {
             let error = result.expect_err("the path is not usable");
             assert!(

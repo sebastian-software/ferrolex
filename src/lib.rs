@@ -54,14 +54,14 @@ pub use ferrolex_hunspell::{
 };
 pub use ferrolex_suggest::{SuggestOptions, Suggester};
 
-use dictionaries::LibreOfficeDictionary;
+use dictionaries::CatalogDictionary;
 
 /// Returns the options that are needed to load a dictionary from the catalog.
 ///
 /// They are the default options unless the dictionary's files are slightly
 /// malformed.
 #[must_use]
-pub fn catalog_import_options(dictionary: LibreOfficeDictionary) -> ImportOptions {
+pub fn catalog_import_options(dictionary: CatalogDictionary) -> ImportOptions {
     if dictionary.requires_tolerant_import() {
         ImportOptions::tolerant()
     } else {

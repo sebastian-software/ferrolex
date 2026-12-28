@@ -28,6 +28,29 @@ pub(crate) fn write_new_with_link(
     sha256: &str,
     hard_link: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> Result<(), CacheError> {
+    write_complete(destination, bytes, |temporary| {
+        match hard_link(temporary, destination) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                check_existing(destination, sha256)
+            }
+            Err(_) => rename_new(temporary, destination, sha256),
+        }
+    })
+}
+
+pub(crate) fn replace(destination: &Path, bytes: &[u8]) -> Result<(), CacheError> {
+    write_complete(destination, bytes, |temporary| {
+        let _lock = lock(destination)?;
+        fs::rename(temporary, destination).map_err(CacheError::write(destination))
+    })
+}
+
+fn write_complete(
+    destination: &Path,
+    bytes: &[u8],
+    publish: impl FnOnce(&Path) -> Result<(), CacheError>,
+) -> Result<(), CacheError> {
     sweep_stale_temporary_siblings(destination);
     let temporary = temporary_sibling(destination);
     let file = OpenOptions::new()
@@ -37,13 +60,7 @@ pub(crate) fn write_new_with_link(
         .map_err(CacheError::write(&temporary))?;
     let result = write_and_close(file, bytes)
         .map_err(CacheError::write(&temporary))
-        .and_then(|()| match hard_link(&temporary, destination) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                check_existing(destination, sha256)
-            }
-            Err(_) => rename_new(&temporary, destination, sha256),
-        });
+        .and_then(|()| publish(&temporary));
     // After a rename, it is not there any more.
     let removed = match fs::remove_file(&temporary) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),

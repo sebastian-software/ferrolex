@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 
-use crate::LibreOfficeDictionary;
+use crate::CatalogDictionary;
 use crate::cache_file::write_new;
 
 /// The size of the largest file that a [`DictionaryCache`] reads, in bytes.
@@ -44,7 +44,7 @@ impl DictionaryCache {
     /// Returns an error if a file cannot be read or differs from the catalog.
     pub fn find(
         &self,
-        dictionary: LibreOfficeDictionary,
+        dictionary: CatalogDictionary,
     ) -> Result<Option<InstalledDictionary>, CacheError> {
         if !is_directory(&self.directory(dictionary))? {
             return Ok(None);
@@ -68,9 +68,37 @@ impl DictionaryCache {
     /// the file system has a problem.
     pub fn store(
         &self,
-        dictionary: LibreOfficeDictionary,
+        dictionary: CatalogDictionary,
         aff: &[u8],
         dic: &[u8],
+    ) -> Result<InstalledDictionary, CacheError> {
+        self.save(dictionary, aff, dic, false)
+    }
+
+    /// Stores verified files, replacing regular files with different contents.
+    ///
+    /// Both checksums and both destination types are checked before the first
+    /// write. Each file is replaced atomically. If the second write fails, retry
+    /// the operation to finish the update.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid contents, links, nonregular files, or I/O errors.
+    pub fn replace(
+        &self,
+        dictionary: CatalogDictionary,
+        aff: &[u8],
+        dic: &[u8],
+    ) -> Result<InstalledDictionary, CacheError> {
+        self.save(dictionary, aff, dic, true)
+    }
+
+    fn save(
+        &self,
+        dictionary: CatalogDictionary,
+        aff: &[u8],
+        dic: &[u8],
+        replace: bool,
     ) -> Result<InstalledDictionary, CacheError> {
         check(aff, dictionary.aff_file_name(), dictionary.aff_sha256())?;
         check(dic, dictionary.dic_file_name(), dictionary.dic_sha256())?;
@@ -80,22 +108,34 @@ impl DictionaryCache {
             fs::create_dir_all(&directory).map_err(CacheError::write(&directory))?;
         }
         let installed = self.paths(dictionary);
-        let has_aff = is_cached(&installed.aff_path, dictionary.aff_sha256())?;
-        let has_dic = is_cached(&installed.dic_path, dictionary.dic_sha256())?;
-        if !has_aff {
-            write_new(&installed.aff_path, aff, dictionary.aff_sha256())?;
+        let files = [
+            (&installed.aff_path, aff, dictionary.aff_sha256()),
+            (&installed.dic_path, dic, dictionary.dic_sha256()),
+        ];
+        let mut pending = Vec::new();
+        for (path, bytes, digest) in files {
+            match is_cached(path, digest) {
+                Ok(true) => {}
+                Ok(false) => pending.push((path, bytes, Some(digest))),
+                Err(CacheError::Conflict { .. }) if replace => pending.push((path, bytes, None)),
+                Err(error) => return Err(error),
+            }
         }
-        if !has_dic {
-            write_new(&installed.dic_path, dic, dictionary.dic_sha256())?;
+        for (path, bytes, digest) in pending {
+            if let Some(digest) = digest {
+                write_new(path, bytes, digest)?;
+            } else {
+                crate::cache_file::replace(path, bytes)?;
+            }
         }
         Ok(installed)
     }
 
-    fn directory(&self, dictionary: LibreOfficeDictionary) -> PathBuf {
+    fn directory(&self, dictionary: CatalogDictionary) -> PathBuf {
         self.root.join(dictionary.locale())
     }
 
-    fn paths(&self, dictionary: LibreOfficeDictionary) -> InstalledDictionary {
+    fn paths(&self, dictionary: CatalogDictionary) -> InstalledDictionary {
         let directory = self.directory(dictionary);
         InstalledDictionary {
             aff_path: directory.join(dictionary.aff_file_name()),

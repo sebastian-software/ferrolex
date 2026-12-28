@@ -35,17 +35,17 @@ pub(crate) struct WordBeginnings {
 }
 
 impl WordBeginnings {
-    /// Returns `None` if words can have more parts than a prefix, a dictionary entry,
-    /// and two suffixes, or if the suffixes are so long that building the filter is not
-    /// worth it. For `MAP`, it is, because that can lead to millions of candidates. But if
-    /// there are compounds, the filter lets too many of them pass.
-    ///
-    /// Compounds are only possible with `COMPOUNDRULE`. They start with a dictionary
-    /// entry that has a flag of a rule. Most dictionaries use this for ordinal numbers,
-    /// so few characters are enough to recognize them.
+    /// Flag-based compounds need a separate check for part boundaries. Only pay
+    /// for it when MAP can generate a large number of candidates. A simplified
+    /// triple or a replacement pattern can change the text across a boundary.
     pub(crate) fn new(dictionary: &Dictionary) -> Option<Self> {
         let directives = &dictionary.directives;
-        if directives.have_compound_flags() || directives.complex_prefixes {
+        if directives.complex_prefixes
+            || (directives.have_compound_flags()
+                && (directives.map_table.is_empty()
+                    || directives.simplified_triple
+                    || !directives.check_compound_patterns.is_empty()))
+        {
             return None;
         }
         let has_long_suffixes = dictionary.suffixes.total_text_length() > MAX_SUFFIX_CHARS;
@@ -79,7 +79,7 @@ impl WordBeginnings {
         })
     }
 
-    /// Whether an accepted word can start with the text.
+    /// Whether a single part or a COMPOUNDRULE compound can start with the text.
     pub(crate) fn might_start_with(
         &self,
         dictionary: &Dictionary,
@@ -343,7 +343,14 @@ mod tests {
     }
 
     #[test]
-    fn does_not_support_compounds_with_flags() {
+    fn skips_compound_filter_without_map_or_with_boundary_changes() {
+        for change in [
+            "SIMPLIFIEDTRIPLE",
+            "CHECKCOMPOUNDPATTERN 1\nCHECKCOMPOUNDPATTERN a b c",
+        ] {
+            let affix = format!("MAP 1\nMAP ab\nCOMPOUNDFLAG C\n{change}\n");
+            assert!(beginnings(&affix, "ab/C\n").1.is_none());
+        }
         assert!(beginnings("COMPOUNDFLAG C\n", "ab/C\n").1.is_none());
     }
 }

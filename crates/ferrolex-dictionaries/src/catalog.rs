@@ -8,11 +8,11 @@ pub const LIBREOFFICE_REVISION: &str = "f2ff99058268502bdcf4cad25c1ca2935ad8aa7d
 const LIBREOFFICE_RAW_BASE: &str = "https://raw.githubusercontent.com/LibreOffice/dictionaries";
 const DOWNLOAD_BASE: &str = "https://assets.ferrolex.dev/dictionaries";
 
-/// A reviewed dictionary of the `LibreOffice` collection.
+/// A reviewed dictionary in the built-in catalog.
 ///
 /// It describes the files at the pinned revision, but does not contain them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LibreOfficeDictionary {
+pub struct CatalogDictionary {
     locale: &'static str,
     aff_path: &'static str,
     dic_path: &'static str,
@@ -103,7 +103,7 @@ impl DictionarySource {
     }
 }
 
-impl LibreOfficeDictionary {
+impl CatalogDictionary {
     /// Locale identifier, such as `de_DE`.
     #[must_use]
     pub const fn locale(self) -> &'static str {
@@ -187,12 +187,12 @@ impl LibreOfficeDictionary {
     }
 }
 
-/// All reviewed dictionaries of the `LibreOffice` collection.
+/// All reviewed dictionaries available for installation.
 ///
 /// Their files are pinned to [`LIBREOFFICE_REVISION`]. Chinese and Japanese are not included, because finding the words
 /// in texts without spaces is a separate capability.
-pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
-    LibreOfficeDictionary {
+pub const CATALOG: &[CatalogDictionary] = &[
+    CatalogDictionary {
         locale: "en_US",
         aff_path: "en/en_US.aff",
         dic_path: "en/en_US.dic",
@@ -204,7 +204,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::EN_US,
         sources: sources::EN_US,
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "de_DE",
         aff_path: "de/de_DE_frami.aff",
         dic_path: "de/de_DE_frami.dic",
@@ -216,7 +216,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::DE_DE,
         sources: sources::DE_DE,
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "hu_HU",
         aff_path: "hu_HU/hu_HU.aff",
         dic_path: "hu_HU/hu_HU.dic",
@@ -228,7 +228,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::HU_HU,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "es_ES",
         aff_path: "es/es_ES.aff",
         dic_path: "es/es_ES.dic",
@@ -240,7 +240,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::ES_ES,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "fr_FR",
         aff_path: "fr_FR/dictionaries/fr.aff",
         dic_path: "fr_FR/dictionaries/fr.dic",
@@ -252,7 +252,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::FR_FR,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "it_IT",
         aff_path: "it_IT/it_IT.aff",
         dic_path: "it_IT/it_IT.dic",
@@ -264,7 +264,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::IT_IT,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "pt_BR",
         aff_path: "pt_BR/pt_BR.aff",
         dic_path: "pt_BR/pt_BR.dic",
@@ -276,7 +276,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::PT_BR,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "pt_PT",
         aff_path: "pt_PT/pt_PT.aff",
         dic_path: "pt_PT/pt_PT.dic",
@@ -288,7 +288,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::PT_PT,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "nl_NL",
         aff_path: "nl_NL/nl_NL.aff",
         dic_path: "nl_NL/nl_NL.dic",
@@ -300,7 +300,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::NL_NL,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "pl_PL",
         aff_path: "pl_PL/pl_PL.aff",
         dic_path: "pl_PL/pl_PL.dic",
@@ -312,7 +312,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::PL_PL,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "ru_RU",
         aff_path: "ru_RU/ru_RU.aff",
         dic_path: "ru_RU/ru_RU.dic",
@@ -324,7 +324,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::RU_RU,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "tr_TR",
         aff_path: "tr_TR/tr_TR.aff",
         dic_path: "tr_TR/tr_TR.dic",
@@ -336,7 +336,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::TR_TR,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "ar",
         aff_path: "ar/ar.aff",
         dic_path: "ar/ar.dic",
@@ -348,7 +348,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::AR,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "uk_UA",
         aff_path: "uk_UA/uk_UA.aff",
         dic_path: "uk_UA/uk_UA.dic",
@@ -360,7 +360,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::UK_UA,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "id_ID",
         aff_path: "id/id_ID.aff",
         dic_path: "id/id_ID.dic",
@@ -372,7 +372,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::ID_ID,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "hi_IN",
         aff_path: "hi_IN/hi_IN.aff",
         dic_path: "hi_IN/hi_IN.dic",
@@ -384,7 +384,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::HI_IN,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "bn_BD",
         aff_path: "bn_BD/bn_BD.aff",
         dic_path: "bn_BD/bn_BD.dic",
@@ -396,7 +396,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::BN_BD,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "cs_CZ",
         aff_path: "cs_CZ/cs_CZ.aff",
         dic_path: "cs_CZ/cs_CZ.dic",
@@ -408,7 +408,19 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::CS_CZ,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
+        locale: "da_DK",
+        aff_path: "da_DK/da_DK.aff",
+        dic_path: "da_DK/da_DK.dic",
+        license_notice_path: "da_DK/README_da_DK.txt",
+        license_spdx_expression: "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1",
+        requires_tolerant_import: false,
+        aff_sha256: "ee4fe193d19b72aa64bc0d2b9bcdf44ee44f11d9b4e7dcf6da36fd0e91528561",
+        dic_sha256: "298aabeca362ee2c71836c5c7748d22080a460bd7193e6fbd2471f27a70d0fd3",
+        archive: archives::DA_DK,
+        sources: &[],
+    },
+    CatalogDictionary {
         locale: "el_GR",
         aff_path: "el_GR/el_GR.aff",
         dic_path: "el_GR/el_GR.dic",
@@ -420,7 +432,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::EL_GR,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "fa_IR",
         aff_path: "fa_IR/fa-IR.aff",
         dic_path: "fa_IR/fa-IR.dic",
@@ -432,7 +444,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::FA_IR,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "ko_KR",
         aff_path: "ko_KR/ko_KR.aff",
         dic_path: "ko_KR/ko_KR.dic",
@@ -444,7 +456,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::KO_KR,
         sources: sources::KO_KR,
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "ro_RO",
         aff_path: "ro/ro_RO.aff",
         dic_path: "ro/ro_RO.dic",
@@ -456,7 +468,7 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         archive: archives::RO_RO,
         sources: &[],
     },
-    LibreOfficeDictionary {
+    CatalogDictionary {
         locale: "vi_VN",
         aff_path: "vi/vi_VN.aff",
         dic_path: "vi/vi_VN.dic",
@@ -472,8 +484,8 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
 
 /// Finds one built-in `LibreOffice` source entry by exact locale identifier.
 #[must_use]
-pub fn find_locale(locale: &str) -> Option<LibreOfficeDictionary> {
-    LIBREOFFICE_CATALOG
+pub fn find_locale(locale: &str) -> Option<CatalogDictionary> {
+    CATALOG
         .iter()
         .copied()
         .find(|dictionary| dictionary.locale == locale)
