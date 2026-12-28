@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-08-10
-- Last updated: 2026-12-27
+- Last updated: 2026-12-28
 - Deciders: Sebastian Werner
 
 ## Context
@@ -21,6 +21,14 @@ also offers no single file per language that a person could download and unpack.
 No package of ferrolex contains a dictionary. A reviewed catalog describes the dictionaries
 that ferrolex offers. Every entry pins an immutable upstream revision, paths, SHA-256
 digests of the source bytes, an SPDX license expression, and the license notice.
+
+The catalog offers one dictionary per locale. This keeps the locale sufficient to
+select a dictionary in the CLI and the Rust API. Once
+[ferrolex-words publishes its archives and manifest](https://github.com/sebastian-software/ferrolex-words/issues/14)
+and we verify them, its dictionaries will replace the LibreOffice entries for
+`de_DE`, `en_US`, `es_ES`, `fr_FR`, `it_IT`, `nl_NL`, `pl_PL`, and `pt_BR`.
+The same update will add `de_AT`, `de_CH`, and `en_GB`. The remaining locales
+will continue to use LibreOffice.
 
 We offer every dictionary of the catalog as a ZIP archive on our own server,
 `assets.ferrolex.dev`. People can download it by hand, and the command-line tool downloads
@@ -48,7 +56,9 @@ settings, and the [privacy notice](../privacy.md) describes them.
 chooses. It verifies the files before it writes one of them. It never downloads
 during normal checking, compilation, tests, or CI; it follows no redirects and performs no
 background updates. `dictionary install` additionally loads the dictionary once to make sure
-that it works.
+that it works. If cached files differ from the catalog, only an explicit
+`dictionary install --replace` may overwrite them. Both new files must pass
+verification before either is written.
 
 The library crates and the Node.js package cannot download anything. An application would
 otherwise contact a server without the consent that the command-line tool asks for. The Rust
@@ -95,7 +105,8 @@ with other programs.
 - The catalog is a reviewed source manifest, not a claim that all LibreOffice
   dictionaries share one license.
 - Each install is an explicit action and needs a caller-supplied cache location. It only
-  uses the network if a file is not in the cache. Checking text always works offline.
+  uses the network to fetch missing files or to replace different files on request.
+  Checking text always works offline.
 - Old archives stay on the server, so its storage only grows. All archives of the first
   catalog together have 33 MB, and the source files 19 MB.
 - We can only offer source files that we find. The catalog therefore has no Swedish
