@@ -246,7 +246,7 @@ fn release_archive(source: CatalogDictionary, url: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Preserves ferrolex-words release archives and packs LibreOffice files in a locale directory.
+/// Preserves ferrolex-words release archives and packs `LibreOffice` files in a locale directory.
 fn pack(source: CatalogDictionary, directory: &Path) -> Result<Vec<u8>> {
     if let Some(url) = source.upstream_archive_url() {
         return release_archive(source, &url);
