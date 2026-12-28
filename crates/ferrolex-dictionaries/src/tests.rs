@@ -36,11 +36,11 @@ fn is_sha256(text: &str) -> bool {
 
 #[test]
 fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
-    assert_eq!(LIBREOFFICE_CATALOG.len(), 23);
+    assert_eq!(LIBREOFFICE_CATALOG.len(), 24);
     for locale in [
         "en_US", "de_DE", "hu_HU", "es_ES", "fr_FR", "it_IT", "pt_BR", "pt_PT", "nl_NL", "pl_PL",
-        "ru_RU", "tr_TR", "ar", "uk_UA", "id_ID", "hi_IN", "bn_BD", "cs_CZ", "el_GR", "fa_IR",
-        "ko_KR", "ro_RO", "vi_VN",
+        "ru_RU", "tr_TR", "ar", "uk_UA", "id_ID", "hi_IN", "bn_BD", "cs_CZ", "da_DK", "el_GR",
+        "fa_IR", "ko_KR", "ro_RO", "vi_VN",
     ] {
         let dictionary = find_locale(locale).expect("catalog contains requested locale");
         assert_eq!(dictionary.revision(), LIBREOFFICE_REVISION);

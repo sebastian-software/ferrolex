@@ -409,6 +409,18 @@ pub const LIBREOFFICE_CATALOG: &[LibreOfficeDictionary] = &[
         sources: &[],
     },
     LibreOfficeDictionary {
+        locale: "da_DK",
+        aff_path: "da_DK/da_DK.aff",
+        dic_path: "da_DK/da_DK.dic",
+        license_notice_path: "da_DK/README_da_DK.txt",
+        license_spdx_expression: "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1",
+        requires_tolerant_import: false,
+        aff_sha256: "ee4fe193d19b72aa64bc0d2b9bcdf44ee44f11d9b4e7dcf6da36fd0e91528561",
+        dic_sha256: "298aabeca362ee2c71836c5c7748d22080a460bd7193e6fbd2471f27a70d0fd3",
+        archive: archives::DA_DK,
+        sources: &[],
+    },
+    LibreOfficeDictionary {
         locale: "el_GR",
         aff_path: "el_GR/el_GR.aff",
         dic_path: "el_GR/el_GR.dic",

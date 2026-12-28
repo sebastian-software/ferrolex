@@ -68,6 +68,7 @@ ferrolex.
 | `hi_IN` | Hindi | [hi_IN.zip](https://assets.ferrolex.dev/dictionaries/hi_IN/7cfe70a328b77143/hi_IN.zip), 1.3&nbsp;MB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/hi_IN/COPYING) |
 | `bn_BD` | Bengali | [bn_BD.zip](https://assets.ferrolex.dev/dictionaries/bn_BD/b28638372bed1714/bn_BD.zip), 441&nbsp;KB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/bn_BD/COPYING) |
 | `cs_CZ` | Czech | [cs_CZ.zip](https://assets.ferrolex.dev/dictionaries/cs_CZ/005f2305d964d834/cs_CZ.zip), 1.0&nbsp;MB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/cs_CZ/README_cs.txt) |
+| `da_DK` | Danish | [da_DK.zip](https://assets.ferrolex.dev/dictionaries/da_DK/8c8d952711128b49/da_DK.zip), 938&nbsp;KB | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/da_DK/README_da_DK.txt) |
 | `el_GR` | Greek | [el_GR.zip](https://assets.ferrolex.dev/dictionaries/el_GR/98140511694725fb/el_GR.zip), 2.2&nbsp;MB | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/el_GR/README_el_GR.txt) |
 | `fa_IR` | Persian | [fa_IR.zip](https://assets.ferrolex.dev/dictionaries/fa_IR/0ce28b9bfd0022d9/fa_IR.zip), 373&nbsp;KB | `Apache-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/fa_IR/LICENSE) |
 | `ko_KR` | Korean | [ko_KR.zip](https://assets.ferrolex.dev/dictionaries/ko_KR/9e5b78585e9fd2e8/ko_KR.zip), 868&nbsp;KB | `GPL-3.0-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ko_KR/README_ko_KR.txt) |
@@ -105,8 +106,6 @@ Chinese, Japanese, and Swedish. These languages are missing:
   source dictionary and build script. Its [copyright notes](https://github.com/yeager/hunspell-sv/blob/be3019cda05ae52822f6554e6e368cfb09979147/debian/copyright)
   leave the terms for some contributions unresolved. We still need to verify
   redistribution rights, including those for the SAOL 15 additions.
-- Danish: checking works, but three of four searches for suggestions reach the time limit
-  before they find anything.
 - Telugu: the dictionary rejects more than half of the words in correct texts.
 - Finnish and Urdu: the collection has no dictionaries for them.
 
