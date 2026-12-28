@@ -120,7 +120,7 @@ async function verifyExplain(page) {
   await words.getByRole("button", { name: "paris", exact: true }).click();
   await section.getByText("Not accepted", { exact: true }).waitFor();
   await words.getByRole("button", { name: "Wörterbuch", exact: true }).click();
-  await section.getByText("de_DE_frami.dic", { exact: false }).waitFor();
+  await section.getByText("de_DE.dic", { exact: false }).waitFor();
   await section.getByText("Wörter + buch", { exact: true }).waitFor();
 }
 /** The visible workbench panel of a tab, after a click on it. */

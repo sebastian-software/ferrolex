@@ -85,8 +85,8 @@ there:
 
 | Source | Misspellings | First | Among the first three | Anywhere |
 | --- | ---: | ---: | ---: | ---: |
-| English dictionary | 50 | 44 | 48 | 49 |
-| German dictionary | 50 | 40 | 45 | 48 |
+| English dictionary | 50 | 43 | 48 | 49 |
+| German dictionary | 50 | 39 | 44 | 48 |
 | English word list | 50 | 41 | 48 | 50 |
 
 The dictionaries are `en_US` and `de_DE` from the [catalog](dictionary-fetching.md). The

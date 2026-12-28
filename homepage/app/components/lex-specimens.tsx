@@ -141,9 +141,9 @@ export function ExplainSpecimen() {
         rightBody={<Derivation entry={entry} />}
         caption={
           <>
-            Real output with the LibreOffice dictionaries at upstream commit {catalogRevision}. Use{" "}
-            <code>explain()</code> to understand a single answer. For the words of a document,{" "}
-            <code>contains()</code> is faster.
+            Real output with ferrolex-words {catalogRevision}. Use <code>explain()</code> to
+            understand a single answer. For the words of a document, <code>contains()</code> is
+            faster.
           </>
         }
       />

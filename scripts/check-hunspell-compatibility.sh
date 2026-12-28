@@ -29,7 +29,7 @@ FERROLEX_HUNSPELL_SUITE="$directory/suite/tests" \
   FERROLEX_LUCENE_PARITY="$directory/results" \
   cargo test --release -p ferrolex-hunspell --lib -- --include-ignored --nocapture
 
-if [[ -e "$directory/dictionaries/en_US.dic" && -e "$directory/dictionaries/de_DE_frami.dic" ]]; then
+if [[ -e "$directory/dictionaries/en_US.dic" && -e "$directory/dictionaries/de_DE.dic" ]]; then
   FERROLEX_DICTIONARIES="$directory/dictionaries" \
     cargo test --release --test suggestion_quality -- --ignored --nocapture
 fi

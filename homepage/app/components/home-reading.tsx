@@ -31,9 +31,9 @@ export function Explainer() {
             change.
           </p>
           <p>
-            The LibreOffice English dictionary stores {english.entries.toLocaleString("en-US")}{" "}
-            words and reaches many more through its rules. Pick a word to see how Ferrolex found it,
-            or why it did not.
+            The US English dictionary stores {english.entries.toLocaleString("en-US")} words and
+            reaches many more through its rules. Pick a word to see how Ferrolex found it, or why it
+            did not.
           </p>
         </>
       }

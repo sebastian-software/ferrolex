@@ -75,8 +75,8 @@ export const agreement = (entry: { words: number; different: number }) =>
 export const CLOSE = 99.9;
 export const closeCount = comparison.filter((entry) => agreement(entry) >= CLOSE).length;
 
-/** The upstream LibreOffice commit every catalog source is pinned to. */
-export const catalogRevision = samples.catalog.revision.slice(0, 7);
+/** The ferrolex-words release used for these examples. */
+export const catalogRevision = samples.catalog.revision;
 
 const member = family.find((entry) => entry.name === "ferrolex");
 if (!member) throw new Error("Ferrolex is missing from the family registry.");

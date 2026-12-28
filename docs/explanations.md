@@ -39,7 +39,7 @@ found.
 ## Command line
 
 ```console
-$ ferrolex explain --hunspell de_DE_frami.aff Haustürschlüssel
+$ ferrolex explain --hunspell de_DE.aff Haustürschlüssel
 ```
 
 The command prints the status and then the parts of the word or the reason. It succeeds

@@ -19,8 +19,8 @@ pub const MAX_FILE_BYTES: u64 = 64 << 20;
 
 /// A directory with dictionaries of the catalog.
 ///
-/// Every dictionary has a directory with the name of its locale in there. The archives of
-/// ferrolex have the same structure, so people can also unpack them into the cache. The
+/// Every dictionary has a directory with the name of its locale in there. Unpack flat
+/// archives into that directory and archives with a locale folder into the cache root. The
 /// directories of the locales and the files must not be links.
 ///
 /// Only you and programs that you trust should be able to write to the directory. The cache

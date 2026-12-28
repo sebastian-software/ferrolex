@@ -7,7 +7,7 @@
 //! fetch <directory> [<locale>...] downloads the original files, for tests and comparisons
 //! build <directory> [<file>...]   packs dictionaries, downloads the archives with their
 //!                                 sources, and compares both with the catalog
-//! update <directory>              packs all dictionaries and writes src/archives.rs
+//! update <directory>              packs LibreOffice dictionaries and writes src/archives.rs
 //! ```
 //!
 //! The same files always give the same archive, as long as the compression library in
@@ -42,10 +42,6 @@ const SPDX_REVISION: &str = "31ba1a50e5397e00a304dbadc76531740e89ee48";
 
 /// Files next to the license notice that name authors, terms, or the origin.
 const MORE_NOTICES: &[(&str, &[&str])] = &[
-    ("en_US", &["en/README_en_US.txt"]),
-    ("de_DE", &["de/README_extension_owner.txt"]),
-    ("es_ES", &["es/README_hunspell_es.txt"]),
-    ("pt_BR", &["pt_BR/README_en.txt"]),
     ("pt_PT", &["pt_PT/README_pt_PT.txt"]),
     ("tr_TR", &["tr_TR/README.txt"]),
     ("ar", &["ar/AUTHORS.txt", "ar/README_ar.txt"]),
@@ -58,9 +54,6 @@ const MORE_NOTICES: &[(&str, &[&str])] = &[
 
 /// Projects that maintain a dictionary, or the one it is based on, outside of the collection.
 const PROJECTS: &[(&str, &str)] = &[
-    ("en_US", "http://wordlist.aspell.net/"),
-    ("de_DE", "https://www.j3e.de/ispell/igerman98/"),
-    ("nl_NL", "https://github.com/OpenTaal/opentaal-hunspell"),
     ("uk_UA", "https://github.com/brown-uk/dict_uk"),
     ("hi_IN", "https://github.com/Shreeshrii/hindi-hunspell"),
     ("fa_IR", "https://github.com/b00f/lilak"),
@@ -111,8 +104,34 @@ fn fetch(source: CatalogDictionary, directory: &Path) -> Result<InstalledDiction
     if let Some(installed) = cache.find(source)? {
         return Ok(installed);
     }
-    let aff = download(&source.aff_url())?;
-    let dic = download(&source.dic_url())?;
+    if let Some(url) = source.upstream_archive_url() {
+        let bytes = release_archive(source, &url)?;
+        let archive = rawzip::ZipArchive::from_slice(&bytes)?;
+        let mut entries = archive.entries();
+        let mut aff = None;
+        let mut dic = None;
+        while let Some(entry) = entries.next_entry()? {
+            let path = entry.file_path();
+            let slot = if path.as_ref() == source.aff_file_name().as_bytes() {
+                &mut aff
+            } else if path.as_ref() == source.dic_file_name().as_bytes() {
+                &mut dic
+            } else {
+                continue;
+            };
+            if entry.compression_method() != CompressionMethod::STORE || slot.is_some() {
+                return Err("expected one stored entry per file".into());
+            }
+            *slot = Some(archive.get_entry(entry.wayfinder())?.data());
+        }
+        return Ok(cache.store(
+            source,
+            aff.ok_or("missing affix")?,
+            dic.ok_or("missing dictionary")?,
+        )?);
+    }
+    let aff = download(&source.aff_url().ok_or("missing affix URL")?)?;
+    let dic = download(&source.dic_url().ok_or("missing dictionary URL")?)?;
     Ok(cache.store(source, &aff, &dic)?)
 }
 
@@ -192,6 +211,7 @@ fn build(directory: &Path, names: &[&str]) -> Result<()> {
 fn update(directory: &Path) -> Result<()> {
     let mut entries = String::new();
     let mut sources = CATALOG.to_vec();
+    sources.retain(|source| !source.is_ferrolex_words());
     sources.sort_by_key(|source| source.locale());
     for source in sources {
         let archive = pack(source, directory)?;
@@ -217,9 +237,20 @@ fn update(directory: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Packs a dictionary. All files are in a folder with the name of the locale. Unpacked into
-/// a cache, they are where `DictionaryCache` looks for them.
+fn release_archive(source: CatalogDictionary, url: &str) -> Result<Vec<u8>> {
+    let bytes = download(url)?;
+    let expected = source.archive();
+    if bytes.len() as u64 != expected.bytes() || hex_digest(&bytes) != expected.sha256() {
+        return Err(format!("release archive differs from the catalog: {url}").into());
+    }
+    Ok(bytes)
+}
+
+/// Preserves ferrolex-words release archives and packs LibreOffice files in a locale directory.
 fn pack(source: CatalogDictionary, directory: &Path) -> Result<Vec<u8>> {
+    if let Some(url) = source.upstream_archive_url() {
+        return release_archive(source, &url);
+    }
     let locale = source.locale();
     let installed = fetch(source, &directory.join("files"))?;
 
@@ -279,8 +310,8 @@ fn readme(source: CatalogDictionary) -> String {
          dictionary collection of LibreOffice:\n\n  {}\n  {}\n\n",
         source.aff_file_name(),
         source.dic_file_name(),
-        source.aff_url(),
-        source.dic_url(),
+        source.aff_url().expect("LibreOffice affix"),
+        source.dic_url().expect("LibreOffice dictionary"),
     );
     if let Some(project) = values(PROJECTS, locale) {
         text += "They are based on this project:\n\n  ";
