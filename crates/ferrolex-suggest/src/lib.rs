@@ -103,7 +103,7 @@ impl<'dictionary> Suggester<'dictionary> {
         }
     }
 
-    /// Reranks up to ten suggestions before applying the requested result limit.
+    /// Reranks up to 10 (v1) or 24 (v2) suggestions before applying the requested result limit.
     /// The search time limit does not include reranking. See [`LearnedRanker::rerank`]
     /// for the frequency callback and length bounds.
     #[must_use]
@@ -114,8 +114,8 @@ impl<'dictionary> Suggester<'dictionary> {
         frequency: impl Fn(&str) -> u64,
     ) -> Suggestions {
         let mut search = *self;
-        if matches!(self.options.max_results, Some(1..=9)) {
-            search.options.max_results = Some(10);
+        if matches!(self.options.max_results, Some(n) if n > 0 && n < model.shortlist_len()) {
+            search.options.max_results = Some(model.shortlist_len());
         }
         let mut result = search.suggest(word);
         model.rerank(word, &mut result.words, frequency);
@@ -214,6 +214,20 @@ mod tests {
         let result = suggester.suggest_ranked("cot", &model, |w| if w == "cut" { 50 } else { 1 });
         assert_eq!(result.words, ["cut"]);
         assert_eq!(result.completeness, Completeness::TimeLimitReached);
+    }
+
+    #[test]
+    fn v2_looks_beyond_ten_even_when_requesting_one_result() {
+        let model = super::LearnedRanker::from_tsv(
+            "ferrolex-errors-v2\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0",
+        )
+        .expect("model");
+        let source = Hunspell(&[
+            "cat", "cut", "cop", "cog", "cob", "dot", "pot", "got", "hot", "lot", "not",
+        ]);
+        let result = Suggester::new(&source, at_most(1))
+            .suggest_ranked("cot", &model, |w| if w == "not" { 50 } else { 1 });
+        assert_eq!(result.words, ["not"]);
     }
 
     fn at_most(max_results: usize) -> SuggestOptions {

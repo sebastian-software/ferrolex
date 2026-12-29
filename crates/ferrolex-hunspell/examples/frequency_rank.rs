@@ -314,7 +314,12 @@ fn export_candidates(
     // Preserve cases with no suggestions, and keep the label out of selection.
     rank(typo, words, counts, Scoring::Ranked(locale), original_len);
     let mut row = format!("{locale}\t{typo}\t{target}");
-    for word in words.iter().take(10) {
+    let limit = if env::var_os("FERROLEX_WIDE_EXPORT").is_some() {
+        24
+    } else {
+        10
+    };
+    for word in words.iter().take(limit) {
         let key = word.replace('’', "'").to_lowercase();
         let count = counts.get(&key).copied().unwrap_or(1);
         let cost = error_model::cost(locale, typo, word);

@@ -25,6 +25,14 @@ class LearningTests(unittest.TestCase):
             lengths = [len(mutate("en_US", word, second)) for second in (False, True)]
             self.assertEqual(lengths.count(len(word)), 1)
 
+    def test_wide_exports_do_not_change_training(self):
+        words = [features("cet", "cat", i, 5, 8) for i in range(24)]
+        wide = Case("cet", "cat", 0, words)
+        for mode in (1, 2):
+            self.assertEqual(train([wide], mode),
+                             train([wide._replace(candidates=words[:10])], mode))
+            self.assertFalse(train([wide._replace(correct=10)], mode))
+
     def test_alignment_direction(self):
         for word, typo, change in [
             ("hat", "ht", ("omit", "a", "")),

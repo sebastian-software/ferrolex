@@ -85,12 +85,14 @@ def read(path):
 
 def scores(case, weights, mode):
     return [sum(weights.get(k, 0) * v for k, v in pair[mode].items())
-            for pair in case.candidates]
+            for pair in case.candidates[:24 if mode == 2 else 10]]
 
 
 def train(cases, mode):
     # Maximize the conditional probability of the target within each list.
-    usable = [c for c in cases if c.correct >= 0 and len(c.candidates) > 1]
+    # Wider evaluation exports must reproduce the published ten-word training lists.
+    usable = [c._replace(candidates=c.candidates[:10]) for c in cases
+              if 0 <= c.correct < 10 and len(c.candidates) > 1]
     weights = defaultdict(float)
     squares = defaultdict(float)
     rng = Random(359)
@@ -214,7 +216,8 @@ def main():
                 locale, _, _, *items = line.rstrip("\n").split("\t")
                 values = next(reference[locale])
                 words = items[::3]
-                order = sorted(range(len(words)), key=values.__getitem__, reverse=True)
+                order = sorted(range(len(values)), key=values.__getitem__, reverse=True)
+                order.extend(range(len(values), len(words)))
                 print(*(words[i] for i in order), sep="\t", file=out)
 
 
