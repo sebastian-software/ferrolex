@@ -153,6 +153,49 @@ FERROLEX_LUCENE_ORDER=1 reference/measure.sh target/compatibility/results/catalo
 - **Node.js**: a call of `check` takes about half a microsecond for English words, so
   there is no need to pass several words at once.
 
+## Loading dictionaries with ranking data
+
+These measurements include the frequency table, error model and expanded
+search indexes from [the three ranking bundles](suggestions.md#dictionary-bundles-with-learned-ranking).
+The earlier Lucene comparison uses plain dictionaries. The table compares
+commit `ad0237f` with compact indexes on the same Mac. Each value is the
+median of five fresh release processes. Peak RSS covers the whole process,
+including input buffers. Timing starts after reading the affix and dictionary
+bytes and includes reading both ranking files.
+
+| Locale | Load (ms) | Peak RSS at load (MiB) | Load through first result (ms) | Peak RSS through first result (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| en_US | 52.4 → 38.4 | 22.2 → 18.4 | 63.3 → 50.2 | 25.1 → 24.3 |
+| de_DE | 292.2 → 195.1 | 76.9 → 65.5 | 342.5 → 249.8 | 101.8 → 89.1 |
+| de_AT | 288.8 → 195.2 | 77.2 → 63.7 | 349.2 → 253.7 | 100.5 → 91.2 |
+
+The loader borrows frequency keys from one buffer and builds the affix
+index alongside the root index for dictionaries of at least 256 KiB when
+it can start a worker. Prefix IDs use three bytes. Multi-edit search scans
+contiguous masks before looking up text by ID. The indexes are ready when
+loading returns. The first suggestion still initializes the Hunspell caches.
+The first query alone took 11.8 → 11.8 ms for English and 56.6 → 55.8 ms
+and 57.2 → 59.9 ms for the two German locales. One query per process
+does not measure steady-state throughput.
+
+Build the example and run it with each unpacked bundle. On macOS,
+`/usr/bin/time -l` reports peak RSS in bytes. The example prints import
+and first-query times separately in microseconds. Omit the query to measure
+loading only. Use `advertisment` for English and `Vorschalg` for German.
+
+```sh
+cargo build --release -p ferrolex-hunspell --example measure_bundle
+bin=target/release/examples/measure_bundle
+aff=target/bundles/de_DE/de_DE.aff
+/usr/bin/time -l "$bin" "$aff"
+/usr/bin/time -l "$bin" "$aff" Vorschalg
+"$bin" "$aff" tests/data/misspellings-blind.tsv > target/de_DE.order
+```
+
+With a TSV argument the example prints complete ordered lists without a
+timeout. Using the same driver for both revisions, the outputs matched byte
+for byte for 1,080 synthetic errors and 4,096 observed errors.
+
 ## Experimental search
 
 ### Original index

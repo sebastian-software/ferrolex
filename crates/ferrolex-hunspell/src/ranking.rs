@@ -12,18 +12,18 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-type Counts = HashMap<String, u64>;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 struct Data {
     locale: String,
     aff: String,
     dic: String,
-    counts: Counts,
+    frequencies: String,
     model: LearnedRanker,
 }
 
 struct Indexes<'a> {
+    counts: HashMap<&'a str, u64>,
     roots: search::Index<'a>,
     forms: affix::Affixes<'a>,
     multiple: multi::Multi<'a>,
@@ -109,32 +109,52 @@ impl Ranking {
         {
             return Err("wrong language".into());
         }
-        let mut counts = Counts::new();
-        for row in lines.filter(|s| !s.starts_with('#')) {
-            let (word, n) = row.split_once('\t').ok_or("missing count")?;
-            let count = n.parse()?;
-            if count < 2 || word.is_empty() || counts.insert(word.to_owned(), count).is_some() {
-                return Err("invalid frequency".into());
-            }
-        }
-        if counts.is_empty() {
-            return Err("empty frequency table".into());
-        }
         let data = Data {
             locale: locale.to_owned(),
             aff: std::str::from_utf8(aff)?.to_owned(),
             dic: std::str::from_utf8(dic)?.to_owned(),
-            counts,
+            frequencies: freq.to_owned(),
             model: LearnedRanker::from_tsv(weights).ok_or("invalid weights")?,
         };
         Self::try_new(data, |data| {
-            let roots = search::Index::new(&data.aff, &data.dic)?;
-            let forms = affix::Affixes::new(&data.aff, &data.dic)?;
-            let multiple = multi::Multi::new(&roots, &data.counts);
-            Ok(Indexes {
-                roots,
-                forms,
-                multiple,
+            // The affix index and root list share only immutable inputs.
+            // Fall back to the caller thread when workers are unavailable.
+            std::thread::scope(|scope| {
+                let build_forms =
+                    || affix::Affixes::new(&data.aff, &data.dic).map_err(|e| e.to_string());
+                let worker = if data.dic.len() >= 256 * 1024 {
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, build_forms)
+                        .ok()
+                } else {
+                    None
+                };
+                let mut counts =
+                    HashMap::with_capacity(data.frequencies.lines().count().min(100_000));
+                for row in data.frequencies.lines().filter(|s| !s.starts_with('#')) {
+                    let (word, n) = row.split_once('\t').ok_or("missing count")?;
+                    let count = n.parse()?;
+                    if count < 2 || word.is_empty() || counts.insert(word, count).is_some() {
+                        return Err("invalid frequency".into());
+                    }
+                }
+                if counts.is_empty() {
+                    return Err("empty frequency table".into());
+                }
+                let roots = search::Index::new(&data.aff, &data.dic)?;
+                let multiple = multi::Multi::new(&roots, counts.keys().copied());
+                let forms = match worker {
+                    Some(handle) => handle
+                        .join()
+                        .unwrap_or_else(|e| std::panic::resume_unwind(e))?,
+                    None => build_forms()?,
+                };
+                Ok(Indexes {
+                    counts,
+                    roots,
+                    forms,
+                    multiple,
+                })
             })
         })
     }
@@ -185,7 +205,7 @@ impl Ranking {
             .enumerate()
             .map(|(position, word)| {
                 let key = word.replace('’', "'").to_lowercase();
-                let count = data.counts.get(&key);
+                let count = indexes.counts.get(key.as_str());
                 let order = if position < original { position } else { 2 };
                 let score = error_model::cost(&data.locale, typo, &word)
                     + common::prior(typo, &word, order, count.is_some())
@@ -197,7 +217,7 @@ impl Ranking {
         scored.sort_by_key(|pair| pair.0);
         words.extend(scored.into_iter().map(|(_, word)| word));
         data.model.rerank(typo, words, |key| {
-            data.counts.get(key).copied().unwrap_or(1)
+            indexes.counts.get(key).copied().unwrap_or(1)
         });
         !expired()
     }
@@ -227,6 +247,24 @@ mod tests {
         let compatible = ranked.with_extended_suggestions(false);
         assert!(!compatible.has_ranking());
         assert_eq!(compatible.suggest("cet"), plain.suggest("cet"));
+    }
+
+    #[test]
+    fn large_bundle_uses_the_same_ranking_and_rejects_duplicate_counts() {
+        let dic = format!("3\ncat\ncut\ncot/!\n{}", "\n".repeat(256 * 1024));
+        let load = |freq| {
+            import(AFF, dic.as_bytes()).expect("fixture").with_ranking(
+                "en_US",
+                AFF,
+                dic.as_bytes(),
+                freq,
+                MODEL,
+            )
+        };
+        let dictionary = load(FREQ);
+        assert!(dictionary.has_ranking());
+        assert_eq!(dictionary.suggest_within("cet", None).words, ["cut", "cat"]);
+        assert!(!load(&format!("{FREQ}cut\t4\n")).has_ranking());
     }
 
     #[test]
