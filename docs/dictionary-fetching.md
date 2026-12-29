@@ -45,6 +45,8 @@ unzip pl_PL.zip -d .ferrolex-dictionaries/pl_PL
 ferrolex check --hunspell .ferrolex-dictionaries/pl_PL/pl_PL.aff słowami
 ```
 
+Lithuanian uses `lt_LT/lt.aff` and `lt_LT/lt.dic`, the file names from LibreOffice.
+
 Each archive includes the dictionary, the authors' notices, and license information.
 The files also work with Hunspell and other programs that read this format.
 
@@ -95,6 +97,11 @@ When updating from LibreOffice, change paths ending in `de_DE_frami.aff` or
 | `nn_NO` | Norwegian Nynorsk | [nn_NO.zip](https://assets.ferrolex.dev/dictionaries/nn_NO/edcd92b17fe0bd65/nn_NO.zip), 6.5&nbsp;MB | `GPL-2.0-only AND CC-BY-4.0 AND LicenseRef-CLARIN-PUB-BY` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/nn_NO) |
 | `sk_SK` | Slovak | [sk_SK.zip](https://assets.ferrolex.dev/dictionaries/sk_SK/7999f695166a269a/sk_SK.zip), 3.7&nbsp;MB | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/sk_SK) |
 | `sv_SE` | Swedish | [sv_SE.zip](https://assets.ferrolex.dev/dictionaries/sv_SE/7616276643090c0b/sv_SE.zip), 11.5&nbsp;MB | `CC-BY-4.0` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/sv_SE) |
+| `bg_BG` | Bulgarian | [bg_BG.zip](https://assets.ferrolex.dev/dictionaries/bg_BG/990d4e272852cca7/bg_BG.zip), 311&nbsp;KB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/bg_BG/COPYING) |
+| `hr_HR` | Croatian | [hr_HR.zip](https://assets.ferrolex.dev/dictionaries/hr_HR/0dc108ffc0e2503a/hr_HR.zip), 249&nbsp;KB | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/hr_HR/README_hr_HR.txt) |
+| `lt_LT` | Lithuanian | [lt_LT.zip](https://assets.ferrolex.dev/dictionaries/lt_LT/5cd2869ba3a774ba/lt_LT.zip), 331&nbsp;KB | `BSD-3-Clause` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/lt_LT/COPYING) |
+| `lv_LV` | Latvian | [lv_LV.zip](https://assets.ferrolex.dev/dictionaries/lv_LV/cfc0cf5d2df0d3ea/lv_LV.zip), 374&nbsp;KB | `LGPL-2.1-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/lv_LV/README_lv_LV.txt) |
+| `sl_SI` | Slovenian | [sl_SI.zip](https://assets.ferrolex.dev/dictionaries/sl_SI/83bba5c1aa655ae0/sl_SI.zip), 1.2&nbsp;MB | `LGPL-2.1-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/sl_SI/README_sl_SI.txt) |
 
 ### Source files
 

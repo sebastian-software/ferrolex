@@ -36,12 +36,12 @@ fn is_sha256(text: &str) -> bool {
 
 #[test]
 fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
-    assert_eq!(CATALOG.len(), 32);
+    assert_eq!(CATALOG.len(), 37);
     for locale in [
         "de_AT", "de_CH", "en_GB", "en_US", "de_DE", "hu_HU", "es_ES", "fr_FR", "it_IT", "pt_BR",
         "pt_PT", "nl_NL", "pl_PL", "ru_RU", "tr_TR", "ar", "uk_UA", "id_ID", "hi_IN", "bn_BD",
         "cs_CZ", "da_DK", "el_GR", "fa_IR", "ko_KR", "ro_RO", "vi_VN", "lb_LU", "nb_NO", "nn_NO",
-        "sk_SK", "sv_SE",
+        "sk_SK", "sv_SE", "bg_BG", "hr_HR", "lt_LT", "lv_LV", "sl_SI",
     ] {
         let dictionary = find_locale(locale).expect("catalog contains requested locale");
         if let Some(url) = dictionary.upstream_archive_url() {
@@ -100,6 +100,9 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
         ]
     );
 
+    let lithuanian = find_locale("lt_LT").expect("Lithuanian exists");
+    assert_eq!(lithuanian.aff_file_name(), "lt.aff");
+    assert_eq!(lithuanian.dic_file_name(), "lt.dic");
     let german = find_locale("de_DE").expect("German exists");
 
     assert_eq!(german.aff_file_name(), "de_DE.aff");
@@ -157,6 +160,11 @@ fn catalog_exposes_reviewed_spdx_expressions_for_each_locale() {
         ("fa_IR", "Apache-2.0"),
         ("ko_KR", "GPL-3.0-or-later"),
         ("ro_RO", "GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1"),
+        ("bg_BG", "GPL-2.0-only"),
+        ("hr_HR", "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1"),
+        ("lt_LT", "BSD-3-Clause"),
+        ("lv_LV", "LGPL-2.1-or-later"),
+        ("sl_SI", "LGPL-2.1-only"),
         ("vi_VN", "GPL-2.0-only"),
     ] {
         assert_eq!(
