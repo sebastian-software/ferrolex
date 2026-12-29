@@ -434,5 +434,11 @@ fn ranking_files_follow_cache_conflict_policy() {
     ));
     assert_eq!(fs::read(&path).unwrap(), b"model");
     store(b"new", true).unwrap();
+    let v2 = b"ferrolex-errors-v2\ten";
+    store(v2, false).unwrap();
+    assert_eq!(
+        fs::read(path.with_file_name("en.errors-v2.tsv")).unwrap(),
+        v2
+    );
     assert_eq!(fs::read(path).unwrap(), b"new");
 }

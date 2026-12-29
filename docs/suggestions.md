@@ -28,6 +28,9 @@ affix file has both language tables beside it. Keep the credits in
 | en_US | en.freq.tsv | en.errors.tsv |
 | de_DE, de_AT | de.freq.tsv | de.errors.tsv |
 
+Newer bundles also include `en.errors-v2.tsv` or `de.errors-v2.tsv`.
+Readers prefer these when present and use the original table otherwise.
+
 An import from bytes has no file location. In Rust, use the same bytes
 to attach the bundle, or pass both tables directly to `with_ranking`.
 
@@ -520,6 +523,54 @@ python3 scripts/learn_errors.py target/observed.tsv.candidates --test target/mis
 python3 scripts/test_learn_errors.py
 ```
 
+### Version 2 ranking
+
+The second model adds three signals to the original ten. It counts matching
+characters at the beginning and end of the lowercased words, dividing each
+count by the input length. It also counts aligned substitutions between
+vowels (`aeiouyäöü`). The trainer fits these features with AdaGrad and
+averages the resulting coefficients with the original model, using zero
+for missing features. This keeps inference to one alignment per candidate.
+
+Training on learner essays alone improved the observed results but lost
+32 first choices on synthetic typing mistakes. We added up to two generated
+errors per observed target, pairing a length-changing edit with a swap or
+substitution. The generator excludes the existing evaluation vocabulary.
+After dictionary checks, 5,036 generated lists remained. Within each fold,
+only generated rows whose correction appears in training can contribute.
+All measurements below use the original candidate lists, without a timeout.
+
+| Sample | Cases | First v1 | First v2 | Top three v1 | Top three v2 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TOEFL-Spell | 2,927 | 2,463 | 2,480 | 2,710 | 2,715 |
+| MERLIN | 1,169 | 776 | 786 | 920 | 922 |
+| Synthetic en_US | 360 | 335 | 336 | 354 | 354 |
+| Synthetic de_DE | 360 | 321 | 321 | 344 | 344 |
+| Synthetic de_AT | 360 | 319 | 320 | 342 | 345 |
+
+We used grouped five-fold cross-validation for observed errors and trained
+on all observed targets for synthetic evaluation. Both sets informed model
+selection. Treat these as development results. On the separate 150-case
+sample, first choices rose from 142 to 144.
+
+After exporting observed and synthetic lists above, run these commands
+from the repository root with the same v0.2.0 dictionary files used in
+the original experiment. Keep the generated data local with its credits.
+
+```sh
+python3 scripts/augment_errors.py target/observed.tsv > target/augmented.tsv
+FERROLEX_AUGMENT=1 FERROLEX_EXPORT_CANDIDATES=1 cargo run --release \
+  -p ferrolex-hunspell --example frequency_rank -- target/dictionaries \
+  ../ferrolex-words/frequencies target/augmented.tsv > target/augmented.candidates
+python3 scripts/learn_errors.py target/observed.tsv.candidates --augment target/augmented.candidates
+python3 scripts/learn_errors.py target/observed.tsv.candidates --augment target/augmented.candidates \
+  --version 2 --test target/misspellings-blind.tsv.candidates \
+  --export target/models-v2 --reference target/python-v2.order
+cargo run --release -p ferrolex-suggest --example replay -- \
+  target/models-v2 target/misspellings-blind.tsv.candidates > target/rust-v2.order
+cmp target/python-v2.order target/rust-v2.order
+```
+
 ### Using the learned model in Rust
 
 Load a model once and supply a lookup into the matching language frequency
@@ -544,7 +595,9 @@ Pass the model text to `LearnedRanker::from_tsv`. The first line holds
 has ten weights for rank, frequency, distance, initial and final mismatches,
 unknown frequency, swap, replacement, omission and insertion. Subsequent
 rows hold the intended letters, typed letters and weight, separated by tabs.
-An empty field represents an insertion or omission.
+An empty field represents an insertion or omission. The `ferrolex-errors-v2`
+header requires three more weights on the second line for prefix fraction,
+suffix fraction and vowel substitutions, in that order.
 
 `suggest_ranked` considers up to ten candidates before applying the caller's
 result limit. To reorder an existing list, call `model.rerank` directly.

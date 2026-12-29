@@ -17,7 +17,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err("unknown locale".into()),
         };
         if let std::collections::hash_map::Entry::Vacant(slot) = models.entry(language) {
-            let path = Path::new(directory).join(format!("{language}.errors.tsv"));
+            let path = Path::new(directory).join(format!("{language}.errors-v2.tsv"));
+            let path = if path.exists() {
+                path
+            } else {
+                Path::new(directory).join(format!("{language}.errors.tsv"))
+            };
             slot.insert(
                 LearnedRanker::from_tsv(&fs::read_to_string(path)?).ok_or("invalid model")?,
             );

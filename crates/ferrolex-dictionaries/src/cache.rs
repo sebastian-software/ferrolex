@@ -171,10 +171,15 @@ impl InstalledDictionary {
             Some("en_US") => "en",
             _ => return Ok(()),
         };
+        let model = if weights.starts_with(b"ferrolex-errors-v2\t") {
+            "errors-v2"
+        } else {
+            "errors"
+        };
         for (name, data) in [
             ("RANKING.md".to_string(), notice),
             (format!("{code}.freq.tsv"), frequencies),
-            (format!("{code}.errors.tsv"), weights),
+            (format!("{code}.{model}.tsv"), weights),
         ] {
             let path = self.aff_path.with_file_name(name);
             let digest = hex_sha256(data);
