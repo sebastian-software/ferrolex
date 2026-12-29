@@ -122,6 +122,7 @@ impl Suggestions {
         if self.list.len() < 2 {
             return Ok(());
         }
+        let title = WordCase::of(typo) == WordCase::Title;
         let mut scores = Vec::with_capacity(self.len());
         for suggestion in &self.list {
             let word = &suggestion.raw;
@@ -130,7 +131,8 @@ impl Suggestions {
                 && speller.check_simple_word(word, None)?.is_none()
                 && speller.check_compounds(word, None)?;
             let close = self.replacements.contains(word) || small_edit(typo, word);
-            scores.push((compound, !close));
+            let changed_case = title && WordCase::of(word) == WordCase::Lower;
+            scores.push((compound || changed_case, !close));
         }
         let mut ranked: Vec<_> = scores.into_iter().zip(self.list.drain(..)).collect();
         ranked.sort_by_key(|(score, _)| *score);

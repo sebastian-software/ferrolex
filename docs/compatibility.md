@@ -95,7 +95,8 @@ languages.
 - With `HunspellDictionary::with_extended_suggestions(true)`, the search continues
   after a successful `REP` replacement. The default comparison uses Lucene's order.
 - Extended suggestions put candidates accepted only as compounds last. A word with
-  its own entry or a valid affix derivation keeps its place among standalone words.
+  its own entry or a valid affix derivation counts as standalone. For title-case
+  input, lowercase candidates share the lower priority of compound-only words.
 
 - Within each group, extended suggestions favor adjacent swaps and doubled-letter
   errors alongside `REP` and `MAP` matches in the original case.
