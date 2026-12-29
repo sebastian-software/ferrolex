@@ -182,10 +182,52 @@ These are synthetic errors without sentence context. For example, both
 plural counts here. The small differences do not establish which engine
 works best on real text.
 
+### Blind evaluation of frequency ranking
+
+We froze 1,080 additional synthetic pairs before scoring. Each locale has 60 cases
+each of deletion, insertion of a keyboard neighbor, keyboard substitution,
+adjacent swap, repeated letter and deletion combined with a swap. We checked
+spelling eligibility with both engines. The distribution is deliberately balanced
+across error types and does not estimate their frequency in real writing.
+
+| Source | Misspellings | First | Among the first three | Anywhere |
+| --- | ---: | ---: | ---: | ---: |
+| Blind ferrolex en_US | 360 | 266 | 308 | 322 |
+| Blind frequency experiment en_US | 360 | 295 | 314 | 322 |
+| Blind Hunspell en_US | 360 | 279 | 307 | 317 |
+| Blind Lucene mode en_US | 360 | 261 | 303 | 316 |
+| Blind ferrolex de_DE | 360 | 252 | 291 | 308 |
+| Blind frequency experiment de_DE | 360 | 277 | 303 | 308 |
+| Blind Hunspell de_DE | 360 | 271 | 302 | 306 |
+| Blind Lucene mode de_DE | 360 | 244 | 288 | 303 |
+| Blind ferrolex de_AT | 360 | 264 | 294 | 315 |
+| Blind frequency experiment de_AT | 360 | 288 | 306 | 315 |
+| Blind Hunspell de_AT | 360 | 278 | 292 | 304 |
+| Blind Lucene mode de_AT | 360 | 256 | 296 | 311 |
+
+The offline example combines the original position, edit distance with adjacent
+swaps and capped log frequency. It only reorders existing suggestions. The shipped
+ranking stays unchanged. On the blind set the experiment gained 84 first-place
+hits and lost six. Of the 135 missing targets, 134 involved two edits.
+Even perfect ordering could only reach 945/1,080 on this sample.
+On the 900 single edits, the first-place score rose from 739 to 815 and
+the top-three score from 848 to 877. To reproduce this subset, pass the
+first 300 non-comment rows of each locale to the example.
+
+Use the standalone tables from [ferrolex-words](https://github.com/sebastian-software/ferrolex-words/pull/26)
+at revision `2435484`. German and Austrian German share a table.
+
+```sh
+cargo run --release -p ferrolex-hunspell --example frequency_rank -- \
+  target/dictionaries ../ferrolex-words/frequencies tests/data/misspellings-blind.tsv
+```
+
+Use only the original 136 cases and the former holdout of 100 cases for development.
+The earlier independent sample and the blind sample are reserved for evaluation.
+
 ### Reproducing the measurements
 
-The original pairs are in `tests/data/misspellings.tsv` and the separate sample
-is in `tests/data/misspellings-holdout.tsv`. New ones have to be your own; do not
+The samples are in `tests/data/misspellings*.tsv`. New ones have to be your own; do not
 copy them from other collections. The Rust test checks the ferrolex and word list rows and prints
 the correct rows and every misspelling whose intended word is not first:
 
