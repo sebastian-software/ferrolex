@@ -46,14 +46,26 @@ def main():
     parser.add_argument("merlin", type=Path)
     parser.add_argument("observed", type=Path)
     parser.add_argument("augmented", type=Path)
+    parser.add_argument("--pairs", type=Path, help="German Tatoeba pairs matching the candidate frequencies")
     args = parser.parse_args()
     cases = read(args.observed)["de_DE"]
     extra = read(args.augmented)["de_DE"]
     with args.observed.open(encoding="utf-8") as rows:
-        lists = [line.rstrip("\n").split("\t")[3::3] for line in rows
+        lists = [line.rstrip("\n").split("\t")[3:] for line in rows
                  if line.startswith("de_DE\t")]
     with ZipFile(args.merlin) as archive:
         total, examples = contexts(archive, {(c.typo, c.target) for c in cases})
+    modes = ["baseline", "context"]
+    if args.pairs:
+        modes.append("calibrated")
+        total = Counter()
+        with args.pairs.open(encoding="utf-8") as rows:
+            if next(rows).strip() != "# ferrolex-pairs-v1 de":
+                parser.error("expected a German pair table")
+            for row in rows:
+                if not row.startswith("#"):
+                    left, right, count = row.split("\t")
+                    total[left, right] = int(count)
     hits = Counter()
     for group in range(5):
         model = fit([c for c in cases if fold(c.target) != group], 2, extra)
@@ -61,17 +73,21 @@ def main():
             if fold(case.target) != group:
                 continue
             document, left, right = examples[case.typo, case.target]
-            values = scores(case, model, 2)
-            for mode in ("baseline", "context"):
-                if mode == "context":
-                    for i, word in enumerate(words[:len(values)]):
+            base = scores(case, model, 2)
+            for mode in modes:
+                values = base.copy()
+                if mode != "baseline":
+                    for i, word in enumerate(words[:3*len(values):3]):
                         for pair in ((left, word.lower()), (word.lower(), right)):
-                            values[i] += 0.75 * log2(1 + total[pair] - document[pair])
+                            count = total[pair] if args.pairs else total[pair] - document[pair]
+                            if mode == "calibrated":
+                                count *= 10 / (10 + max(1, int(words[i*3+1])))
+                            values[i] += 0.75 * log2(1 + count)
                 order = sorted(range(len(values)), key=values.__getitem__, reverse=True)
                 for k in (1, 3):
                     hits[mode, k] += case.correct in order[:k]
     print("mode cases top1 top3")
-    for mode in ("baseline", "context"):
+    for mode in modes:
         print(mode, len(cases), hits[mode, 1], hits[mode, 3])
 
 

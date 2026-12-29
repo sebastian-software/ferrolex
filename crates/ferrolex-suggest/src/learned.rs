@@ -27,6 +27,7 @@ impl Edit {
 #[derive(Debug)]
 pub struct LearnedRanker {
     locale: &'static str,
+    tatoeba_context: bool,
     weights: [f64; 10],
     context: Option<[f64; 3]>,
     edits: HashMap<Edit, f64>,
@@ -88,10 +89,43 @@ impl LearnedRanker {
         }
         Some(Self {
             locale,
+            tatoeba_context: false,
             weights,
             context,
             edits,
         })
+    }
+
+    /// Calibrates context scores for matching unigram and pair counts from
+    /// `ferrolex-words`. Both callbacks must use the same language and snapshot.
+    /// The caller still supplies the counts. Single-word scores are unchanged.
+    #[must_use]
+    pub fn with_tatoeba_context(mut self) -> Self {
+        self.tatoeba_context = true;
+        self
+    }
+
+    fn pair_score(&self, pairs: u32, frequency: u64) -> f64 {
+        if pairs == 0 {
+            return 0.;
+        }
+        let pairs = f64::from(pairs);
+        if !self.tatoeba_context {
+            return 0.75 * (1. + pairs).log2();
+        }
+        // Common candidates occur in many pairs by chance. Discount them
+        // before taking the log, retaining evidence for rare candidates.
+        let (weight, scale) = if self.locale == "en_US" {
+            (0.25, 100.)
+        } else {
+            (0.75, 10.)
+        };
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "only the relative frequency affects the log score"
+        )]
+        let discounted = pairs * scale / (scale + frequency as f64);
+        weight * (1. + discounted).log2()
     }
 
     pub(crate) fn shortlist_len(&self) -> usize {
@@ -110,7 +144,8 @@ impl LearnedRanker {
     /// Like [`Self::rerank`], with optional immediate neighbors in reading order.
     /// Pass None at sentence boundaries. The pair callback receives lowercase
     /// words with straight apostrophes and should return zero for unknown pairs.
-    /// Each observed pair contributes 0.75 * log2(1 + count) to the score.
+    /// By default each pair contributes `0.75 * log2(1 + count)`. For the
+    /// published tables, see [`Self::with_tatoeba_context`].
     pub fn rerank_with_context(
         &self,
         typo: &str,
@@ -150,12 +185,11 @@ impl LearnedRanker {
                 + w[4] * f64::from(word.chars().next_back() != typo.chars().next_back())
                 + w[5] * f64::from(count == 1);
             scores[i] = base;
-            let evidence = |a: &str, b: &str| (1. + f64::from(pair_count(a, b))).log2();
             if let Some(left) = &previous {
-                scores[i] += 0.75 * evidence(left, &key);
+                scores[i] += self.pair_score(pair_count(left, &key), count);
             }
             if let Some(right) = &next {
-                scores[i] += 0.75 * evidence(&key, right);
+                scores[i] += self.pair_score(pair_count(&key, right), count);
             }
             let candidate: Vec<_> = lower.chars().collect();
             let mut vowels = 0_u32;
@@ -266,6 +300,28 @@ mod tests {
             let mut words = ["nur".into(), "Tuch".into(), "Tür".into()];
             model.rerank("tur", &mut words, |_| 1);
             assert_eq!(words[0], expected);
+        }
+    }
+
+    #[test]
+    fn corpus_weights_depend_on_language_and_candidate_frequency() {
+        for (language, scale, expected) in [("en", 100, 0.25), ("de", 10, 0.75)] {
+            let model = LearnedRanker::from_tsv(&MODEL.replace("de", language)).expect("model");
+            assert!((model.pair_score(3, scale) - 1.5).abs() < f64::EPSILON);
+            let model = model.with_tatoeba_context();
+            assert!(model.pair_score(0, scale).abs() < f64::EPSILON);
+            assert!((model.pair_score(2, scale) - expected).abs() < f64::EPSILON);
+            assert!(model.pair_score(2, scale * 10) < expected);
+            let mut words = ["common".into(), "rare".into()];
+            model.rerank_with_context(
+                "typo",
+                &mut words,
+                |w| if w == "common" { 10000 } else { 5 },
+                Some("the"),
+                None,
+                |_, w| if w == "common" { 20 } else { 3 },
+            );
+            assert_eq!(words[0], "rare");
         }
     }
 
