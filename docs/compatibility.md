@@ -97,6 +97,8 @@ languages.
 - Extended suggestions put candidates accepted only as compounds last. A word with
   its own entry or a valid affix derivation keeps its place among standalone words.
 
+- Within each group, extended suggestions favor adjacent swaps and doubled-letter
+  errors alongside `REP` and `MAP` matches in the original case.
 - Words are UTF-8 at the interface, and the engine counts Unicode characters where Lucene
   counts UTF-16 units. This only matters for characters beyond U+FFFF, such as emoji.
 - Suggestions stop after 250 ms by default and then return what was found. In Lucene,

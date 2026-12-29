@@ -122,6 +122,20 @@ fn only_compounds_without_an_independent_entry_move_back() {
 }
 
 #[test]
+fn a_missing_doubled_letter_outranks_an_unrelated_deletion() {
+    let dictionary = ferrolex::import(b"SET UTF-8\nTRY d\n", b"2\ndress\naddress\n").unwrap();
+    assert_eq!(
+        dictionary.suggest_within("adress", None).words,
+        ["dress", "address"]
+    );
+    let extended = dictionary.with_extended_suggestions(true);
+    assert_eq!(
+        extended.suggest_within("adress", None).words,
+        ["address", "dress"]
+    );
+}
+
+#[test]
 #[ignore = "needs dictionaries"]
 fn the_documented_suggestion_quality_is_the_measured_one() {
     let directory = PathBuf::from(

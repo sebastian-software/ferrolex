@@ -27,8 +27,11 @@ improvements never mix.
 The Rust API also offers an opt-in extended suggestion search. It continues after
 a successful `REP` replacement to recover candidates that early termination hides.
 It ranks words accepted only as compounds below standalone words because
-productive compounding admits many unlikely corrections. Recognition and the
-default search stay unchanged. CI checks the default against
+productive compounding admits many unlikely corrections. Within each group,
+favor a single swap or doubled-letter edit alongside original-case dictionary
+replacements. A general edit distance demoted valid replacements such as
+`Strasse` to `Straße`. Recognition and the default search stay unchanged.
+CI checks the default against
 Lucene and measures both modes on the same [misspellings](../suggestions.md#quality).
 
 Words enter and leave the engine as UTF-8, while Lucene uses UTF-16. Inside, the

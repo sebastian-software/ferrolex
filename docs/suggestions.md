@@ -37,7 +37,11 @@ Use `dictionary.with_extended_suggestions(true)` on a loaded `HunspellDictionary
 to keep trying edits after a successful `REP` replacement. For example, swapping
 two letters in `Paradesier` finds `Paradeiser` even after a rule found `Paradesir`.
 The extended search puts words accepted only by
-compound rules after standalone words, including inflected ones. The default follows Lucene. Both modes share the same time limit.
+compound rules after standalone words, including inflected ones.
+Within each group it favors a single adjacent swap, a missing or extra doubled
+letter, and dictionary replacements (`REP` or `MAP`) in the input's original case.
+Ties keep discovery order. The default follows Lucene. Both modes share the same
+time limit.
 
 ### Time limit
 
@@ -97,8 +101,8 @@ their scores do not estimate overall accuracy for Austrian German.
 | German dictionary | 65 | 49 | 56 | 60 |
 | Austrian German dictionary | 6 | 0 | 0 | 0 |
 | English word list | 65 | 52 | 62 | 64 |
-| Extended English | 65 | 54 | 62 | 64 |
-| Extended German | 65 | 52 | 60 | 63 |
+| Extended English | 65 | 59 | 63 | 64 |
+| Extended German | 65 | 55 | 60 | 63 |
 | Extended Austrian German | 6 | 6 | 6 | 6 |
 
 The dictionaries are `en_US`, `de_DE`, and `de_AT` from the [catalog](dictionary-fetching.md).

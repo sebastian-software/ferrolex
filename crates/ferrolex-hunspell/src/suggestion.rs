@@ -81,6 +81,7 @@ fn adjust_case(candidate: &[char], misspelled: &[char], original_case: WordCase)
 #[derive(Debug, Default)]
 pub(crate) struct Suggestions {
     list: Vec<Suggestion>,
+    replacements: rustc_hash::FxHashSet<Vec<char>>,
 }
 
 impl Suggestions {
@@ -110,8 +111,14 @@ impl Suggestions {
         previous
     }
 
+    /// Remember successful dictionary replacements across later list changes.
+    pub(crate) fn mark_replacements(&mut self, start: usize) {
+        self.replacements
+            .extend(self.list[start..].iter().map(|s| s.raw.clone()));
+    }
+
     /// Keep discovery order on ties and leave all candidates intact on timeout.
-    pub(crate) fn rank(&mut self, speller: &Hunspell<'_>) -> Checked<()> {
+    pub(crate) fn rank(&mut self, typo: &[char], speller: &Hunspell<'_>) -> Checked<()> {
         if self.list.len() < 2 {
             return Ok(());
         }
@@ -122,7 +129,8 @@ impl Suggestions {
             let compound = !word.contains(&' ')
                 && speller.check_simple_word(word, None)?.is_none()
                 && speller.check_compounds(word, None)?;
-            scores.push(compound);
+            let close = self.replacements.contains(word) || small_edit(typo, word);
+            scores.push((compound, !close));
         }
         let mut ranked: Vec<_> = scores.into_iter().zip(self.list.drain(..)).collect();
         ranked.sort_by_key(|(score, _)| *score);
@@ -141,5 +149,52 @@ impl Suggestions {
             }
         }
         output
+    }
+}
+
+/// A single adjacent transposition or a missing or extra doubled letter.
+/// Other edits tie so that Lucene's discovery order breaks the tie.
+fn small_edit(left: &[char], right: &[char]) -> bool {
+    let (short, long) = if left.len() <= right.len() {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    let i = short.iter().zip(long).take_while(|(a, b)| a == b).count();
+    match long.len() - short.len() {
+        0 => {
+            i + 1 < short.len()
+                && short[i] == long[i + 1]
+                && short[i + 1] == long[i]
+                && short[i + 2..] == long[i + 2..]
+        }
+        1 => i > 0 && long[i] == long[i - 1] && short[i..] == long[i + 1..],
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::small_edit;
+    use crate::chars::to_chars;
+
+    #[test]
+    fn only_a_single_swap_or_repeated_letter_counts_as_a_small_edit() {
+        for (left, right, expected) in [
+            ("teh", "the", true),
+            ("äb", "bä", true),
+            ("runing", "running", true),
+            ("add", "ad", true),
+            ("", "a", false),
+            ("abc", "abc", false),
+            ("cat", "cut", false),
+            ("ab", "abbc", false),
+            ("abc", "bad", false),
+            ("abcd", "abbce", false),
+        ] {
+            let (a, b) = (to_chars(left), to_chars(right));
+            assert_eq!(small_edit(&a, &b), expected, "{left} -> {right}");
+            assert_eq!(small_edit(&b, &a), expected, "{right} -> {left}");
+        }
     }
 }
