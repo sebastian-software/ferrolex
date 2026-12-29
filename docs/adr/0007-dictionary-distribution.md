@@ -23,7 +23,7 @@ that ferrolex offers. Every entry pins an immutable upstream revision, paths, SH
 digests of the source bytes, an SPDX license expression, and the license notice.
 
 The catalog offers one dictionary per locale. This keeps the locale sufficient to
-select a dictionary in the CLI and the Rust API. [ferrolex-words v0.3.0](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.3.0)
+select a dictionary in the CLI and the Rust API. [ferrolex-words v0.4.0](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.4.0)
 supplies all 39 dictionaries, including Estonian and Finnish. The release owns
 the upstream inputs, language-specific additions, and notices. We mirror the
 ZIPs unchanged and pin both the archives and their extracted dictionary pairs.

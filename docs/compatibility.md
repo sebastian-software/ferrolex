@@ -11,7 +11,7 @@ of this page shows what that means in practice.
 
 ## Dictionaries of the catalog
 
-For v0.3.0 see the [39-locale comparison against intended corrections](catalog-quality.md).
+For v0.4.0 see the [39-locale comparison against intended corrections](catalog-quality.md).
 The historical measurements below predate that release.
 
 The following table compares ferrolex in Lucene mode with Hunspell for the dictionaries of the

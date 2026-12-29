@@ -6,7 +6,7 @@ use crate::sources;
 pub const LIBREOFFICE_REVISION: &str = "f2ff99058268502bdcf4cad25c1ca2935ad8aa7d";
 
 /// Release used for dictionaries from ferrolex-words.
-pub const WORDS_RELEASE: &str = "v0.3.0";
+pub const WORDS_RELEASE: &str = "v0.4.0";
 
 const DOWNLOAD_BASE: &str = "https://assets.ferrolex.dev/dictionaries";
 
@@ -384,12 +384,12 @@ pub const CATALOG: &[CatalogDictionary] = &[
         dic_path: "nl_NL.dic",
         license_spdx_expression: "BSD-3-Clause OR CC-BY-3.0",
         requires_tolerant_import: false,
-        aff_sha256: "2c1072997aaad42ee1b5c28f13d3ec8ead02810cc90e396b9ac0e564a8dd93af",
-        dic_sha256: "9d1c0d022d39d6dc99de81ebdb19c97606a95a60cdfc064d3db9b5027f3d11c4",
+        aff_sha256: "ebc18c991282bfd52ea11d0b3ee2f178e1024704f98736755ccfd533dede8e5c",
+        dic_sha256: "a9d488ae54e1a9ac5db5f8ee68173d0b9ab2d6e496a97759fa164fc288c96bdb",
         archive: DictionaryArchive {
             locale: "nl_NL",
-            sha256: "2b3740858ba96e2a0a436f3060605b3a4207ed4e6ab73326861f2a2c56a5ebbe",
-            bytes: 2_723_781,
+            sha256: "3c023c0b24983d09ee8236be62563f1682f62b9131a97c9355cedb7c5b8c9d38",
+            bytes: 2_721_596,
         },
         sources: &[],
     },
@@ -684,12 +684,12 @@ pub const CATALOG: &[CatalogDictionary] = &[
         dic_path: "sv_SE.dic",
         license_spdx_expression: "CC-BY-4.0",
         requires_tolerant_import: false,
-        aff_sha256: "bd53d036be4983fe3a2d9481d67d83b7e214a8275ec8785c4067d90daa2a9735",
-        dic_sha256: "1c5df24f2d3c27c4d1ef0fde4fe7ae4dc68329af7052e21fc4f800e9ca1835e8",
+        aff_sha256: "860d35532da2b2d4e779ee1b943c1c7915d3d8bda1291b48c8ca6f767bd902a9",
+        dic_sha256: "ad9ee2109441f69121cfb9e58b1bcb5c0f002220e85c4c7ebad2e5c715b5948c",
         archive: DictionaryArchive {
             locale: "sv_SE",
-            sha256: "79fba0443f16a079f7fe85de49b9b8eacb57d97553f80f69e5750b3febe3fee9",
-            bytes: 11_537_439,
+            sha256: "d70395a5cd2b2265ec2c918a099f88df0a3fc2f42d4970a77565dc98a0ec8b50",
+            bytes: 11_537_745,
         },
         sources: &[],
     },
@@ -774,12 +774,12 @@ pub const CATALOG: &[CatalogDictionary] = &[
         dic_path: "et_EE.dic",
         license_spdx_expression: "LGPL-2.1-only AND LicenseRef-EKI",
         requires_tolerant_import: false,
-        aff_sha256: "e946a9f1d7a2dde7334a0f6909230891bc074e2f764742d00e7d5b6822c68fc5",
-        dic_sha256: "ce5aa3b23a7fb5a941030db5a52644aaeb201bc6b5a43f5fab6e50ce80c6524d",
+        aff_sha256: "6036bb75e55d1d52290e1d9af4dcff90413663ab8b3e3d287c39840048290469",
+        dic_sha256: "b1d1ee3c54dc31f68567f063f2065c6a540c6d6972fcfc4007d38d6ed64619eb",
         archive: DictionaryArchive {
             locale: "et_EE",
-            sha256: "025d3ddd2fa51d8ad35bb8320267e31e9aeb6b3edea870a6ed9eaec56e2d6279",
-            bytes: 4_782_592,
+            sha256: "5911e61cee3cb5cfefd27f6d076bf7df3316c470b9c59b51ddcd45ff1e5ec459",
+            bytes: 4_782_794,
         },
         sources: &[],
     },
