@@ -217,6 +217,7 @@ const CI_VARIABLES: [&str; 8] = [
 
 #[test]
 fn downloads_without_online_services_fail_and_name_the_archive() {
+    let path = std::path::Path::new("dictionaries").join("vi_VN");
     let project = Project::new(NO_FILES);
     for (ci, reason) in [
         (true, "online services are not available in CI"),
@@ -240,7 +241,7 @@ fn downloads_without_online_services_fail_and_name_the_archive() {
                 3,
                 &[
                     reason,
-                    "unpack it into `dictionaries/vi_VN`",
+                    &format!("unpack it into `{}`", path.display()),
                     "https://assets.ferrolex.dev/dictionaries/vi_VN/",
                 ],
             );
