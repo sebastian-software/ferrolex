@@ -13,6 +13,7 @@ class Case(NamedTuple):
     target: str
     correct: int
     candidates: list
+    deduplicated: tuple = ()
 
 
 def edits(word, typo):
@@ -79,13 +80,22 @@ def read(path):
                 count, cost = map(int, items[3*i+1:3*i+3])
                 candidates.append(features(typo, word, i, count, cost))
             correct = words.index(target) if target in words else -1
-            groups[locale].append(Case(typo, target, correct, candidates))
+            lower = typo.lower()
+            singles = {lower[:j] + lower[j+1:] for j in range(1, len(lower))
+                       if lower[j] == lower[j-1]} if locale.startswith("de_") else set()
+            matches = tuple(i for i, word in enumerate(words[:24]) if word.lower() in singles)
+            groups[locale].append(Case(typo, target, correct, candidates, matches))
     return groups
 
 
-def scores(case, weights, mode):
-    return [sum(weights.get(k, 0) * v for k, v in pair[mode].items())
-            for pair in case.candidates[:24 if mode == 2 else 10]]
+def scores(case, weights, mode, *, training=False):
+    values = [sum(weights.get(k, 0) * v for k, v in pair[mode].items())
+              for pair in case.candidates[:24 if mode == 2 else 10]]
+    # Inference prior only. Keep the published model training reproducible.
+    if mode == 2 and not training:
+        for i in case.deduplicated:
+            values[i] += 1.5
+    return values
 
 
 def train(cases, mode):
@@ -99,7 +109,7 @@ def train(cases, mode):
     for epoch in range(8):
         rng.shuffle(usable)
         for case in usable:
-            logits = scores(case, weights, mode)
+            logits = scores(case, weights, mode, training=True)
             peak = max(logits)
             masses = [exp(x - peak) for x in logits]
             total = sum(masses)

@@ -212,8 +212,9 @@ impl<'a> Index<'a> {
         };
         let title = chars[0].is_uppercase();
         let mut candidate = String::new();
+        let mut contains = super::batch_checker(dictionary);
         let mut check = |value: &str| {
-            if dictionary.contains(value)
+            if contains(value)
                 && !words.iter().any(|w| w == value)
                 && self.derived(dictionary, value)
             {

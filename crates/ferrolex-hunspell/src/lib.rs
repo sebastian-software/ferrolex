@@ -172,6 +172,10 @@ impl HunspellDictionary {
 
     /// Ranks suggestions using adjacent words when the bundle has matching
     /// pair counts. Pass `None` at sentence boundaries.
+    ///
+    /// Ranked dictionaries can retain up to 1,024 misspellings and their
+    /// candidates in memory until eviction or drop. Each call ranks them
+    /// with the current neighbors, which the cache does not retain.
     #[must_use]
     pub fn suggest_with_context(
         &self,
@@ -181,6 +185,18 @@ impl HunspellDictionary {
         time_limit: Option<Duration>,
     ) -> Suggestions {
         let started = std::time::Instant::now();
+        if self.extended_suggestions
+            && let Some(ranking) = &self.ranking
+            && time_limit.is_none_or(|limit| started.elapsed() < limit)
+            && let Some(words) = ranking.cached(word, (previous, next))
+        {
+            let completeness = if time_limit.is_some_and(|limit| started.elapsed() >= limit) {
+                Completeness::TimeLimitReached
+            } else {
+                Completeness::Complete
+            };
+            return Suggestions::new(words, completeness);
+        }
         let mut suggester = Suggester::new(&self.dictionary).with_cache(&self.suggester_cache);
         if self.extended_suggestions {
             suggester = suggester.proceeding_past_rep();
