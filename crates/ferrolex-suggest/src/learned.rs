@@ -1,6 +1,8 @@
 use crate::error_model;
 use std::collections::HashMap;
 
+const V2_LIMIT: usize = 24;
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum Edit {
     Swap(char, char),
@@ -92,12 +94,17 @@ impl LearnedRanker {
         })
     }
 
-    /// Reranks the first ten candidates in place. The callback receives a lowercase
+    pub(crate) fn shortlist_len(&self) -> usize {
+        if self.context.is_some() { V2_LIMIT } else { 10 }
+    }
+
+    /// Reranks the first 10 (v1) or 24 (v2) candidates in place.
+    /// The callback receives a lowercase
     /// spelling with straight apostrophes. Return zero or one for unknown words.
     /// Ties retain their input order. Lists with inputs or shortlisted words
     /// longer than 64 characters stay unchanged to bound alignment work.
     pub fn rerank(&self, typo: &str, words: &mut [String], frequency: impl Fn(&str) -> u64) {
-        let n = words.len().min(10);
+        let n = words.len().min(self.shortlist_len());
         let head = &mut words[..n];
         if n < 2
             || typo.chars().nth(64).is_some()
@@ -106,7 +113,7 @@ impl LearnedRanker {
             return;
         }
         let input: Vec<_> = typo.to_lowercase().chars().collect();
-        let mut scores = [0.; 10];
+        let mut scores = [0.; V2_LIMIT];
         for (i, word) in head.iter().enumerate() {
             let lower = word.to_lowercase();
             let count = frequency(&lower.replace('’', "'")).max(1);
@@ -157,7 +164,7 @@ impl LearnedRanker {
                 scores[i] += vowel * f64::from(vowels);
             }
         }
-        // Stable insertion sort on a shortlist of at most ten owned strings.
+        // Stable insertion sort on the bounded shortlist.
         for i in 1..n {
             let mut j = i;
             while j > 0 && scores[j] > scores[j - 1] {
@@ -264,6 +271,23 @@ mod tests {
             model.rerank(input, &mut words, |_| 1);
             assert_eq!(words[0], word);
         }
+    }
+
+    #[test]
+    fn v2_can_promote_the_last_shortlisted_word_but_leaves_the_tail_alone() {
+        let model = LearnedRanker::from_tsv(
+            "ferrolex-errors-v2\tde\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0",
+        )
+        .expect("v2");
+        let mut words: Vec<_> = (0..25).map(|i| i.to_string()).collect();
+        model.rerank("test", &mut words, |key| match key {
+            "23" => 2,
+            "24" => panic!("outside shortlist"),
+            _ => 1,
+        });
+        assert_eq!(words[0], "23");
+        assert_eq!(words[1], "0");
+        assert_eq!(words[24], "24");
     }
 
     #[test]

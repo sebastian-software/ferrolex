@@ -50,8 +50,8 @@ if dictionary.has_ranking() {
 
 With a valid bundle, extended suggestions search for roots, inflections,
 compounds and multiple edits for misspelled alphabetic inputs of 2–24
-characters. The model reranks the first ten candidates after frequency
-and edit scoring. Search checks its time budget between stages. The
+characters. After frequency and edit scoring, v2 reranks up to 24 candidates
+and v1 reranks up to 10. Search checks its time budget between stages. The
 additional indexes take time and memory at import (see the [measurements
 below](#wider-search-and-keyboard-distance)). Other inputs, missing tables,
 invalid models and unsupported dictionary formats use ordinary suggestions.
@@ -571,6 +571,26 @@ cargo run --release -p ferrolex-suggest --example replay -- \
 cmp target/python-v2.order target/rust-v2.order
 ```
 
+### Widening the v2 shortlist
+
+The v2 ranker now scores up to 24 candidates. On the 4,096 observed cases,
+16 candidates recovered four more first choices and nine more top-three
+hits than 10. Using 24 recovered another five top-three hits. Raising the
+limit to 40 gave no further gains on those cases. Longer lists cost up to
+14 extra frequency lookups and alignments per query at the new limit.
+
+| Sample | First, 10 | First, 24 | Top three, 10 | Top three, 24 |
+| --- | ---: | ---: | ---: | ---: |
+| TOEFL-Spell | 2,480 | 2,483 | 2,715 | 2,721 |
+| MERLIN | 786 | 787 | 922 | 930 |
+| Synthetic, all locales | 977 | 979 | 1,043 | 1,047 |
+| Separate sample | 144 | 144 | 148 | 148 |
+
+To reproduce the wider evaluation, set `FERROLEX_WIDE_EXPORT=1` alongside
+`FERROLEX_EXPORT_CANDIDATES=1` when exporting the observed and test lists.
+Run the same trainer and replay commands above. Training still uses only
+the first 10 candidates in each list, so the model files stay unchanged.
+
 ### Using the learned model in Rust
 
 Load a model once and supply a lookup into the matching language frequency
@@ -599,8 +619,8 @@ An empty field represents an insertion or omission. The `ferrolex-errors-v2`
 header requires three more weights on the second line for prefix fraction,
 suffix fraction and vowel substitutions, in that order.
 
-`suggest_ranked` considers up to ten candidates before applying the caller's
-result limit. To reorder an existing list, call `model.rerank` directly.
+`suggest_ranked` considers up to 10 candidates for v1 or 24 for v2 before
+applying the caller's result limit. To reorder an existing list, call `model.rerank` directly.
 Both paths keep ties stable and skip reranking if the input or a shortlisted
 word exceeds 64 characters. The search time budget excludes reranking.
 Raw imports without ranking data and Lucene mode retain their original order.
