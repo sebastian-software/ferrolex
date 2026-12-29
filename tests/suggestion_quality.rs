@@ -12,11 +12,16 @@ use ferrolex::{
 };
 
 const MISSPELLINGS: &str = include_str!("data/misspellings.tsv");
+const HOLDOUT: &str = include_str!("data/misspellings-holdout.tsv");
 
 #[test]
 fn every_misspelling_has_one_target_in_a_measured_locale() {
     let mut seen = std::collections::HashSet::new();
-    for line in MISSPELLINGS.lines().filter(|line| !line.starts_with('#')) {
+    for line in MISSPELLINGS
+        .lines()
+        .chain(HOLDOUT.lines())
+        .filter(|line| !line.starts_with('#'))
+    {
         let fields: Vec<_> = line.split('\t').collect();
         let [locale, typo, target] = fields[..] else {
             panic!("expected three fields in {line:?}");
@@ -31,9 +36,11 @@ fn every_misspelling_has_one_target_in_a_measured_locale() {
 }
 
 /// Pairs of a misspelled word and the intended one.
-fn misspellings(locale: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
-    MISSPELLINGS
-        .lines()
+fn misspellings(
+    data: &'static str,
+    locale: &str,
+) -> impl Iterator<Item = (&'static str, &'static str)> {
+    data.lines()
         .filter(|line| !line.starts_with('#'))
         .filter_map(move |line| {
             let mut fields = line.split('\t');
@@ -44,12 +51,12 @@ fn misspellings(locale: &str) -> impl Iterator<Item = (&'static str, &'static st
 }
 
 /// The results for one dictionary as a row of the table in the documentation.
-fn measure(name: &str, locale: &str, dictionary: &dyn Dictionary) -> String {
+fn measure(data: &'static str, name: &str, locale: &str, dictionary: &dyn Dictionary) -> String {
     // The results must not depend on the speed of the computer.
     let options = SuggestOptions::default().with_time_limit(None);
     let suggester = Suggester::new(dictionary, options);
     let (mut words, mut first, mut first_three, mut all) = (0, 0, 0, 0);
-    for (misspelled, intended) in misspellings(locale) {
+    for (misspelled, intended) in misspellings(data, locale) {
         assert!(
             !dictionary.contains(misspelled),
             "{name}: {misspelled} is correct"
@@ -79,7 +86,7 @@ fn english_words(dic: &str) -> WordList {
         .lines()
         .skip(1)
         .filter_map(|line| line.split('/').next());
-    let intended = misspellings("en_US").map(|(_, intended)| intended);
+    let intended = misspellings(MISSPELLINGS, "en_US").map(|(_, intended)| intended);
     let words = entries.chain(intended).filter(|word| !word.is_empty());
     WordList::new(words).expect("the entries are words")
 }
@@ -160,31 +167,26 @@ fn the_documented_suggestion_quality_is_the_measured_one() {
             .expect("the dictionary can be loaded");
         (dictionary, dic)
     };
-    let (english, english_dic) = load("en_US");
-    let (austrian, _) = load("de_AT");
-    let (german, _) = load("de_DE");
-    let words = english_words(&String::from_utf8(english_dic).expect("the file is UTF-8"));
-    let rows = [
-        measure("ferrolex en_US", "en_US", &english),
-        measure("ferrolex de_DE", "de_DE", &german),
-        measure("ferrolex de_AT", "de_AT", &austrian),
-        measure("English word list", "en_US", &words),
-        measure(
-            "Lucene mode en_US",
-            "en_US",
-            &english.with_extended_suggestions(false),
-        ),
-        measure(
-            "Lucene mode de_DE",
-            "de_DE",
-            &german.with_extended_suggestions(false),
-        ),
-        measure(
-            "Lucene mode de_AT",
-            "de_AT",
-            &austrian.with_extended_suggestions(false),
-        ),
-    ];
+    let mut rows = Vec::new();
+    for locale in ["en_US", "de_DE", "de_AT"] {
+        let (dictionary, dic) = load(locale);
+        if locale == "en_US" {
+            let words = english_words(&String::from_utf8(dic).expect("the file is UTF-8"));
+            rows.push(measure(MISSPELLINGS, "English word list", locale, &words));
+        }
+        let mut record = |engine: &str, dictionary: &dyn Dictionary| {
+            let name = format!("{engine} {locale}");
+            rows.push(measure(MISSPELLINGS, &name, locale, dictionary));
+            rows.push(measure(
+                HOLDOUT,
+                &format!("Holdout {name}"),
+                locale,
+                dictionary,
+            ));
+        };
+        record("ferrolex", &dictionary);
+        record("Lucene mode", &dictionary.with_extended_suggestions(false));
+    }
 
     let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/suggestions.md");
     let page = fs::read_to_string(page).expect("the page exists");
