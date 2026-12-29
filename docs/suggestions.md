@@ -225,6 +225,45 @@ cargo run --release -p ferrolex-hunspell --example frequency_rank -- \
 Use only the original 136 cases and the former holdout of 100 cases for development.
 The earlier independent sample and the blind sample are reserved for evaluation.
 
+### Two-edit search and language-specific costs
+
+The same example prints four experimental modes alongside the default.
+All four use the same frequency counts. The last two columns of the output
+count first-place gains and losses against `frequency` on the same inputs.
+We fixed the scoring rules before evaluating the two reserved samples.
+
+| Mode | First of 1,080 | Top three | Anywhere | First of 180 double errors |
+| --- | ---: | ---: | ---: | ---: |
+| default | 782 | 893 | 945 | 43 |
+| frequency | 860 | 923 | 945 | 45 |
+| model | 868 | 922 | 945 | 45 |
+| search | 891 | 971 | 1,012 | 76 |
+| both | 910 | 977 | 1,012 | 88 |
+
+The combined experiment gained 59 first-place hits and lost nine against
+frequency alone. On the separate 150-case sample it went from 138 to 140
+first-place hits, with three gains and one loss. None of these changes affect
+the library, CLI, Node binding or Lucene compatibility mode.
+
+- **Model.** An ordinary edit costs eight points. Horizontal keyboard neighbors
+  cost six on QWERTY or QWERTZ. Swaps and repeated letters cost four. Lower
+  costs also cover English apostrophes, German umlauts and `ss` for `ß`, and
+  `ph` for `f`. These weights are heuristics.
+- **Search.** The example indexes dictionary roots by the first seven characters
+  with up to two deletions. It checks full, case-sensitive optimal string
+  alignment distance and dictionary acceptance before adding a match within
+  two edits. Added words get the position weight of the third original suggestion.
+  To isolate double errors, pass the last 60 rows per locale from the blind file.
+
+This offline index requires extra memory and has no deadline. It only supports
+the three benchmark dictionaries with single-character flags. It conservatively
+excludes roots with any restricted entry, including homonyms. It does not expand
+affixes or generate new compounds. Of 134 missing double-error targets, 48
+had no literal dictionary root. Case changes can also put a target beyond two
+edits when a synthetic deletion removes the initial capital and the next letter
+is capitalized. Even after expansion, 68 targets across the full sample were
+absent, limiting a perfect ranking to 93.7%.
+
 ### Reproducing the measurements
 
 The samples are in `tests/data/misspellings*.tsv`. New ones have to be your own; do not
