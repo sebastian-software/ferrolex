@@ -62,12 +62,27 @@ impl Dictionary for Checker {
 }
 
 impl SuggestionSource for Checker {
+    fn uses_context(&self) -> bool {
+        self.suggestion_sources()
+            .any(SuggestionSource::uses_context)
+    }
+
     /// Asks all dictionaries that have suggestions of their own.
     ///
     /// The result starts with the best suggestion of each dictionary, in the order
     /// in which they were added, followed by the second best, and so on. The
     /// dictionaries share the time limit.
     fn suggest_within(&self, word: &str, time_limit: Option<Duration>) -> Suggestions {
+        self.suggest_with_context(word, None, None, time_limit)
+    }
+
+    fn suggest_with_context(
+        &self,
+        word: &str,
+        previous: Option<&str>,
+        next: Option<&str>,
+        time_limit: Option<Duration>,
+    ) -> Suggestions {
         // A limit beyond the range of the clock is no limit.
         let deadline = time_limit.and_then(|limit| Instant::now().checked_add(limit));
         let mut remaining_sources = u32::try_from(self.suggestion_sources().count())
@@ -80,7 +95,7 @@ impl SuggestionSource for Checker {
                 deadline.saturating_duration_since(Instant::now()) / remaining_sources
             });
             remaining_sources -= 1;
-            let suggestions = source.suggest_within(word, share);
+            let suggestions = source.suggest_with_context(word, previous, next, share);
             if suggestions.completeness != Completeness::Complete {
                 completeness = suggestions.completeness;
             }

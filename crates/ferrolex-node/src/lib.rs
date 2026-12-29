@@ -72,6 +72,10 @@ pub struct SuggestionOptions {
     /// and returns what it has found. Defaults to 250. `Infinity` turns the limit
     /// off.
     pub time_limit_ms: Option<f64>,
+    /// Immediately preceding word in the same sentence, if available.
+    pub previous_word: Option<String>,
+    /// Immediately following word in the same sentence, if available.
+    pub next_word: Option<String>,
 }
 
 impl SuggestionOptions {
@@ -187,9 +191,21 @@ impl SpellChecker {
         word: String,
         options: Option<SuggestionOptions>,
     ) -> Result<SuggestionResult> {
-        let options = options.unwrap_or_default().resolve()?;
-        let result =
-            Suggester::new(&self.checker, options).suggest(&self.normalization.normalize(&word));
+        let options = options.unwrap_or_default();
+        let previous = options
+            .previous_word
+            .as_deref()
+            .map(|w| self.normalization.normalize(w));
+        let next = options
+            .next_word
+            .as_deref()
+            .map(|w| self.normalization.normalize(w));
+        let result = Suggester::new(&self.checker, options.resolve()?).suggest_with_context(
+            &self.normalization.normalize(&word),
+            previous.as_deref(),
+            next.as_deref(),
+        );
+
         Ok(SuggestionResult {
             suggestions: result.words,
             completeness: if result.completeness == Completeness::Complete {
@@ -379,6 +395,7 @@ mod tests {
             let options = SuggestionOptions {
                 max_results,
                 time_limit_ms,
+                ..SuggestionOptions::default()
             };
             checker.suggest("ferolex".to_owned(), Some(options))
         };

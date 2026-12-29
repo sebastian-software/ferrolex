@@ -103,7 +103,7 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
             let position = line_index.line_and_column(&source, finding.range().start);
             let suggestions = suggestion_engine
                 .as_mut()
-                .map(|engine| engine.suggestions(finding));
+                .map(|engine| engine.suggestions(finding, &source));
             if suggestions
                 .as_ref()
                 .is_some_and(|suggestions| suggestions.completeness != Completeness::Complete)
@@ -286,10 +286,33 @@ fn report_analysis_finding(
     }
 }
 
+// Only bridge horizontal whitespace. Never look through punctuation or
+// across a line break to find a more distant neighbor.
+fn neighbors(source: &str, range: std::ops::Range<usize>) -> (Option<&str>, Option<&str>) {
+    let before = &source[..range.start];
+    let after = &source[range.end..];
+    let left = before.trim_end_matches([' ', '\t']);
+    let right = after.trim_start_matches([' ', '\t']);
+    let boundary = |c: char| !c.is_alphabetic() && !matches!(c, '\'' | '’');
+    let valid = |word: &&str| !word.is_empty() && word.len() <= 256;
+    let previous = left
+        .rsplit(boundary)
+        .next()
+        .filter(valid)
+        .filter(|_| left.len() < before.len());
+    let next = right
+        .split(boundary)
+        .next()
+        .filter(valid)
+        .filter(|_| right.len() < after.len());
+    (previous, next)
+}
+
 /// Finds suggestions for words that may occur many times.
 struct AnalysisSuggestionEngine<'dictionary> {
     suggester: Suggester<'dictionary>,
-    cache: HashMap<String, Suggestions>,
+    uses_context: bool,
+    cache: HashMap<(String, Option<String>, Option<String>), Suggestions>,
 }
 
 impl<'dictionary> AnalysisSuggestionEngine<'dictionary> {
@@ -297,12 +320,21 @@ impl<'dictionary> AnalysisSuggestionEngine<'dictionary> {
         let options = SuggestOptions::default().with_max_results(3);
         Self {
             suggester: Suggester::new(dictionary, options),
+            uses_context: dictionary
+                .as_suggestion_source()
+                .is_some_and(ferrolex_core::SuggestionSource::uses_context),
             cache: HashMap::new(),
         }
     }
 
-    fn suggestions(&mut self, finding: &Finding<'_>) -> Suggestions {
-        let mut suggestions = self.base_suggestions(finding.word());
+    fn suggestions(&mut self, finding: &Finding<'_>, source: &str) -> Suggestions {
+        let (previous, next) =
+            if self.uses_context && finding.class() == ferrolex_code::TokenClass::NaturalWord {
+                neighbors(source, finding.range())
+            } else {
+                (None, None)
+            };
+        let mut suggestions = self.base_suggestions(finding.word(), previous, next);
         for word in &mut suggestions.words {
             if let Some(identifier) = finding.whole_identifier_suggestion(word) {
                 *word = identifier;
@@ -311,13 +343,23 @@ impl<'dictionary> AnalysisSuggestionEngine<'dictionary> {
         suggestions
     }
 
-    fn base_suggestions(&mut self, word: &str) -> Suggestions {
-        if let Some(suggestions) = self.cache.get(word) {
+    fn base_suggestions(
+        &mut self,
+        word: &str,
+        previous: Option<&str>,
+        next: Option<&str>,
+    ) -> Suggestions {
+        let key = (
+            word.to_owned(),
+            previous.map(str::to_owned),
+            next.map(str::to_owned),
+        );
+        if let Some(suggestions) = self.cache.get(&key) {
             return suggestions.clone();
         }
-        let suggestions = self.suggester.suggest(word);
+        let suggestions = self.suggester.suggest_with_context(word, previous, next);
         if self.cache.len() < MAX_ANALYSIS_SUGGESTION_CACHE_ENTRIES {
-            self.cache.insert(word.to_owned(), suggestions.clone());
+            self.cache.insert(key, suggestions.clone());
         }
         suggestions
     }
@@ -386,6 +428,16 @@ mod tests {
     }
 
     #[test]
+    fn context_respects_sentence_and_line_boundaries() {
+        assert_eq!(
+            super::neighbors("A cet sleeps.", 2..5),
+            (Some("A"), Some("sleeps"))
+        );
+        assert_eq!(super::neighbors("A. cet\nsleeps", 3..6), (None, None));
+        assert_eq!(super::neighbors("cet, please", 0..3), (None, None));
+    }
+
+    #[test]
     fn analysis_suggestion_engine_memoizes_repeated_words() {
         let dictionary = CountingDictionary {
             searches: AtomicUsize::new(0),
@@ -394,11 +446,14 @@ mod tests {
 
         // The second answer also has to tell that the search was not complete.
         for _ in 0..2 {
-            let suggestions = engine.base_suggestions("recieve");
+            let suggestions = engine.base_suggestions("recieve", None, None);
             assert_eq!(suggestions.words, ["receive"]);
             assert_eq!(suggestions.completeness, Completeness::TimeLimitReached);
         }
         assert_eq!(dictionary.searches.load(Ordering::Relaxed), 1);
+        engine.base_suggestions("recieve", Some("will"), None);
+        engine.base_suggestions("recieve", None, Some("mail"));
+        assert_eq!(dictionary.searches.load(Ordering::Relaxed), 3);
     }
 
     #[test]
@@ -406,18 +461,17 @@ mod tests {
         let dictionary = WordList::new(["Account", "Authentication", "OAuth", "Provider"])
             .expect("test words are valid");
         let analyzer = Analyzer::builder(&dictionary).build();
-        let analysis = analyzer.check(&Document::new(
-            "OAuthAuthentcationProvider AccountAuthentcationProvider",
-        ));
+        let source = "OAuthAuthentcationProvider AccountAuthentcationProvider";
+        let analysis = analyzer.check(&Document::new(source));
         let mut engine = AnalysisSuggestionEngine::new(&dictionary);
 
         assert_eq!(analysis.findings().len(), 2);
         assert_eq!(
-            engine.suggestions(&analysis.findings()[0]).words,
+            engine.suggestions(&analysis.findings()[0], source).words,
             ["OAuthAuthenticationProvider"]
         );
         assert_eq!(
-            engine.suggestions(&analysis.findings()[1]).words,
+            engine.suggestions(&analysis.findings()[1], source).words,
             ["AccountAuthenticationProvider"]
         );
     }

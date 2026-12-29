@@ -101,6 +101,10 @@ export interface SuggestionOptions {
    * off.
    */
   timeLimitMs?: number
+  /** Immediately preceding word in the same sentence, if available. */
+  previousWord?: string
+  /** Immediately following word in the same sentence, if available. */
+  nextWord?: string
 }
 
 /** Suggestions for a misspelled word. */

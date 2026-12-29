@@ -167,6 +167,19 @@ impl HunspellDictionary {
     /// has found so far. Without a limit, a few words can take seconds.
     #[must_use]
     pub fn suggest_within(&self, word: &str, time_limit: Option<Duration>) -> Suggestions {
+        self.suggest_with_context(word, None, None, time_limit)
+    }
+
+    /// Ranks suggestions using adjacent words when the bundle has matching
+    /// pair counts. Pass `None` at sentence boundaries.
+    #[must_use]
+    pub fn suggest_with_context(
+        &self,
+        word: &str,
+        previous: Option<&str>,
+        next: Option<&str>,
+        time_limit: Option<Duration>,
+    ) -> Suggestions {
         let started = std::time::Instant::now();
         let mut suggester = Suggester::new(&self.dictionary).with_cache(&self.suggester_cache);
         if self.extended_suggestions {
@@ -177,7 +190,14 @@ impl HunspellDictionary {
             && !output.is_stopped
             && let Some(ranking) = &self.ranking
         {
-            output.is_stopped = !ranking.apply(self, word, &mut output.words, started, time_limit);
+            output.is_stopped = !ranking.apply(
+                self,
+                word,
+                &mut output.words,
+                started,
+                time_limit,
+                (previous, next),
+            );
         }
         let completeness = if output.is_stopped {
             Completeness::TimeLimitReached
@@ -236,7 +256,25 @@ impl CoreDictionary for HunspellDictionary {
 }
 
 impl SuggestionSource for HunspellDictionary {
+    fn uses_context(&self) -> bool {
+        self.extended_suggestions
+            && self
+                .ranking
+                .as_ref()
+                .is_some_and(|ranking| ranking.uses_context())
+    }
+
     fn suggest_within(&self, word: &str, time_limit: Option<Duration>) -> Suggestions {
         self.suggest_within(word, time_limit)
+    }
+
+    fn suggest_with_context(
+        &self,
+        word: &str,
+        previous: Option<&str>,
+        next: Option<&str>,
+        time_limit: Option<Duration>,
+    ) -> Suggestions {
+        self.suggest_with_context(word, previous, next, time_limit)
     }
 }
