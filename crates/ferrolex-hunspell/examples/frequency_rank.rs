@@ -1,8 +1,12 @@
 //! Offline ranking experiment. Run from the workspace root with dictionary,
 //! frequency and case paths. See docs/suggestions.md for the evaluation protocol.
 
+#[path = "frequency_rank/affix.rs"]
+mod affix;
 #[path = "frequency_rank/error_model.rs"]
 mod error_model;
+#[path = "frequency_rank/multi.rs"]
+mod multi;
 #[path = "frequency_rank/search.rs"]
 mod search;
 
@@ -64,6 +68,7 @@ enum Scoring<'a> {
     Frequency,
     Model(&'a str),
     Ranked(&'a str),
+    Geometry(&'a str),
 }
 
 // A small prior for preserving word boundaries. Trust the discovery order
@@ -92,6 +97,7 @@ fn rank(
             let count = counts.get(&key);
             let frequency = count.copied().unwrap_or(1).ilog2().min(12) as usize;
             let edit_cost = match scoring {
+                Scoring::Geometry(locale) => error_model::weighted_cost(locale, typo, word, true),
                 Scoring::Frequency => distance(&input, &word.chars().collect::<Vec<_>>()) * 8,
                 Scoring::Model(locale) | Scoring::Ranked(locale) => {
                     error_model::cost(locale, typo, word)
@@ -101,7 +107,9 @@ fn rank(
             // the third suggestion, independent of the original list length.
             let position = if index < original_len { index } else { 2 };
             let penalty = match scoring {
-                Scoring::Ranked(_) => prior(typo, word, position, count.is_some()),
+                Scoring::Ranked(_) | Scoring::Geometry(_) => {
+                    prior(typo, word, position, count.is_some())
+                }
                 _ => position * 2,
             };
             let cost = edit_cost + penalty + 12 - frequency;
@@ -192,7 +200,7 @@ fn read_cases(datasets: &[String]) -> Result<Vec<(String, String, String)>> {
     Ok(cases)
 }
 
-fn print_metrics(locale: &str, totals: [Metrics; 7], modes: usize) {
+fn print_metrics(locale: &str, totals: [Metrics; 11]) {
     for (mode, m) in [
         "default",
         "frequency",
@@ -201,10 +209,14 @@ fn print_metrics(locale: &str, totals: [Metrics; 7], modes: usize) {
         "both",
         "forms",
         "ranked",
+        "affix",
+        "multi",
+        "expanded",
+        "geometry",
     ]
     .into_iter()
     .zip(totals)
-    .take(modes)
+    .filter(|(_, m)| m.cases > 0)
     {
         println!(
             "{locale} {mode} {} {} {} {} {} {}",
@@ -262,6 +274,95 @@ impl Breakdown {
     }
 }
 
+struct Data<'a> {
+    aff: &'a str,
+    dic: &'a str,
+    locale: &'a str,
+    dictionary: &'a HunspellDictionary,
+    counts: &'a Counts,
+}
+impl Data<'_> {
+    fn benchmark(self, mode: &str, inputs: &[&str], started: std::time::Instant) -> Result<()> {
+        let Self {
+            aff,
+            dic,
+            locale,
+            dictionary,
+            counts,
+        } = self;
+        let index = match mode {
+            "default" => None,
+            "roots" | "forms" | "ranked" | "expanded" | "geometry" => {
+                Some(search::Index::new(aff, dic)?)
+            }
+            _ => return Err("unknown benchmark mode".into()),
+        };
+        let extra = if matches!(mode, "expanded" | "geometry") {
+            Some((
+                affix::Affixes::new(aff, dic)?,
+                multi::Multi::new(index.as_ref().ok_or("missing index")?, counts),
+            ))
+        } else {
+            None
+        };
+        let setup = started.elapsed();
+        let run = |typo: &str| {
+            let mut words = dictionary.suggest_within(typo, None).words;
+            if let Some(index) = &index {
+                let original_len = words.len();
+                expand(index, dictionary, typo, &mut words);
+                if mode != "roots" {
+                    index.add_forms(dictionary, locale, typo, &mut words);
+                }
+                if let Some((affixes, multi)) = &extra {
+                    multi.add(index, dictionary, typo, &mut words);
+                    affixes.add(dictionary, typo, &mut words);
+                }
+                let scoring = if mode == "geometry" {
+                    Scoring::Geometry(locale)
+                } else if matches!(mode, "ranked" | "expanded") {
+                    Scoring::Ranked(locale)
+                } else {
+                    Scoring::Model(locale)
+                };
+                rank(typo, &mut words, counts, scoring, original_len);
+            }
+            std::hint::black_box(words);
+        };
+        measure(locale, mode, setup, inputs, run)
+    }
+}
+
+fn merge_forms(words: &mut Vec<String>, forms: Vec<String>) {
+    for word in forms {
+        if !words.contains(&word) {
+            words.push(word);
+        }
+    }
+}
+
+fn export_candidates(
+    locale: &str,
+    typo: &str,
+    target: &str,
+    words: &mut [String],
+    counts: &Counts,
+    original_len: usize,
+) -> Result<()> {
+    use std::fmt::Write;
+    // Preserve cases with no suggestions, and keep the label out of selection.
+    rank(typo, words, counts, Scoring::Ranked(locale), original_len);
+    let mut row = format!("{locale}\t{typo}\t{target}");
+    for word in words.iter().take(10) {
+        let key = word.replace('’', "'").to_lowercase();
+        let count = counts.get(&key).copied().unwrap_or(1);
+        let cost = error_model::cost(locale, typo, word);
+        write!(row, "\t{word}\t{count}\t{cost}")?;
+    }
+    println!("{row}");
+    Ok(())
+}
+
 const LOCALES: [&str; 6] = ["en_US", "de_DE", "de_AT", "es_ES", "fr_FR", "it_IT"];
 
 fn suggestions(dictionary: &HunspellDictionary, typo: &str, target: &str) -> Result<Vec<String>> {
@@ -284,16 +385,27 @@ fn main() -> Result<()> {
         return Err("no evaluation cases".into());
     }
     let cases = read_cases(datasets)?;
+    let export = env::var_os("FERROLEX_EXPORT_CANDIDATES").is_some();
     let benchmark = env::var("FERROLEX_BENCH_MODE").ok();
-    if benchmark.is_none() {
+    if benchmark.is_none() && !export {
         println!("locale mode cases top1 top3 found wins_vs_frequency losses_vs_frequency");
     }
+    evaluate_locales(directory, tables, &cases, export, benchmark.as_deref())
+}
+
+fn evaluate_locales(
+    directory: &str,
+    tables: &str,
+    cases: &[(String, String, String)],
+    export: bool,
+    benchmark: Option<&str>,
+) -> Result<()> {
     for locale in LOCALES {
         if !cases.iter().any(|(l, _, _)| l == locale) {
             continue;
         }
         let started = std::time::Instant::now();
-        let counts = if benchmark.as_deref() == Some("default") {
+        let counts = if benchmark == Some("default") {
             Counts::new()
         } else {
             load(Path::new(tables), &locale[..2])?
@@ -304,47 +416,41 @@ fn main() -> Result<()> {
         let dictionary =
             import_with_options(aff.as_bytes(), dic.as_bytes(), ImportOptions::default())?;
         let supports_index = matches!(locale, "en_US" | "de_DE" | "de_AT");
-        if let Some(mode) = &benchmark {
-            if mode != "default" && !supports_index {
-                return Err(format!("no search index for {locale}").into());
-            }
+        if !supports_index && (export || benchmark.is_some_and(|m| m != "default")) {
+            return Err(format!("no search index for {locale}").into());
+        }
+        if let Some(mode) = benchmark {
             let inputs: Vec<_> = cases
                 .iter()
                 .filter(|(l, _, _)| l == locale)
                 .map(|(_, word, _)| word.as_str())
                 .collect();
-            let index = match mode.as_str() {
-                "default" => None,
-                "roots" | "forms" | "ranked" => Some(search::Index::new(&aff, &dic)?),
-                _ => return Err("expected default, roots, forms or ranked".into()),
-            };
-            let setup = started.elapsed();
-            let run = |typo: &str| {
-                let mut words = dictionary.suggest_within(typo, None).words;
-                if let Some(index) = &index {
-                    let original_len = words.len();
-                    expand(index, &dictionary, typo, &mut words);
-                    if mode != "roots" {
-                        index.add_forms(&dictionary, locale, typo, &mut words);
-                    }
-                    let scoring = if mode == "ranked" {
-                        Scoring::Ranked(locale)
-                    } else {
-                        Scoring::Model(locale)
-                    };
-                    rank(typo, &mut words, &counts, scoring, original_len);
-                }
-                std::hint::black_box(words);
-            };
-            measure(locale, mode, setup, &inputs, run)?;
+            Data {
+                aff: &aff,
+                dic: &dic,
+                locale,
+                dictionary: &dictionary,
+                counts: &counts,
+            }
+            .benchmark(mode, &inputs, started)?;
             continue;
         }
-        // The experimental index and error models only cover German and English.
         let index = supports_index
             .then(|| search::Index::new(&aff, &dic))
             .transpose()?;
-        let mut breakdown = env::var_os("FERROLEX_ERROR_BREAKDOWN").map(|_| Breakdown::default());
-        let mut totals: [Metrics; 7] = Default::default();
+        let models = if let Some(index) = &index {
+            Some((
+                index,
+                affix::Affixes::new(&aff, &dic)?,
+                multi::Multi::new(index, &counts),
+            ))
+        } else {
+            None
+        };
+        let mut breakdown = env::var_os("FERROLEX_ERROR_BREAKDOWN")
+            .filter(|_| supports_index)
+            .map(|_| Breakdown::default());
+        let mut totals: [Metrics; 11] = Default::default();
         for (_, typo, target) in cases.iter().filter(|(l, _, _)| l == locale) {
             let mut list = suggestions(&dictionary, typo, target)?;
             let place = |items: &[String]| items.iter().position(|w| w == target);
@@ -357,7 +463,9 @@ fn main() -> Result<()> {
             let baseline = evaluate(&list, Scoring::Frequency);
             totals[0].record(place(&list), baseline);
             totals[1].record(baseline, baseline);
-            let Some(index) = &index else { continue };
+            let Some((index, affixes, multi)) = &models else {
+                continue;
+            };
             totals[2].record(evaluate(&list, Scoring::Model(locale)), baseline);
             expand(index, &dictionary, typo, &mut list);
             totals[3].record(evaluate(&list, Scoring::Frequency), baseline);
@@ -366,12 +474,25 @@ fn main() -> Result<()> {
             totals[5].record(evaluate(&list, Scoring::Model(locale)), baseline);
             let ranked = evaluate(&list, Scoring::Ranked(locale));
             totals[6].record(ranked, baseline);
-            if let Some(stats) = &mut breakdown {
+            let mut inflected = list.clone();
+            affixes.add(&dictionary, typo, &mut inflected);
+            totals[7].record(evaluate(&inflected, Scoring::Ranked(locale)), baseline);
+            multi.add(index, &dictionary, typo, &mut list);
+            totals[8].record(evaluate(&list, Scoring::Ranked(locale)), baseline);
+            merge_forms(&mut list, inflected);
+            totals[9].record(evaluate(&list, Scoring::Ranked(locale)), baseline);
+            totals[10].record(evaluate(&list, Scoring::Geometry(locale)), baseline);
+            if export {
+                export_candidates(locale, typo, target, &mut list, &counts, original_len)?;
+            } else if let Some(stats) = &mut breakdown {
                 stats.record(&dictionary, typo, target, ranked);
             }
         }
-        print_metrics(locale, totals, if index.is_some() { 7 } else { 2 });
-        if let (Some(_), Some(stats)) = (index, breakdown) {
+        if export {
+            continue;
+        }
+        print_metrics(locale, totals);
+        if let Some(stats) = breakdown {
             stats.report(locale);
         }
     }

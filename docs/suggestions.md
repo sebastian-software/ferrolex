@@ -231,8 +231,8 @@ The earlier independent sample and the blind sample are reserved for evaluation.
 
 ### Two-edit search and language-specific costs
 
-The same example prints six experimental modes alongside the default.
-All six use the same frequency counts. The last two columns of the output
+The same example prints ten experimental modes alongside the default.
+All ten use the same frequency counts. The last two columns of the output
 count first-place gains and losses against `frequency` on the same inputs.
 We fixed the scoring rules before evaluating the two reserved samples.
 
@@ -370,6 +370,105 @@ bash -ec 'source reference/hunspell/common.sh'
 python3 scripts/observed-errors.py target/toefl.tsv target/merlin.zip target/dictionaries --score
 FERROLEX_ERROR_BREAKDOWN=1 cargo run --release -p ferrolex-hunspell --example frequency_rank -- \
   target/dictionaries ../ferrolex-words/frequencies target/observed.tsv
+```
+
+### Wider search and keyboard distance
+
+We used the observed errors above to investigate missing candidates. These
+are follow-up measurements on known samples, not a fresh blind evaluation.
+The library and bindings do not use these experimental indexes.
+
+| Corpus | Mode | First | Top three | Anywhere |
+| --- | --- | ---: | ---: | ---: |
+| TOEFL-Spell | ranked | 2,309 | 2,605 | 2,712 |
+| TOEFL-Spell | affix | 2,316 | 2,631 | 2,770 |
+| TOEFL-Spell | multi | 2,324 | 2,639 | 2,766 |
+| TOEFL-Spell | expanded | 2,328 | 2,650 | 2,809 |
+| TOEFL-Spell | geometry | 2,327 | 2,645 | 2,809 |
+| MERLIN | ranked | 728 | 826 | 878 |
+| MERLIN | affix | 738 | 866 | 962 |
+| MERLIN | multi | 742 | 846 | 920 |
+| MERLIN | expanded | 745 | 878 | 997 |
+| MERLIN | geometry | 743 | 879 | 997 |
+
+- `affix` applies one prefix or suffix to flagged stems in the benchmark
+  dictionaries. For inputs of 4–24 characters it checks forms within two
+  edits and requires a Hunspell explanation with an affix. The experiment
+  does not support flag aliases or explicit FLAG directives.
+- `multi` searches roots and frequency-table words within three edits for
+  inputs of 5–24 characters with no suggestion within one edit. Character
+  counts filter candidates before exact distance checks. Corpus words need
+  a dictionary derivation as an inflection or compound.
+- `expanded` takes the union of both searches and keeps the ranked scoring
+  rules. Across 4,096 observed errors it found 216 more targets, with 36
+  more first-place hits. On the 1,080 synthetic cases it found 1,063 instead
+  of 1,053 but first-place hits fell from 963 to 961. On the separate 150
+  cases they fell from 145 to 144.
+- `geometry` uses the same candidates as `expanded`. It extends horizontal
+  adjacency to staggered QWERTY and QWERTZ rows. For ordinary substitutions,
+  squared key-center distances in quarter-key units up to 20 cost six points,
+  up to 32 cost seven, and larger or unknown distances cost eight.
+  [Touch models](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/p194-goodman.pdf)
+  can use a Gaussian likelihood around each key. Our text input lacks touch
+  coordinates and device layout. The heuristic lost three first-place hits
+  overall on the observed samples, which do not identify touchscreen users.
+
+In one local release run over 360 blind cases per locale, the extra indexes
+increased startup time, peak process memory and median latency. Run
+`scripts/measure-suggestion-search.py` with the dictionary and frequency
+directories to compare modes in fresh processes.
+
+| Locale | Setup (ms), ranked → expanded | Peak RSS (MiB) | Median query (ms) |
+| --- | ---: | ---: | ---: |
+| en_US | 35.7 → 46.8 | 18.3 → 23.6 | 1.05 → 1.49 |
+| de_DE | 179.7 → 260.5 | 70.4 → 97.0 | 2.29 → 3.38 |
+| de_AT | 173.2 → 262.3 | 72.2 → 104.7 | 4.21 → 5.81 |
+
+### Learning from observed spelling errors
+
+The offline experiment reranks the first ten candidates from `expanded`.
+It leaves the engine unchanged. With five-fold cross-validation, the learned
+error features added 120 first-place hits beyond reweighting the other signals.
+The combined gain over `expanded` was 166 hits (227 gains and 61 losses).
+
+| Sample | Cases | Expanded first | Signals first | Errors first | Errors top three |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TOEFL-Spell | 2,927 | 2,328 | 2,364 | 2,463 | 2,710 |
+| MERLIN | 1,169 | 745 | 755 | 776 | 920 |
+| Synthetic en_US | 360 | 330 | 323 | 335 | 354 |
+| Synthetic de_DE | 360 | 310 | 309 | 321 | 344 |
+| Synthetic de_AT | 360 | 321 | 315 | 319 | 342 |
+
+Both models fit a softmax over each candidate list for eight passes with a
+fixed shuffle seed. The signals model uses reciprocal rank, log frequency,
+missing frequency, weighted edit cost and mismatches at either end. The
+errors model adds counts of insertions, omissions, substitutions and adjacent
+swaps plus their specific letter changes. It traces one minimum-cost alignment
+from candidate to input. Equally short alignments can imply different errors.
+A missing target contributes a miss but no training update.
+
+Within each observed corpus, all variants of a case-folded correction go in
+the same fold. Each model trains on the other four folds. This measures
+transfer to other words within known corpora. It does not separate authors.
+For the synthetic rows we train on the full observed corpus for the language
+and reject overlap with training words. The German model loses two first
+places on Austrian German. The synthetic rows were used for earlier search
+experiments, so their results are a transfer check on this reranker.
+
+After preparing the observed pairs above, run these commands from the root.
+Keep exported lists local with the source data. The TSV starts with locale,
+input and target, followed by triples of candidate, frequency count and edit
+cost. A count of one denotes a missing frequency.
+
+```sh
+cargo build --release -p ferrolex-hunspell --example frequency_rank
+for file in target/observed.tsv tests/data/misspellings-blind.tsv; do
+  FERROLEX_EXPORT_CANDIDATES=1 target/release/examples/frequency_rank \
+    target/dictionaries ../ferrolex-words/frequencies "$file" > "target/$(basename "$file").candidates"
+done
+python3 scripts/learn_errors.py target/observed.tsv.candidates
+python3 scripts/learn_errors.py target/observed.tsv.candidates --test target/misspellings-blind.tsv.candidates
+python3 scripts/test_learn_errors.py
 ```
 
 ### Reproducing the measurements

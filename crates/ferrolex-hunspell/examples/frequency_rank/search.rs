@@ -8,7 +8,7 @@ const PREFIX: usize = 7;
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
-    roots: Vec<&'a str>,
+    pub(super) roots: Vec<&'a str>,
     restricted: HashSet<String>,
     // Each distinct prefix points to a range of sorted roots.
     starts: Vec<u32>,
@@ -162,7 +162,7 @@ impl<'a> Index<'a> {
 
     // Check an inflection or compound with the real affix rules. A stem
     // restricted to compounds or requiring an affix is valid in that role.
-    fn derived(&self, dictionary: &HunspellDictionary, word: &str) -> bool {
+    pub(super) fn derived(&self, dictionary: &HunspellDictionary, word: &str) -> bool {
         if self.restricted.contains(&word.to_lowercase()) {
             return false;
         }
