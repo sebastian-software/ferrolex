@@ -151,6 +151,37 @@ and among the first three in 95. Lucene mode put it first in 83.
 The compound rule raised the ferrolex score from 86 to 90 by moving
 `Kaffeehaus`, `Maturaprüfung`, `Innenstadt`, and `Kopfhörer` to first place.
 
+### Independent sample
+
+We froze [150 new pairs](../tests/data/misspellings-independent.tsv) in
+`dd901bb` before scoring the ranking from `6fadfb6`. Each dictionary gets
+50 cases. No typo or target repeats a word from either earlier sample.
+We checked spelling eligibility before scoring. Keep these cases out of
+ranking development so they remain a separate evaluation.
+
+| Source | Misspellings | First | Among the first three | Anywhere |
+| --- | ---: | ---: | ---: | ---: |
+| Independent ferrolex en_US | 50 | 45 | 49 | 50 |
+| Independent Hunspell en_US | 50 | 44 | 49 | 50 |
+| Independent Lucene mode en_US | 50 | 44 | 49 | 50 |
+| Independent ferrolex de_DE | 50 | 42 | 47 | 50 |
+| Independent Hunspell de_DE | 50 | 41 | 49 | 50 |
+| Independent Lucene mode de_DE | 50 | 36 | 46 | 49 |
+| Independent ferrolex de_AT | 50 | 44 | 49 | 50 |
+| Independent Hunspell de_AT | 50 | 43 | 49 | 49 |
+| Independent Lucene mode de_AT | 50 | 39 | 46 | 49 |
+
+Ferrolex ranked 131 targets first, native Hunspell 128 and Lucene mode 119.
+Only ferrolex ranked the target first in five cases, including `Schneebal`.
+Only Hunspell did so for `desparate` and `Krankenhauß` in this head-to-head
+comparison. Hunspell put 147 targets in the first three, ferrolex 145 and
+Lucene mode 141. Ferrolex returned all 150 targets somewhere in the list.
+
+These are synthetic errors without sentence context. For example, both
+`Erfahrung` and `Erfahrungen` are plausible for `Erfahrungn`, but only the
+plural counts here. The small differences do not establish which engine
+works best on real text.
+
 ### Reproducing the measurements
 
 The original pairs are in `tests/data/misspellings.tsv` and the separate sample

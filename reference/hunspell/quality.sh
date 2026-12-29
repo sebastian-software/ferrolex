@@ -33,4 +33,5 @@ score() {
 for locale in en_US de_DE de_AT; do
   score "$locale" misspellings ""
   score "$locale" misspellings-holdout "Holdout "
+  score "$locale" misspellings-independent "Independent "
 done
