@@ -12,6 +12,7 @@ use ferrolex::{
 };
 
 const MISSPELLINGS: &str = include_str!("data/misspellings.tsv");
+const INDEPENDENT: &str = include_str!("data/misspellings-independent.tsv");
 const HOLDOUT: &str = include_str!("data/misspellings-holdout.tsv");
 
 #[test]
@@ -20,6 +21,7 @@ fn every_misspelling_has_one_target_in_a_measured_locale() {
     for line in MISSPELLINGS
         .lines()
         .chain(HOLDOUT.lines())
+        .chain(INDEPENDENT.lines())
         .filter(|line| !line.starts_with('#'))
     {
         let fields: Vec<_> = line.split('\t').collect();
@@ -32,6 +34,28 @@ fn every_misspelling_has_one_target_in_a_measured_locale() {
         }
         assert_ne!(typo, target, "{line}");
         assert!(seen.insert((locale, typo)), "duplicate typo in {line}");
+    }
+}
+
+#[test]
+fn independent_cases_share_neither_typos_nor_targets_with_tuning_data() {
+    let locales = ["en_US", "de_DE", "de_AT"];
+    let mut seen: std::collections::HashSet<_> = locales
+        .into_iter()
+        .flat_map(|locale| {
+            [MISSPELLINGS, HOLDOUT]
+                .into_iter()
+                .flat_map(move |data| misspellings(data, locale))
+        })
+        .flat_map(|(typo, target)| [typo, target])
+        .collect();
+    for locale in locales {
+        assert_eq!(misspellings(INDEPENDENT, locale).count(), 50);
+        for (typo, target) in misspellings(INDEPENDENT, locale) {
+            for word in [typo, target] {
+                assert!(seen.insert(word), "reused word: {word}");
+            }
+        }
     }
 }
 
@@ -198,6 +222,12 @@ fn the_documented_suggestion_quality_is_the_measured_one() {
             rows.push(measure(
                 HOLDOUT,
                 &format!("Holdout {name}"),
+                locale,
+                dictionary,
+            ));
+            rows.push(measure(
+                INDEPENDENT,
+                &format!("Independent {name}"),
                 locale,
                 dictionary,
             ));
