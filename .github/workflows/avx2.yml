@@ -1,0 +1,76 @@
+name: AVX2 suggestion benchmark
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/avx2.yml'
+      - 'crates/ferrolex-hunspell/src/trigram_scorer.rs'
+      - 'crates/ferrolex-hunspell/src/suggestible_entry_cache.rs'
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Commit to compare against
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -C target-feature=+avx2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || inputs.baseline }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify AVX2 and record the environment
+        run: |
+          grep -qw avx2 /proc/cpuinfo || { echo "::error::Runner lacks AVX2"; exit 1; }
+          rustup toolchain install
+          {
+            lscpu | grep 'Model name'
+            rustc -V
+            git -C baseline rev-parse HEAD
+            git rev-parse HEAD
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Generate one shared input set
+        run: |
+          scripts/fetch-dictionaries.sh target/dictionaries en_US de_DE de_AT
+          reference/lucene/run.sh target/results catalog=target/dictionaries
+      - name: Build both revisions with AVX2
+        run: |
+          for tree in baseline .; do
+            cargo build --locked --release --manifest-path "$tree/Cargo.toml" -p ferrolex-hunspell --example measure_speed
+          done
+          cargo test --locked --release -p ferrolex-hunspell --lib trigram_scorer
+      - name: Compare warmed searches on the same runner
+        run: |
+          for tree in baseline . . baseline; do
+            "$tree/target/release/examples/measure_speed" target/results/catalog en_US de_DE de_AT |
+              awk -v tree="$tree" '$2 == "suggest:" {print tree, $1, $3}'
+          done | tee target/timings
+          awk '
+            { sum[$2,$1] += $3; count[$2,$1]++; locales[$2]=1 }
+            END {
+              print "| Locale | Base (us) | Head (us) | Time saved |"
+              print "| --- | ---: | ---: | ---: |"
+              if (length(locales) != 3) exit 1
+              for (l in locales) {
+                if (count[l,"baseline"] != 2 || count[l,"."] != 2) exit 1
+                a=sum[l,"baseline"]/2; b=sum[l,"."]/2
+                printf "| %s | %.2f | %.2f | %.1f%% |\n", l, a, b, 100*(1-b/a)
+              }
+            }' target/timings | tee -a "$GITHUB_STEP_SUMMARY"
