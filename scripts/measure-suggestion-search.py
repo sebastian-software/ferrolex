@@ -16,7 +16,7 @@ def main():
         parser.error("peak RSS reporting supports macOS and Linux")
     binary = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "release/examples/frequency_rank"
     rows = Path("tests/data/misspellings-blind.tsv").read_text(encoding="utf-8").splitlines()
-    modes = ["default", "roots", "forms", "ranked"]
+    modes = ["default", "roots", "forms", "ranked", "expanded", "geometry"]
     with tempfile.TemporaryDirectory() as work:
         for locale in ("en_US", "de_DE", "de_AT"):
             cases = Path(work) / f"{locale}.tsv"
