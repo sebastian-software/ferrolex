@@ -31,6 +31,20 @@ affix file has both language tables beside it. Keep the credits in
 Newer bundles also include `en.errors-v2.tsv` or `de.errors-v2.tsv`.
 Readers prefer these when present and use the original table otherwise.
 
+When `en.pairs.tsv` or `de.pairs.tsv` is present, the bundle automatically
+uses [calibrated context scores](#calibrating-tatoeba-counts) for queries
+with neighboring words. The pair file must be a regular file of at most
+8 MiB with sorted, unique pairs. Its language and source SHA-256 header
+must match the frequency table. A missing or invalid pair file leaves
+single-word ranking available. Loading a valid table retains its UTF-8 data
+and a four-byte offset per pair.
+
+`ferrolex analyze --suggest` supplies adjacent words in prose on the same
+line, separated by spaces or tabs. It skips context for identifier segments.
+In Rust, call `suggester.suggest_with_context("sieze", Some("to"), Some("the"))`
+on a `Suggester` using the bundle. Pass `None` at sentence boundaries.
+Single-word calls keep their existing order.
+
 An import from bytes has no file location. In Rust, use the same bytes
 to attach the bundle, or pass both tables directly to `with_ranking`.
 
@@ -636,7 +650,7 @@ python3 scripts/evaluate_context.py target/merlin.zip \
 
 ### Calibrating Tatoeba counts
 
-When both callbacks use the matching `*.freq.tsv` and `*.pairs.tsv` tables
+For manual ranking outside a bundle, when both callbacks use the matching `*.freq.tsv` and `*.pairs.tsv` tables
 from ferrolex-words, call `model.with_tatoeba_context()` when loading the
 model. This selects the calibration from the model language. Keep the
 default for counts from a small collection of similar documents.

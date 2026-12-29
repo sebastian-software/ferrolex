@@ -2,6 +2,7 @@
 mod affix;
 mod common;
 mod multi;
+mod pairs;
 mod search;
 
 use crate as engine;
@@ -20,6 +21,7 @@ struct Data {
     dic: String,
     frequencies: String,
     model: LearnedRanker,
+    pairs: Option<pairs::Pairs>,
 }
 
 struct Indexes<'a> {
@@ -55,16 +57,16 @@ impl HunspellDictionary {
         frequencies: &str,
         weights: &str,
     ) -> Self {
-        self.ranking = Ranking::load(locale, aff, dic, frequencies, weights)
+        self.ranking = Ranking::load(locale, aff, dic, frequencies, weights, None)
             .ok()
             .map(Box::new);
         self
     }
 
-    /// Looks for language frequency and error files next to a bundled affix file.
+    /// Looks for language frequency, optional pair and error files next to a bundled affix file.
     /// Use the same affix and dictionary bytes as for import.
     #[must_use]
-    pub fn with_bundle(self, path: &Path, aff: &[u8], dic: &[u8]) -> Self {
+    pub fn with_bundle(mut self, path: &Path, aff: &[u8], dic: &[u8]) -> Self {
         let Some(locale @ ("de_DE" | "de_AT" | "en_US" | "it_IT" | "cs_CZ")) =
             path.file_stem().and_then(|s| s.to_str())
         else {
@@ -73,7 +75,12 @@ impl HunspellDictionary {
         let read = |kind: &str| {
             let file = path.with_file_name(format!("{}.{kind}.tsv", &locale[..2]));
             let metadata = file.symlink_metadata().ok()?;
-            if !metadata.is_file() || metadata.len() > 4_194_304 {
+            let limit = if kind == "pairs" {
+                8_388_608
+            } else {
+                4_194_304
+            };
+            if !metadata.is_file() || metadata.len() > limit {
                 return None;
             }
             std::fs::read_to_string(file).ok()
@@ -84,7 +91,10 @@ impl HunspellDictionary {
         let Some(freq) = read("freq") else {
             return self;
         };
-        self.with_ranking(locale, aff, dic, &freq, &weights)
+        self.ranking = Ranking::load(locale, aff, dic, &freq, &weights, read("pairs"))
+            .ok()
+            .map(Box::new);
+        self
     }
 
     /// Whether this dictionary uses a language model to rank suggestions.
@@ -95,7 +105,18 @@ impl HunspellDictionary {
 }
 
 impl Ranking {
-    fn load(locale: &str, aff: &[u8], dic: &[u8], freq: &str, weights: &str) -> Result<Self> {
+    pub(super) fn uses_context(&self) -> bool {
+        self.borrow_owner().pairs.is_some()
+    }
+
+    fn load(
+        locale: &str,
+        aff: &[u8],
+        dic: &[u8],
+        freq: &str,
+        weights: &str,
+        pairs: Option<String>,
+    ) -> Result<Self> {
         let (language, region) = locale.split_once('_').unwrap_or((locale, "XX"));
         if language.len() != 2
             || !language.bytes().all(|b| b.is_ascii_lowercase())
@@ -122,6 +143,8 @@ impl Ranking {
         {
             return Err("wrong language".into());
         }
+        let pairs = pairs.and_then(|text| pairs::Pairs::load(text, freq, language));
+        let model = LearnedRanker::from_tsv(weights).ok_or("invalid weights")?;
         let data = Data {
             locale: locale.to_owned(),
             aff: if expand {
@@ -135,7 +158,12 @@ impl Ranking {
                 String::new()
             },
             frequencies: freq.to_owned(),
-            model: LearnedRanker::from_tsv(weights).ok_or("invalid weights")?,
+            model: if pairs.is_some() {
+                model.with_tatoeba_context()
+            } else {
+                model
+            },
+            pairs,
         };
         Self::try_new(data, |data| {
             // The affix index and root list share only immutable inputs.
@@ -195,6 +223,7 @@ impl Ranking {
         words: &mut Vec<String>,
         started: Instant,
         limit: Option<Duration>,
+        neighbors: (Option<&str>, Option<&str>),
     ) -> bool {
         if !(2..=24).contains(&typo.chars().count())
             || !typo.chars().all(char::is_alphabetic)
@@ -209,10 +238,20 @@ impl Ranking {
         if expired() {
             return false;
         }
-        let rerank = |items: &mut [String]| {
-            data.model.rerank(typo, items, |key| {
-                indexes.counts.get(key).copied().unwrap_or(1)
-            });
+        let rerank = |words: &mut [String]| {
+            let frequency = |key: &str| indexes.counts.get(key).copied().unwrap_or(1);
+            if let Some(pairs) = &data.pairs {
+                data.model.rerank_with_context(
+                    typo,
+                    words,
+                    frequency,
+                    neighbors.0,
+                    neighbors.1,
+                    |left, right| pairs.count(left, right),
+                );
+            } else {
+                data.model.rerank(typo, words, frequency);
+            }
         };
         let Some(expansion) = &indexes.expansion else {
             rerank(words);
@@ -267,6 +306,21 @@ mod tests {
     const DIC: &[u8] = b"3\ncat\ncut\ncot/!\n";
     const FREQ: &str = "# ferrolex-frequency-v1 en\ncat\t5\ncut\t100\ncot\t500\n";
     const MODEL: &str = "ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0";
+
+    #[test]
+    fn context_also_ranks_without_an_expanded_index() {
+        let source = format!("# Source SHA-256: {}", "a".repeat(64));
+        let freq = format!("# ferrolex-frequency-v1 it\n{source}\ncat\t5\ncut\t6\n");
+        let pairs = format!("# ferrolex-pairs-v1 it\n{source}\na\tcat\t5\n");
+        let model = MODEL.replace("\ten", "\tit");
+        let mut dictionary = import(AFF, DIC).unwrap();
+        dictionary.ranking = Some(Box::new(
+            super::Ranking::load("it_IT", AFF, DIC, &freq, &model, Some(pairs)).unwrap(),
+        ));
+        assert_eq!(dictionary.suggest_within("cet", None).words[0], "cut");
+        let result = dictionary.suggest_with_context("cet", Some("a"), None, None);
+        assert_eq!(result.words[0], "cat");
+    }
 
     #[test]
     fn multilingual_models_only_reorder_the_plain_candidates() {
