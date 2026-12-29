@@ -203,7 +203,9 @@ impl<'s> GeneratingSuggester<'s> {
                 }
                 self.speller.spend(SCORING_WORK)?;
                 let root = entry.root.iter().copied();
-                let score = if entry.is_lower_case {
+                let score = if let Some(score) = entry.score {
+                    score
+                } else if entry.is_lower_case {
                     scorer.score(root)
                 } else {
                     scorer.score(root.map(|c| dictionary.case_fold(c)))

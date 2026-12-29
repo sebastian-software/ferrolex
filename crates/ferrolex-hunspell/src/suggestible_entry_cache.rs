@@ -45,6 +45,7 @@ pub(crate) struct SuggestibleEntryCache {
 
 #[derive(Debug, Default)]
 struct Section {
+    postings: rustc_hash::FxHashMap<u64, Vec<u16>>,
     /// The words one after another.
     roots: Vec<char>,
     /// The characters of each word in lower case.
@@ -64,9 +65,40 @@ struct EntryData {
 pub(crate) struct CachedEntry<'c> {
     pub(crate) root: &'c [char],
     pub(crate) limit: i32,
+    pub(crate) score: Option<i32>,
     pub(crate) has_title_case: bool,
     pub(crate) is_lower_case: bool,
     pub(crate) forms: Forms<'c>,
+}
+
+// One Unicode scalar plus one fits in 21 bits. Nonzero digits preserve
+// leading NULs and distinguish different lengths without allocating keys.
+fn grams(word: &[char]) -> impl Iterator<Item = u64> {
+    (1..=3).flat_map(move |n| {
+        word.windows(n).map(|part| {
+            part.iter()
+                .fold(0, |key, &c| (key << 21) | (u64::from(c) + 1))
+        })
+    })
+}
+
+impl Section {
+    fn scores(&self, word: &[char]) -> Option<Vec<u8>> {
+        // At most 64 + 63 + 62 hits per entry. Longer inputs use the scanner.
+        if self.postings.is_empty() || word.len() > 64 {
+            return None;
+        }
+        let mut scores = vec![0; self.entries.len()];
+        // Each occurrence in the query counts once if present anywhere in the root.
+        for gram in grams(word) {
+            if let Some(ids) = self.postings.get(&gram) {
+                for &id in ids {
+                    scores[usize::from(id)] += 1;
+                }
+            }
+        }
+        Some(scores)
+    }
 }
 
 impl SuggestibleEntryCache {
@@ -97,6 +129,31 @@ impl SuggestibleEntryCache {
         Self { sections }
     }
 
+    /// Index common lengths in ranked bundles. Small sections are cheap to scan.
+    /// Fall back to the scanner for large sections or unusually diverse alphabets.
+    pub(crate) fn index(&mut self, dictionary: &Dictionary) {
+        for (length, section) in self.sections.iter_mut().enumerate().skip(1).take(24) {
+            if !(256..=usize::from(u16::MAX) + 1).contains(&section.entries.len()) {
+                continue;
+            }
+            let mut folded = Vec::with_capacity(length);
+            for (id, root) in (0..=u16::MAX).zip(section.roots.chunks_exact(length)) {
+                folded.clear();
+                folded.extend(root.iter().map(|&c| dictionary.case_fold(c)));
+                for gram in grams(&folded) {
+                    let list = section.postings.entry(gram).or_default();
+                    if list.last() != Some(&id) {
+                        list.push(id);
+                    }
+                }
+                if section.postings.len() > 32768 {
+                    section.postings = rustc_hash::FxHashMap::default();
+                    break;
+                }
+            }
+        }
+    }
+
     /// Calls the processor for every entry with a length within the range, both ends
     /// inclusive.
     pub(crate) fn process_words<'c, E>(
@@ -114,15 +171,24 @@ impl SuggestibleEntryCache {
         {
             let roots = section.roots.chunks_exact(length);
             let entries = section.entries.iter();
+            let indexed = section.scores(scorer.word);
             let (blocks, tail) = section.char_sets.as_chunks::<LANES>();
-            let limits = blocks
+            let mut limits = blocks
                 .iter()
                 .flat_map(|block| scorer.limits(block))
                 .chain(tail.iter().map(|&set| scorer.limit(set)));
-            for ((entry, root), limit) in entries.zip(roots).zip(limits) {
+            for (i, (entry, root)) in entries.zip(roots).enumerate() {
+                let score = indexed.as_ref().map(|values| i32::from(values[i]));
+                // Only an identical initial can earn the raw common-prefix bonus.
+                let limit = match score {
+                    Some(value) if root.first() != scorer.word.first() => value,
+                    Some(value) => value + i32::try_from(length).expect("bounded root length"),
+                    None => limits.next().expect("one character set per entry"),
+                };
                 processor(CachedEntry {
                     root,
                     limit,
+                    score,
                     has_title_case: entry.has_title_case,
                     is_lower_case: entry.is_lower_case,
                     forms: dictionary
@@ -132,5 +198,44 @@ impl SuggestibleEntryCache {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fmt::Write;
+
+    #[test]
+    fn indexed_scores_match_scanning_with_repetition_and_case_folding() {
+        let mut words = String::from("300\n");
+        for i in 0..300 {
+            writeln!(words, "Äaaa{i:03}").unwrap();
+        }
+        let loaded = crate::import(b"SET UTF-8\n", words.as_bytes()).expect("fixture");
+        let dictionary = &loaded.dictionary;
+        let mut cache = SuggestibleEntryCache::new(dictionary);
+        cache.index(dictionary);
+        for input in [
+            "äaaa001",
+            "Äaaa111",
+            "aaaaaaa",
+            "missing",
+            &"a".repeat(64),
+            &"a".repeat(65),
+        ] {
+            let word = crate::to_chars(input);
+            let scorer = TrigramScorer::new(&word);
+            let mut seen = 0;
+            let Ok(()) = cache.process_words(dictionary, &scorer, 7, 7, |entry| {
+                let expected = scorer.score(entry.root.iter().map(|&c| dictionary.case_fold(c)));
+                assert_eq!(entry.score, (word.len() <= 64).then_some(expected));
+                let prefix = crate::word_storage::common_prefix(&word, entry.root);
+                assert!(entry.limit >= expected + i32::try_from(prefix).unwrap());
+                seen += 1;
+                Ok::<_, Infallible>(())
+            });
+            assert!(seen >= 300);
+        }
     }
 }

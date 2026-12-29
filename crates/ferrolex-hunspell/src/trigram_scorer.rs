@@ -35,7 +35,7 @@ const SLOTS: usize = 256;
 /// it occurs. Shifting and intersecting the sets gives the positions where a longer
 /// substring ends, and thereby also how often it occurs.
 pub(crate) struct TrigramScorer<'w> {
-    word: &'w [char],
+    pub(crate) word: &'w [char],
     /// An open-addressing hash table from characters to positions, or `None` if the
     /// word has too many characters.
     table: Option<Box<[(char, u128); SLOTS]>>,
