@@ -104,6 +104,22 @@ impl LearnedRanker {
     /// Ties retain their input order. Lists with inputs or shortlisted words
     /// longer than 64 characters stay unchanged to bound alignment work.
     pub fn rerank(&self, typo: &str, words: &mut [String], frequency: impl Fn(&str) -> u64) {
+        self.rerank_with_context(typo, words, frequency, None, None, |_, _| 0);
+    }
+
+    /// Like [`Self::rerank`], with optional immediate neighbors in reading order.
+    /// Pass None at sentence boundaries. The pair callback receives lowercase
+    /// words with straight apostrophes and should return zero for unknown pairs.
+    /// Each observed pair contributes 0.75 * log2(1 + count) to the score.
+    pub fn rerank_with_context(
+        &self,
+        typo: &str,
+        words: &mut [String],
+        frequency: impl Fn(&str) -> u64,
+        previous: Option<&str>,
+        next: Option<&str>,
+        pair_count: impl Fn(&str, &str) -> u32,
+    ) {
         let n = words.len().min(self.shortlist_len());
         let head = &mut words[..n];
         if n < 2
@@ -113,10 +129,14 @@ impl LearnedRanker {
             return;
         }
         let input: Vec<_> = typo.to_lowercase().chars().collect();
+        let normalize = |word: &str| word.to_lowercase().replace('’', "'");
+        let previous = previous.map(normalize);
+        let next = next.map(normalize);
         let mut scores = [0.; V2_LIMIT];
         for (i, word) in head.iter().enumerate() {
             let lower = word.to_lowercase();
-            let count = frequency(&lower.replace('’', "'")).max(1);
+            let key = lower.replace('’', "'");
+            let count = frequency(&key).max(1);
             let cost = error_model::cost(self.locale, typo, word);
             let w = &self.weights;
             #[expect(
@@ -130,6 +150,13 @@ impl LearnedRanker {
                 + w[4] * f64::from(word.chars().next_back() != typo.chars().next_back())
                 + w[5] * f64::from(count == 1);
             scores[i] = base;
+            let evidence = |a: &str, b: &str| (1. + f64::from(pair_count(a, b))).log2();
+            if let Some(left) = &previous {
+                scores[i] += 0.75 * evidence(left, &key);
+            }
+            if let Some(right) = &next {
+                scores[i] += 0.75 * evidence(&key, right);
+            }
             let candidate: Vec<_> = lower.chars().collect();
             let mut vowels = 0_u32;
             align(&candidate, &input, |edit| {
@@ -238,6 +265,31 @@ mod tests {
             let model = LearnedRanker::from_tsv(&format!("{header}\t{extra}")).expect("v2");
             let mut words = ["nur".into(), "Tuch".into(), "Tür".into()];
             model.rerank("tur", &mut words, |_| 1);
+            assert_eq!(words[0], expected);
+        }
+    }
+
+    #[test]
+    fn neighbors_are_directional_and_missing_evidence_preserves_ties() {
+        let model = LearnedRanker::from_tsv(MODEL).expect("model");
+        for (previous, next, expected) in [
+            (Some("IT’S"), None, "rain"),
+            (None, Some("Station"), "train"),
+            (Some("unknown"), None, "ran"),
+            (None, None, "ran"),
+        ] {
+            let mut words = ["ran".into(), "rain".into(), "train".into()];
+            model.rerank_with_context(
+                "rainn",
+                &mut words,
+                |_| 1,
+                previous,
+                next,
+                |a, b| match (a, b) {
+                    ("it's", "rain") | ("train", "station") => u32::MAX,
+                    _ => 0,
+                },
+            );
             assert_eq!(words[0], expected);
         }
     }
