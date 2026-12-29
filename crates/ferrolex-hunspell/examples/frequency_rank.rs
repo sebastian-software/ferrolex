@@ -332,6 +332,36 @@ impl Data<'_> {
     }
 }
 
+fn merge_forms(words: &mut Vec<String>, forms: Vec<String>) {
+    for word in forms {
+        if !words.contains(&word) {
+            words.push(word);
+        }
+    }
+}
+
+fn export_candidates(
+    locale: &str,
+    typo: &str,
+    target: &str,
+    words: &mut [String],
+    counts: &Counts,
+    original_len: usize,
+) -> Result<()> {
+    use std::fmt::Write;
+    // Preserve cases with no suggestions, and keep the label out of selection.
+    rank(typo, words, counts, Scoring::Ranked(locale), original_len);
+    let mut row = format!("{locale}\t{typo}\t{target}");
+    for word in words.iter().take(10) {
+        let key = word.replace('’', "'").to_lowercase();
+        let count = counts.get(&key).copied().unwrap_or(1);
+        let cost = error_model::cost(locale, typo, word);
+        write!(row, "\t{word}\t{count}\t{cost}")?;
+    }
+    println!("{row}");
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let [directory, tables, datasets @ ..] = args.as_slice() else {
@@ -341,8 +371,9 @@ fn main() -> Result<()> {
         return Err("no evaluation cases".into());
     }
     let cases = read_cases(datasets)?;
+    let export = env::var_os("FERROLEX_EXPORT_CANDIDATES").is_some();
     let benchmark = env::var("FERROLEX_BENCH_MODE").ok();
-    if benchmark.is_none() {
+    if benchmark.is_none() && !export {
         println!("locale mode cases top1 top3 found wins_vs_frequency losses_vs_frequency");
     }
     for locale in ["en_US", "de_DE", "de_AT"] {
@@ -414,16 +445,17 @@ fn main() -> Result<()> {
             totals[7].record(evaluate(&inflected, Scoring::Ranked(locale)), baseline);
             multi.add(&index, &dictionary, typo, &mut list.words);
             totals[8].record(evaluate(&list.words, Scoring::Ranked(locale)), baseline);
-            for word in inflected {
-                if !list.words.contains(&word) {
-                    list.words.push(word);
-                }
-            }
+            merge_forms(&mut list.words, inflected);
             totals[9].record(evaluate(&list.words, Scoring::Ranked(locale)), baseline);
             totals[10].record(evaluate(&list.words, Scoring::Geometry(locale)), baseline);
-            if let Some(stats) = &mut breakdown {
+            if export {
+                export_candidates(locale, typo, target, &mut list.words, &counts, original_len)?;
+            } else if let Some(stats) = &mut breakdown {
                 stats.record(&dictionary, typo, target, ranked);
             }
+        }
+        if export {
+            continue;
         }
         print_metrics(locale, totals);
         if let Some(stats) = breakdown {

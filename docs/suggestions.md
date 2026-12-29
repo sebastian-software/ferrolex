@@ -424,6 +424,53 @@ directories to compare modes in fresh processes.
 | de_DE | 179.7 → 260.5 | 70.4 → 97.0 | 2.29 → 3.38 |
 | de_AT | 173.2 → 262.3 | 72.2 → 104.7 | 4.21 → 5.81 |
 
+### Learning from observed spelling errors
+
+The offline experiment reranks the first ten candidates from `expanded`.
+It leaves the engine unchanged. With five-fold cross-validation, the learned
+error features added 120 first-place hits beyond reweighting the other signals.
+The combined gain over `expanded` was 166 hits (227 gains and 61 losses).
+
+| Sample | Cases | Expanded first | Signals first | Errors first | Errors top three |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TOEFL-Spell | 2,927 | 2,328 | 2,364 | 2,463 | 2,710 |
+| MERLIN | 1,169 | 745 | 755 | 776 | 920 |
+| Synthetic en_US | 360 | 330 | 323 | 335 | 354 |
+| Synthetic de_DE | 360 | 310 | 309 | 321 | 344 |
+| Synthetic de_AT | 360 | 321 | 315 | 319 | 342 |
+
+Both models fit a softmax over each candidate list for eight passes with a
+fixed shuffle seed. The signals model uses reciprocal rank, log frequency,
+missing frequency, weighted edit cost and mismatches at either end. The
+errors model adds counts of insertions, omissions, substitutions and adjacent
+swaps plus their specific letter changes. It traces one minimum-cost alignment
+from candidate to input. Equally short alignments can imply different errors.
+A missing target contributes a miss but no training update.
+
+Within each observed corpus, all variants of a case-folded correction go in
+the same fold. Each model trains on the other four folds. This measures
+transfer to other words within known corpora. It does not separate authors.
+For the synthetic rows we train on the full observed corpus for the language
+and reject overlap with training words. The German model loses two first
+places on Austrian German. The synthetic rows were used for earlier search
+experiments, so their results are a transfer check on this reranker.
+
+After preparing the observed pairs above, run these commands from the root.
+Keep exported lists local with the source data. The TSV starts with locale,
+input and target, followed by triples of candidate, frequency count and edit
+cost. A count of one denotes a missing frequency.
+
+```sh
+cargo build --release -p ferrolex-hunspell --example frequency_rank
+for file in target/observed.tsv tests/data/misspellings-blind.tsv; do
+  FERROLEX_EXPORT_CANDIDATES=1 target/release/examples/frequency_rank \
+    target/dictionaries ../ferrolex-words/frequencies "$file" > "target/$(basename "$file").candidates"
+done
+python3 scripts/learn_errors.py target/observed.tsv.candidates
+python3 scripts/learn_errors.py target/observed.tsv.candidates --test target/misspellings-blind.tsv.candidates
+python3 scripts/test_learn_errors.py
+```
+
 ### Reproducing the measurements
 
 The samples are in `tests/data/misspellings*.tsv`. New ones have to be your own; do not
