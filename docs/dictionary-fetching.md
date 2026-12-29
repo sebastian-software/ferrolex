@@ -50,9 +50,10 @@ The files also work with Hunspell and other programs that read this format.
 
 ## Catalog
 
-[ferrolex-words v0.1.0](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.1.0)
-supplies `de_AT`, `de_CH`, `de_DE`, `en_GB`, `en_US`, `es_ES`, `fr_FR`, `it_IT`,
-`nl_NL`, `pl_PL`, and `pt_BR`. Report missing words for these dictionaries
+[ferrolex-words v0.2.0](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.2.0)
+supplies `cs_CZ`, `de_AT`, `de_CH`, `de_DE`, `en_GB`, `en_US`, `es_ES`, `fr_FR`,
+`it_IT`, `lb_LU`, `nb_NO`, `nl_NL`, `nn_NO`, `pl_PL`, `pt_BR`, `sk_SK`, `sv_SE`,
+and `tr_TR`. Report missing words for these dictionaries
 [in ferrolex-words](https://github.com/sebastian-software/ferrolex-words/issues).
 The other dictionaries come from [LibreOffice revision f2ff9905](https://github.com/LibreOffice/dictionaries/tree/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d).
 
@@ -62,33 +63,38 @@ When updating from LibreOffice, change paths ending in `de_DE_frami.aff` or
 
 | Locale | Language | Download | License | Notice |
 | --- | --- | --- | --- | --- |
-| `en_GB` | English (UK) | [en_GB.zip](https://assets.ferrolex.dev/dictionaries/en_GB/32133f569a013467/en_GB.zip), 1.5&nbsp;MB | `LGPL-3.0-or-later AND LGPL-2.1-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/en_GB) |
-| `de_CH` | German (Switzerland) | [de_CH.zip](https://assets.ferrolex.dev/dictionaries/de_CH/63eb31ff0db7f4fa/de_CH.zip), 5.8&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/de_CH) |
-| `de_AT` | German (Austria) | [de_AT.zip](https://assets.ferrolex.dev/dictionaries/de_AT/81ed287084509435/de_AT.zip), 5.8&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/de_AT) |
-| `en_US` | English (US) | [en_US.zip](https://assets.ferrolex.dev/dictionaries/en_US/dffa42522930e36b/en_US.zip), 568&nbsp;KB | `LicenseRef-SCOWL` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/en_US) |
-| `de_DE` | German (Germany) | [de_DE.zip](https://assets.ferrolex.dev/dictionaries/de_DE/cf2e28b126531316/de_DE.zip), 5.7&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/de_DE) |
+| `en_GB` | English (UK) | [en_GB.zip](https://assets.ferrolex.dev/dictionaries/en_GB/556212605dcfd542/en_GB.zip), 1.5&nbsp;MB | `LGPL-3.0-or-later AND LGPL-2.1-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/en_GB) |
+| `de_CH` | German (Switzerland) | [de_CH.zip](https://assets.ferrolex.dev/dictionaries/de_CH/df08b79f081d2d53/de_CH.zip), 5.7&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/de_CH) |
+| `de_AT` | German (Austria) | [de_AT.zip](https://assets.ferrolex.dev/dictionaries/de_AT/c7d0dba1cbb47a97/de_AT.zip), 5.7&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/de_AT) |
+| `en_US` | English (US) | [en_US.zip](https://assets.ferrolex.dev/dictionaries/en_US/c05eda6794e8203b/en_US.zip), 562&nbsp;KB | `LicenseRef-SCOWL` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/en_US) |
+| `de_DE` | German (Germany) | [de_DE.zip](https://assets.ferrolex.dev/dictionaries/de_DE/3cf5d5a352113e2b/de_DE.zip), 5.7&nbsp;MB | `GPL-2.0-only OR GPL-3.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/de_DE) |
 | `hu_HU` | Hungarian | [hu_HU.zip](https://assets.ferrolex.dev/dictionaries/hu_HU/807212a6f7c83ead/hu_HU.zip), 889&nbsp;KB | `MPL-2.0 OR LGPL-3.0-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/hu_HU/README_hu_HU.txt) |
-| `es_ES` | Spanish | [es_ES.zip](https://assets.ferrolex.dev/dictionaries/es_ES/2f91b75a511ccd6c/es_ES.zip), 1.0&nbsp;MB | `GPL-3.0-or-later OR LGPL-3.0-or-later OR MPL-1.1+` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/es_ES) |
-| `fr_FR` | French | [fr_FR.zip](https://assets.ferrolex.dev/dictionaries/fr_FR/9e02b3df7a3050fb/fr_FR.zip), 1.5&nbsp;MB | `MPL-2.0` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/fr_FR) |
-| `it_IT` | Italian | [it_IT.zip](https://assets.ferrolex.dev/dictionaries/it_IT/957003f203e951c9/it_IT.zip), 1.5&nbsp;MB | `GPL-3.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/it_IT) |
-| `pt_BR` | Portuguese (Brazil) | [pt_BR.zip](https://assets.ferrolex.dev/dictionaries/pt_BR/4e663283d6ee6cf2/pt_BR.zip), 771&nbsp;KB | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/pt_BR) |
+| `es_ES` | Spanish | [es_ES.zip](https://assets.ferrolex.dev/dictionaries/es_ES/7e1f509cf40d728e/es_ES.zip), 1.0&nbsp;MB | `GPL-3.0-or-later OR LGPL-3.0-or-later OR MPL-1.1+` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/es_ES) |
+| `fr_FR` | French | [fr_FR.zip](https://assets.ferrolex.dev/dictionaries/fr_FR/2613415bd0d7dda6/fr_FR.zip), 1.5&nbsp;MB | `MPL-2.0` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/fr_FR) |
+| `it_IT` | Italian | [it_IT.zip](https://assets.ferrolex.dev/dictionaries/it_IT/d932b31bdc0dadb1/it_IT.zip), 1.5&nbsp;MB | `GPL-3.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/it_IT) |
+| `pt_BR` | Portuguese (Brazil) | [pt_BR.zip](https://assets.ferrolex.dev/dictionaries/pt_BR/5b928d1c19220d30/pt_BR.zip), 764&nbsp;KB | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/pt_BR) |
 | `pt_PT` | Portuguese (Portugal) | [pt_PT.zip](https://assets.ferrolex.dev/dictionaries/pt_PT/85c236e62493fa65/pt_PT.zip), 257&nbsp;KB | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/pt_PT/LICENSES.txt) |
-| `nl_NL` | Dutch | [nl_NL.zip](https://assets.ferrolex.dev/dictionaries/nl_NL/7bb2d0cb8e386551/nl_NL.zip), 2.7&nbsp;MB | `BSD-3-Clause OR CC-BY-3.0` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/nl_NL) |
-| `pl_PL` | Polish | [pl_PL.zip](https://assets.ferrolex.dev/dictionaries/pl_PL/b3ac001b468c246a/pl_PL.zip), 6.1&nbsp;MB | `Apache-2.0 OR CC-BY-4.0 OR MPL-1.1 OR LGPL-2.1-only OR GPL-2.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.1.0/languages/pl_PL) |
+| `nl_NL` | Dutch | [nl_NL.zip](https://assets.ferrolex.dev/dictionaries/nl_NL/2b3740858ba96e2a/nl_NL.zip), 2.7&nbsp;MB | `BSD-3-Clause OR CC-BY-3.0` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/nl_NL) |
+| `pl_PL` | Polish | [pl_PL.zip](https://assets.ferrolex.dev/dictionaries/pl_PL/e4eef68701e94a82/pl_PL.zip), 6.1&nbsp;MB | `Apache-2.0 OR CC-BY-4.0 OR MPL-1.1 OR LGPL-2.1-only OR GPL-2.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/pl_PL) |
 | `ru_RU` | Russian | [ru_RU.zip](https://assets.ferrolex.dev/dictionaries/ru_RU/1d39d941bec73514/ru_RU.zip), 604&nbsp;KB | `BSD-3-Clause` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ru_RU/README_ru_RU.txt) |
-| `tr_TR` | Turkish | [tr_TR.zip](https://assets.ferrolex.dev/dictionaries/tr_TR/747751aa5ed3d8e5/tr_TR.zip), 14.6&nbsp;MB | `MPL-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/tr_TR/LICENSE) |
+| `tr_TR` | Turkish | [tr_TR.zip](https://assets.ferrolex.dev/dictionaries/tr_TR/102e35e4434a941a/tr_TR.zip), 38.5&nbsp;MB | `MPL-2.0` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/tr_TR) |
 | `ar` | Arabic | [ar.zip](https://assets.ferrolex.dev/dictionaries/ar/2ea0c6d2decd07bd/ar.zip), 1.6&nbsp;MB | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ar/COPYING.txt) |
 | `uk_UA` | Ukrainian | [uk_UA.zip](https://assets.ferrolex.dev/dictionaries/uk_UA/2baa4b1e70e0f8d4/uk_UA.zip), 1.6&nbsp;MB | `MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/uk_UA/README_uk_UA.txt) |
 | `id_ID` | Indonesian | [id_ID.zip](https://assets.ferrolex.dev/dictionaries/id_ID/04520ad8252f4ab6/id_ID.zip), 205&nbsp;KB | `LGPL-3.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/id/LICENSE-dict) |
 | `hi_IN` | Hindi | [hi_IN.zip](https://assets.ferrolex.dev/dictionaries/hi_IN/7cfe70a328b77143/hi_IN.zip), 1.3&nbsp;MB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/hi_IN/COPYING) |
 | `bn_BD` | Bengali | [bn_BD.zip](https://assets.ferrolex.dev/dictionaries/bn_BD/b28638372bed1714/bn_BD.zip), 441&nbsp;KB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/bn_BD/COPYING) |
-| `cs_CZ` | Czech | [cs_CZ.zip](https://assets.ferrolex.dev/dictionaries/cs_CZ/005f2305d964d834/cs_CZ.zip), 1.0&nbsp;MB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/cs_CZ/README_cs.txt) |
+| `cs_CZ` | Czech | [cs_CZ.zip](https://assets.ferrolex.dev/dictionaries/cs_CZ/a807cfc15a9f3cc6/cs_CZ.zip), 3.9&nbsp;MB | `GPL-2.0-only` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/cs_CZ) |
 | `da_DK` | Danish | [da_DK.zip](https://assets.ferrolex.dev/dictionaries/da_DK/8c8d952711128b49/da_DK.zip), 938&nbsp;KB | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/da_DK/README_da_DK.txt) |
 | `el_GR` | Greek | [el_GR.zip](https://assets.ferrolex.dev/dictionaries/el_GR/98140511694725fb/el_GR.zip), 2.2&nbsp;MB | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/el_GR/README_el_GR.txt) |
 | `fa_IR` | Persian | [fa_IR.zip](https://assets.ferrolex.dev/dictionaries/fa_IR/0ce28b9bfd0022d9/fa_IR.zip), 373&nbsp;KB | `Apache-2.0` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/fa_IR/LICENSE) |
 | `ko_KR` | Korean | [ko_KR.zip](https://assets.ferrolex.dev/dictionaries/ko_KR/9e5b78585e9fd2e8/ko_KR.zip), 868&nbsp;KB | `GPL-3.0-or-later` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ko_KR/README_ko_KR.txt) |
 | `ro_RO` | Romanian | [ro_RO.zip](https://assets.ferrolex.dev/dictionaries/ro_RO/f6b34c4f70038a92/ro_RO.zip), 621&nbsp;KB | `GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/ro/README_EN.txt) |
 | `vi_VN` | Vietnamese | [vi_VN.zip](https://assets.ferrolex.dev/dictionaries/vi_VN/081187198c36cb33/vi_VN.zip), 25&nbsp;KB | `GPL-2.0-only` | [notice](https://github.com/LibreOffice/dictionaries/blob/f2ff99058268502bdcf4cad25c1ca2935ad8aa7d/vi/LICENSES-en.txt) |
+| `lb_LU` | Luxembourgish | [lb_LU.zip](https://assets.ferrolex.dev/dictionaries/lb_LU/de340cc0e4b90afb/lb_LU.zip), 3.8&nbsp;MB | `EUPL-1.1` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/lb_LU) |
+| `nb_NO` | Norwegian Bokmål | [nb_NO.zip](https://assets.ferrolex.dev/dictionaries/nb_NO/6f4acc90fd19cfe6/nb_NO.zip), 9.4&nbsp;MB | `GPL-2.0-only AND CC-BY-4.0 AND LicenseRef-CLARIN-PUB-BY` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/nb_NO) |
+| `nn_NO` | Norwegian Nynorsk | [nn_NO.zip](https://assets.ferrolex.dev/dictionaries/nn_NO/edcd92b17fe0bd65/nn_NO.zip), 6.5&nbsp;MB | `GPL-2.0-only AND CC-BY-4.0 AND LicenseRef-CLARIN-PUB-BY` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/nn_NO) |
+| `sk_SK` | Slovak | [sk_SK.zip](https://assets.ferrolex.dev/dictionaries/sk_SK/7999f695166a269a/sk_SK.zip), 3.7&nbsp;MB | `GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/sk_SK) |
+| `sv_SE` | Swedish | [sv_SE.zip](https://assets.ferrolex.dev/dictionaries/sv_SE/7616276643090c0b/sv_SE.zip), 11.5&nbsp;MB | `CC-BY-4.0` | [notice](https://github.com/sebastian-software/ferrolex-words/tree/v0.2.0/languages/sv_SE) |
 
 ### Source files
 
@@ -102,6 +108,7 @@ For Korean, download the source archive separately.
 The license expressions were reviewed for the exact files. They are no legal advice.
 `OR` means that you can choose one of the licenses. `AND` means both apply.
 The US English archive describes `LicenseRef-SCOWL` in `README_en_US.txt`.
+Both Norwegian archives include `CLARIN-PUB-BY.html` for `LicenseRef-CLARIN-PUB-BY`.
 If you pass a dictionary on, you have to comply with its license. The license of
 ferrolex does not cover it.
 
@@ -110,15 +117,14 @@ ferrolex does not cover it.
 [Compatibility](compatibility.md) shows how well each dictionary works. The Bengali one
 is slightly malformed. `install` takes care of that; other commands need `--tolerant`.
 
+Swedish uses [SALDO’s morphology](https://doi.org/10.23695/agcm-ny22). It recognizes
+listed compounds but cannot infer new ones.
+
 The catalog covers the 20 languages that
 [most websites use](https://w3techs.com/technologies/overview/content_language), except for
-Chinese, Japanese, and Swedish. These languages are missing:
+Chinese and Japanese. These languages are missing:
 
 - Chinese and Japanese: ferrolex cannot split texts without spaces into words.
-- Swedish: [hunspell-sv](https://github.com/yeager/hunspell-sv) publishes its
-  source dictionary and build script. Its [copyright notes](https://github.com/yeager/hunspell-sv/blob/be3019cda05ae52822f6554e6e368cfb09979147/debian/copyright)
-  leave the terms for some contributions unresolved. We still need to verify
-  redistribution rights, including those for the SAOL 15 additions.
 - Telugu: the dictionary rejects more than half of the words in correct texts.
 - Finnish and Urdu: the collection has no dictionaries for them.
 
