@@ -240,7 +240,7 @@ fn downloads_without_online_services_fail_and_name_the_archive() {
                 3,
                 &[
                     reason,
-                    "unpack it into `dictionaries`",
+                    "unpack it into `dictionaries/vi_VN`",
                     "https://assets.ferrolex.dev/dictionaries/vi_VN/",
                 ],
             );

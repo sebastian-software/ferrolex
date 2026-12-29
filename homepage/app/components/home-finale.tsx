@@ -22,10 +22,10 @@ function Provenance() {
         </p>
         <p>
           The dictionaries in the catalog come from{" "}
-          <a href="https://github.com/sebastian-software/ferrolex-words">ferrolex-words</a> and the{" "}
-          <a href="https://github.com/LibreOffice/dictionaries">LibreOffice dictionaries project</a>{" "}
-          and belong to their authors. Each keeps its own license. Ferrolex itself is licensed under
-          Apache-2.0.
+          <a href="https://github.com/sebastian-software/ferrolex-words">ferrolex-words</a>. Many
+          originate in the{" "}
+          <a href="https://github.com/LibreOffice/dictionaries">LibreOffice dictionaries project</a>
+          . Each keeps its own license. Ferrolex itself is licensed under Apache-2.0.
         </p>
       </div>
       <MonoPhotograph {...opening} placement="side" />

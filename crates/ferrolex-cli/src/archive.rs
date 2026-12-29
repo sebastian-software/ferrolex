@@ -15,14 +15,7 @@ pub(crate) struct DictionaryFiles {
 
 /// Unpacks the affix file and the dictionary file.
 pub(crate) fn unpack(archive: &[u8], dictionary: CatalogDictionary) -> io::Result<DictionaryFiles> {
-    let read = |file_name: &str| {
-        let path = if dictionary.is_ferrolex_words() {
-            file_name.to_owned()
-        } else {
-            format!("{}/{file_name}", dictionary.locale())
-        };
-        read_file(archive, &path, MAX_FILE_BYTES)
-    };
+    let read = |file_name: &str| read_file(archive, file_name, MAX_FILE_BYTES);
     Ok(DictionaryFiles {
         aff: read(dictionary.aff_file_name())?,
         dic: read(dictionary.dic_file_name())?,
@@ -119,9 +112,9 @@ mod tests {
     #[test]
     fn unpacks_both_files() {
         let archive = archive(&[
-            ("de_DE/README.txt", b"about"),
-            ("da_DK/da_DK.aff", b"SET UTF-8"),
-            ("da_DK/da_DK.dic", b"1\nWort"),
+            ("NOTICE.txt", b"about"),
+            ("da_DK.aff", b"SET UTF-8"),
+            ("da_DK.dic", b"1\nWort"),
         ]);
         let files =
             unpack(&archive, find_locale("da_DK").unwrap()).expect("the archive has both files");

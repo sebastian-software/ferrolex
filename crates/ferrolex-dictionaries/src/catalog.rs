@@ -1,21 +1,14 @@
-//! Reviewed dictionaries from ferrolex-words and `LibreOffice`.
+//! Reviewed dictionaries from ferrolex-words.
 
-use crate::{archives, sources};
+use crate::sources;
 
-/// Immutable `LibreOffice` revision used by the built-in source catalog.
+/// Last standalone `LibreOffice` revision, retained for API compatibility.
 pub const LIBREOFFICE_REVISION: &str = "f2ff99058268502bdcf4cad25c1ca2935ad8aa7d";
 
 /// Release used for dictionaries from ferrolex-words.
-pub const WORDS_RELEASE: &str = "v0.2.0";
+pub const WORDS_RELEASE: &str = "v0.3.0";
 
-const LIBREOFFICE_RAW_BASE: &str = "https://raw.githubusercontent.com/LibreOffice/dictionaries";
 const DOWNLOAD_BASE: &str = "https://assets.ferrolex.dev/dictionaries";
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Origin {
-    LibreOffice { notice: &'static str },
-    FerrolexWords,
-}
 
 /// A reviewed dictionary in the built-in catalog.
 ///
@@ -25,7 +18,6 @@ pub struct CatalogDictionary {
     locale: &'static str,
     aff_path: &'static str,
     dic_path: &'static str,
-    origin: Origin,
     license_spdx_expression: &'static str,
     requires_tolerant_import: bool,
     pub(crate) aff_sha256: &'static str,
@@ -122,17 +114,13 @@ impl CatalogDictionary {
     /// Pinned repository revision.
     #[must_use]
     pub const fn revision(self) -> &'static str {
-        if self.is_ferrolex_words() {
-            WORDS_RELEASE
-        } else {
-            LIBREOFFICE_REVISION
-        }
+        WORDS_RELEASE
     }
 
     /// Whether this dictionary comes from a flat ferrolex-words release ZIP.
     #[must_use]
     pub const fn is_ferrolex_words(self) -> bool {
-        matches!(self.origin, Origin::FerrolexWords)
+        true
     }
 
     /// The original release archive for dictionaries distributed as a single ZIP.
@@ -186,25 +174,22 @@ impl CatalogDictionary {
     /// Direct affix URL, if upstream publishes separate files.
     #[must_use]
     pub fn aff_url(self) -> Option<String> {
-        (!self.is_ferrolex_words()).then(|| raw_url(self.aff_path))
+        None
     }
 
     /// Direct dictionary URL, if upstream publishes separate files.
     #[must_use]
     pub fn dic_url(self) -> Option<String> {
-        (!self.is_ferrolex_words()).then(|| raw_url(self.dic_path))
+        None
     }
 
     /// Upstream notice or release containing the license notice.
     #[must_use]
     pub fn license_notice_url(self) -> String {
-        match self.origin {
-            Origin::LibreOffice { notice } => raw_url(notice),
-            Origin::FerrolexWords => format!(
-                "https://github.com/sebastian-software/ferrolex-words/tree/{WORDS_RELEASE}/languages/{}",
-                self.locale
-            ),
-        }
+        format!(
+            "https://github.com/sebastian-software/ferrolex-words/tree/{WORDS_RELEASE}/languages/{}",
+            self.locale
+        )
     }
 
     /// The archive with which ferrolex offers this dictionary for download.
@@ -225,14 +210,13 @@ impl CatalogDictionary {
 
 /// All reviewed dictionaries available for installation.
 ///
-/// Their files are pinned to [`LIBREOFFICE_REVISION`] or [`WORDS_RELEASE`]. Chinese and Japanese are not included, because finding the words
+/// Their files are pinned to [`WORDS_RELEASE`]. Chinese and Japanese are not included, because finding the words
 /// in texts without spaces is a separate capability.
 pub const CATALOG: &[CatalogDictionary] = &[
     CatalogDictionary {
         locale: "en_GB",
         aff_path: "en_GB.aff",
         dic_path: "en_GB.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "LGPL-3.0-or-later AND LGPL-2.1-only",
         requires_tolerant_import: false,
         aff_sha256: "8e4fdead64f3857d5e038d012f221af7a7f1d67bb13b5152c0d467d5884d1b0d",
@@ -248,7 +232,6 @@ pub const CATALOG: &[CatalogDictionary] = &[
         locale: "de_CH",
         aff_path: "de_CH.aff",
         dic_path: "de_CH.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "GPL-2.0-only OR GPL-3.0-only",
         requires_tolerant_import: false,
         aff_sha256: "90098a73c39edae03b5421d04d8c17a08ab4ec0f36a42eeccaf87fe1f6bd994d",
@@ -264,7 +247,6 @@ pub const CATALOG: &[CatalogDictionary] = &[
         locale: "de_AT",
         aff_path: "de_AT.aff",
         dic_path: "de_AT.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "GPL-2.0-only OR GPL-3.0-only",
         requires_tolerant_import: false,
         aff_sha256: "91e32621f730234a6b504dd7f55f8d14c38ec540225328d04ccd089cbfa5ccbc",
@@ -280,7 +262,6 @@ pub const CATALOG: &[CatalogDictionary] = &[
         locale: "en_US",
         aff_path: "en_US.aff",
         dic_path: "en_US.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "LicenseRef-SCOWL",
         requires_tolerant_import: false,
         aff_sha256: "4bd18fe4b68ff2eb3ad25bbc43e3596bc4930572a1f5ac841071d80d69fa9693",
@@ -296,7 +277,6 @@ pub const CATALOG: &[CatalogDictionary] = &[
         locale: "de_DE",
         aff_path: "de_DE.aff",
         dic_path: "de_DE.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "GPL-2.0-only OR GPL-3.0-only",
         requires_tolerant_import: false,
         aff_sha256: "16c830bf7fd1c46a4e7327b78e5eed6223aa0e0b8b90b6771f7d0c1f2ee7a34a",
@@ -310,23 +290,23 @@ pub const CATALOG: &[CatalogDictionary] = &[
     },
     CatalogDictionary {
         locale: "hu_HU",
-        aff_path: "hu_HU/hu_HU.aff",
-        dic_path: "hu_HU/hu_HU.dic",
-        origin: Origin::LibreOffice {
-            notice: "hu_HU/README_hu_HU.txt",
-        },
+        aff_path: "hu_HU.aff",
+        dic_path: "hu_HU.dic",
         license_spdx_expression: "MPL-2.0 OR LGPL-3.0-or-later",
         requires_tolerant_import: false,
         aff_sha256: "f3a2748dd535cfde2142ab17d0f7f8e4787b03fb25a60829c69ac8d493db4802",
-        dic_sha256: "97293d670ad4a3b8e7eebef7e25c6e8e939b914c64b6b4672b2bf416b768f990",
-        archive: archives::HU_HU,
+        dic_sha256: "778bd69c04fd65811896f789c66b59cab673166b079e099169c68cd6b41ac903",
+        archive: DictionaryArchive {
+            locale: "hu_HU",
+            sha256: "18349d1edd592976a5cfa4ab859ef024cf0b35cb99761c80afdab562c9306936",
+            bytes: 4_165_277,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "es_ES",
         aff_path: "es_ES.aff",
         dic_path: "es_ES.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "GPL-3.0-or-later OR LGPL-3.0-or-later OR MPL-1.1+",
         requires_tolerant_import: false,
         aff_sha256: "e5da6786f099878b12a78d880856bfc78c319fadb278cfc33e8489ea7db00aa4",
@@ -342,7 +322,6 @@ pub const CATALOG: &[CatalogDictionary] = &[
         locale: "fr_FR",
         aff_path: "fr_FR.aff",
         dic_path: "fr_FR.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "MPL-2.0",
         requires_tolerant_import: false,
         aff_sha256: "9df1772ad2298ff74584397edbb1b3ffc39bb0975fa7cf135353d1d177ed7533",
@@ -358,7 +337,6 @@ pub const CATALOG: &[CatalogDictionary] = &[
         locale: "it_IT",
         aff_path: "it_IT.aff",
         dic_path: "it_IT.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "GPL-3.0-only",
         requires_tolerant_import: false,
         aff_sha256: "fc17fef98c81323da5c0e6352b9e711c0d06dce64aa267c0b08e879c1f181948",
@@ -374,7 +352,6 @@ pub const CATALOG: &[CatalogDictionary] = &[
         locale: "pt_BR",
         aff_path: "pt_BR.aff",
         dic_path: "pt_BR.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1",
         requires_tolerant_import: false,
         aff_sha256: "0e8280c3830d022a08bfeaf65858144fade8322544a24341dc584675c0744bf6",
@@ -388,23 +365,23 @@ pub const CATALOG: &[CatalogDictionary] = &[
     },
     CatalogDictionary {
         locale: "pt_PT",
-        aff_path: "pt_PT/pt_PT.aff",
-        dic_path: "pt_PT/pt_PT.dic",
-        origin: Origin::LibreOffice {
-            notice: "pt_PT/LICENSES.txt",
-        },
+        aff_path: "pt_PT.aff",
+        dic_path: "pt_PT.dic",
         license_spdx_expression: "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1",
         requires_tolerant_import: false,
-        aff_sha256: "975a209fcc892cb382fa5f34a28c391a39668661ce373ae071287809c5fcae24",
-        dic_sha256: "e29ba2d7aa8a2ad43e9cb46ac6473064b661545c87002aea90e18899d98d3cc9",
-        archive: archives::PT_PT,
+        aff_sha256: "97cdc96fa5ff0fd9415b7f25b0a72addf62e68b6f633a63c57343adb6409e98f",
+        dic_sha256: "02564824d2f6cb771adb812bd0b458df8835f28e803d2eedfd6645e8fed538d2",
+        archive: DictionaryArchive {
+            locale: "pt_PT",
+            sha256: "67c3933424b5971882ec634646e2ca4328484db43450873261c93b1eec5cbdcb",
+            bytes: 1_656_214,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "nl_NL",
         aff_path: "nl_NL.aff",
         dic_path: "nl_NL.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "BSD-3-Clause OR CC-BY-3.0",
         requires_tolerant_import: false,
         aff_sha256: "2c1072997aaad42ee1b5c28f13d3ec8ead02810cc90e396b9ac0e564a8dd93af",
@@ -420,7 +397,6 @@ pub const CATALOG: &[CatalogDictionary] = &[
         locale: "pl_PL",
         aff_path: "pl_PL.aff",
         dic_path: "pl_PL.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "Apache-2.0 OR CC-BY-4.0 OR MPL-1.1 OR LGPL-2.1-only OR GPL-2.0-only",
         requires_tolerant_import: false,
         aff_sha256: "a4e0155f95d45683834eedf6a486850ce0f04efbb2ed43156333f83d54319deb",
@@ -434,109 +410,113 @@ pub const CATALOG: &[CatalogDictionary] = &[
     },
     CatalogDictionary {
         locale: "ru_RU",
-        aff_path: "ru_RU/ru_RU.aff",
-        dic_path: "ru_RU/ru_RU.dic",
-        origin: Origin::LibreOffice {
-            notice: "ru_RU/README_ru_RU.txt",
-        },
+        aff_path: "ru_RU.aff",
+        dic_path: "ru_RU.dic",
         license_spdx_expression: "BSD-3-Clause",
         requires_tolerant_import: false,
-        aff_sha256: "38ce7d4af78e211e9bafe4bf7e3d6a2c420591136cb738ec6648f8fdf6524cd7",
-        dic_sha256: "f6047416a0204adbecf3a451b874ec8a97ee37e2cbc714466ef04d8dbcc0d6fc",
-        archive: archives::RU_RU,
+        aff_sha256: "8e18ab641f0217e6eccbc8764a5f9c7a615ff347c7839f1f07138d661aa2228c",
+        dic_sha256: "802e1b65b55aebf5dc36c46011bb0021e26765bd1d07723f66c0958c55ed7f59",
+        archive: DictionaryArchive {
+            locale: "ru_RU",
+            sha256: "7cb820579d65e8a0c85d8d92ed317398aef706b172c953943becd61a08c940b2",
+            bytes: 3_551_288,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "tr_TR",
         aff_path: "tr_TR.aff",
         dic_path: "tr_TR.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "MPL-2.0",
         requires_tolerant_import: false,
-        aff_sha256: "d503f3a29d525678e2b67eab57f7355a6e1dd5f28f06ef5bc45aa2a569d6a975",
-        dic_sha256: "3e4d1ed4ed691f29f31a1345d09a158347ac4a013bbd806ce582c6425992678a",
+        aff_sha256: "99348fe028a056816619e6b73987086fd6f20a767d7f6765857780abaef1c9d5",
+        dic_sha256: "7b91bafa481bf8f9f812df262934a273c866d6d41c3405fd4269a96ea9b9c34e",
         archive: DictionaryArchive {
             locale: "tr_TR",
-            sha256: "102e35e4434a941ac1736628f5b32d0b1e28e85cdb8b460c36bc0e3f4b0b2cbf",
-            bytes: 38_457_199,
+            sha256: "261390c87acae8319a0054ebba82742fcbf1b470982dcce1e29bd941f309908d",
+            bytes: 38_457_283,
         },
         sources: &[],
     },
     CatalogDictionary {
         locale: "ar",
-        aff_path: "ar/ar.aff",
-        dic_path: "ar/ar.dic",
-        origin: Origin::LibreOffice {
-            notice: "ar/COPYING.txt",
-        },
+        aff_path: "ar.aff",
+        dic_path: "ar.dic",
         license_spdx_expression: "GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1",
         requires_tolerant_import: false,
-        aff_sha256: "cec30b8621001e49618feb05aec1984c5fcfbf7d2ec309901d5cbf66585217a3",
-        dic_sha256: "2a3e5367f61c1583734db9d66734f5603e6be5c2d227cf5c5cd7e4ca586e34fe",
-        archive: archives::AR,
+        aff_sha256: "ccaa5cb9d1b8b8fae95d17dc59088edc3dfa5a563f7f20eb01ba2aecf7eaa740",
+        dic_sha256: "9132bf1ad0bfabeec183f74ed29c3cd0cb0e56e20404cf5d3e432d2e3a2faf47",
+        archive: DictionaryArchive {
+            locale: "ar",
+            sha256: "94362254a4a06821c6463e8caca7aa9474fe2866393c360419cda1f7fb20234a",
+            bytes: 7_377_668,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "uk_UA",
-        aff_path: "uk_UA/uk_UA.aff",
-        dic_path: "uk_UA/uk_UA.dic",
-        origin: Origin::LibreOffice {
-            notice: "uk_UA/README_uk_UA.txt",
-        },
+        aff_path: "uk_UA.aff",
+        dic_path: "uk_UA.dic",
         license_spdx_expression: "MPL-1.1",
         requires_tolerant_import: false,
-        aff_sha256: "2219dd15e9802adebc45722c60943b1472640260491af38dd3e43b07e75585e6",
-        dic_sha256: "2e5a9e67be63bdb089b3459addb5d71113319d13768e277bcae20f3cc1ad5a93",
-        archive: archives::UK_UA,
+        aff_sha256: "795e8458b72ffaa2b024c3e8eb845b6e8a8a1455b83e3d6a0fb64466de5aeb19",
+        dic_sha256: "a4da2fe541fa0a9b583cdecaf77abfd1cc8a5226e6a68f96d9b0ef7302321191",
+        archive: DictionaryArchive {
+            locale: "uk_UA",
+            sha256: "2e48c5c3c5545c41305b6925d0731a8210d1545b58cf761319aea56ef84f7435",
+            bytes: 9_159_645,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "id_ID",
-        aff_path: "id/id_ID.aff",
-        dic_path: "id/id_ID.dic",
-        origin: Origin::LibreOffice {
-            notice: "id/LICENSE-dict",
-        },
+        aff_path: "id_ID.aff",
+        dic_path: "id_ID.dic",
         license_spdx_expression: "LGPL-3.0-only",
         requires_tolerant_import: false,
-        aff_sha256: "c625d5b237a489c452cf1f9c666600103e8093667dff89e7030a24217995dc79",
-        dic_sha256: "775ff17a52801f3d2ee80120952fb44cc9bac6c3cf61740de775e439851a5803",
-        archive: archives::ID_ID,
+        aff_sha256: "62b5119ba4c5646a34d7e09e9de3939a90c3e8d1e00b23d8a93ef9312a8572d8",
+        dic_sha256: "b6fa8ea63ce15d8ab3097569181cab1a1a5b29d863a83cf9b60eb89bdc0dd913",
+        archive: DictionaryArchive {
+            locale: "id_ID",
+            sha256: "61127a24c47d1273a103e6ecb27bd5f0700e3510a7e694f473ad8f47cf7d6982",
+            bytes: 525_754,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "hi_IN",
-        aff_path: "hi_IN/hi_IN.aff",
-        dic_path: "hi_IN/hi_IN.dic",
-        origin: Origin::LibreOffice {
-            notice: "hi_IN/COPYING",
-        },
+        aff_path: "hi_IN.aff",
+        dic_path: "hi_IN.dic",
         license_spdx_expression: "GPL-2.0-only",
         requires_tolerant_import: false,
-        aff_sha256: "3ab96772dc3d1cdbec4141798efb8b7a091b92c9acbeb5dfd3c4998a5c508302",
-        dic_sha256: "1e01f962a02638ef73e3f8de3c44bfd854f7059d31c9fa96cff0b73a2840f9d9",
-        archive: archives::HI_IN,
+        aff_sha256: "04f537ead41831d22c7a3400063edd178912741809b320b0a8ce3325e13e46f0",
+        dic_sha256: "cc9da93d511858f7059a06bea7b19bd241653d9a7b75921c18e04a07fa1364b6",
+        archive: DictionaryArchive {
+            locale: "hi_IN",
+            sha256: "ad6a86139a8d0add42bd47341ba051f70a32809498cc174f61459e16690d412f",
+            bytes: 5_059_690,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "bn_BD",
-        aff_path: "bn_BD/bn_BD.aff",
-        dic_path: "bn_BD/bn_BD.dic",
-        origin: Origin::LibreOffice {
-            notice: "bn_BD/COPYING",
-        },
+        aff_path: "bn_BD.aff",
+        dic_path: "bn_BD.dic",
         license_spdx_expression: "GPL-2.0-only",
         requires_tolerant_import: true,
-        aff_sha256: "6beeacefab0f691cb415c9ab8de227091a3be65510c3d8c0479513b261e61b97",
-        dic_sha256: "cfc78b361861a726d22f0654d7c4e0b47f843c4a9e8b605c4c99e91ea683e116",
-        archive: archives::BN_BD,
+        aff_sha256: "5285a15868950ffcf6075460ce2bfecf5c42113d53ff18b95795e8225b8e0679",
+        dic_sha256: "a0a1dce25007d19816ec6d5ba6320df1ee3d81bd52f61c213de0d12a28e34dfc",
+        archive: DictionaryArchive {
+            locale: "bn_BD",
+            sha256: "0172a0b873984ac21327d839fcf26eefd4a19444ef0caed0fedf8a30a21f7f63",
+            bytes: 2_401_648,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "cs_CZ",
         aff_path: "cs_CZ.aff",
         dic_path: "cs_CZ.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "GPL-2.0-only",
         requires_tolerant_import: false,
         aff_sha256: "c356fe1f09f818475c91bf99c76ab9d5ca600b1ac98f17e054b42b0fd44204d8",
@@ -550,93 +530,98 @@ pub const CATALOG: &[CatalogDictionary] = &[
     },
     CatalogDictionary {
         locale: "da_DK",
-        aff_path: "da_DK/da_DK.aff",
-        dic_path: "da_DK/da_DK.dic",
-        origin: Origin::LibreOffice {
-            notice: "da_DK/README_da_DK.txt",
-        },
+        aff_path: "da_DK.aff",
+        dic_path: "da_DK.dic",
         license_spdx_expression: "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1",
         requires_tolerant_import: false,
-        aff_sha256: "ee4fe193d19b72aa64bc0d2b9bcdf44ee44f11d9b4e7dcf6da36fd0e91528561",
-        dic_sha256: "298aabeca362ee2c71836c5c7748d22080a460bd7193e6fbd2471f27a70d0fd3",
-        archive: archives::DA_DK,
+        aff_sha256: "95ffc1ceba399b877b98ccf2eb59b3de4475a139bd898899461377ea845e52da",
+        dic_sha256: "ce1bb0c71955af70558e318063cdf68ebf40d0357ec8a1b9c2bd343581a8065c",
+        archive: DictionaryArchive {
+            locale: "da_DK",
+            sha256: "e92804c2851e56862f38a8d22bf95ad00e0ed4bea8d5baa5ddee250c65b0e551",
+            bytes: 4_049_815,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "el_GR",
-        aff_path: "el_GR/el_GR.aff",
-        dic_path: "el_GR/el_GR.dic",
-        origin: Origin::LibreOffice {
-            notice: "el_GR/README_el_GR.txt",
-        },
+        aff_path: "el_GR.aff",
+        dic_path: "el_GR.dic",
         license_spdx_expression: "GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1",
         requires_tolerant_import: false,
-        aff_sha256: "868dfe13ad7d34251915a745e44d38542831463d56e60732ba3a5bc1dcca582a",
-        dic_sha256: "e5b9b9c2cf05bbc59e03fe302b462dae85968f822f4fc219a8ed2879d6943720",
-        archive: archives::EL_GR,
+        aff_sha256: "5d79c07cba54c25a3c8e5ff1b55607551efee896a82870cf06286a1a886543a3",
+        dic_sha256: "98b975e05a840ca6c3db4b4d57d0d92c231b67831032869eaa241de7e7ccb8ac",
+        archive: DictionaryArchive {
+            locale: "el_GR",
+            sha256: "14554d1803572188c8af64b6025d248da28df59a58ea795028b6afdd6934fa21",
+            bytes: 19_516_727,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "fa_IR",
-        aff_path: "fa_IR/fa-IR.aff",
-        dic_path: "fa_IR/fa-IR.dic",
-        origin: Origin::LibreOffice {
-            notice: "fa_IR/LICENSE",
-        },
+        aff_path: "fa_IR.aff",
+        dic_path: "fa_IR.dic",
         license_spdx_expression: "Apache-2.0",
         requires_tolerant_import: false,
-        aff_sha256: "cf7cd88fa8658b9c1bae8196b34ee2ff52456f6ce7a44482c1f5063feb6d8768",
-        dic_sha256: "314f31e059994f26e8016c834b14dfd10f74834b3f623a6040265b8f2a9dddab",
-        archive: archives::FA_IR,
+        aff_sha256: "9f9293094becdca90f9f54d117732f85b1156964daaf529a0b45a9bfaabf99b9",
+        dic_sha256: "61ee63deb77ee91369f8ce99e6d1c72d48ee8e08330aab6663cfc125b03a920c",
+        archive: DictionaryArchive {
+            locale: "fa_IR",
+            sha256: "1e042dcce32a4a017d76e72bff50e51f56650a1a230108b4075c570234e56bf3",
+            bytes: 2_596_848,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "ko_KR",
-        aff_path: "ko_KR/ko_KR.aff",
-        dic_path: "ko_KR/ko_KR.dic",
-        origin: Origin::LibreOffice {
-            notice: "ko_KR/README_ko_KR.txt",
-        },
+        aff_path: "ko_KR.aff",
+        dic_path: "ko_KR.dic",
         license_spdx_expression: "GPL-3.0-or-later",
         requires_tolerant_import: false,
-        aff_sha256: "43a984d8f1e2309490b69cfde31832d217a0b31164c67661e293efc096083688",
-        dic_sha256: "14117a72811ed6a083ed374ceb728b0846a689da6f4dbfe0a84d3b3bce124e80",
-        archive: archives::KO_KR,
+        aff_sha256: "8cf1c5c744f71533baa2d7abdd01cfb3f7738bde14eaf2eb186ea566c485290b",
+        dic_sha256: "5885a73bb5c47e620a567aa89068978335e7f81ab79ef832c0e96638bf3b74c2",
+        archive: DictionaryArchive {
+            locale: "ko_KR",
+            sha256: "33b4f243ba2ed6face4086782d49946fb3a29e8913e32ca0bd033653df47911d",
+            bytes: 30_032_076,
+        },
         sources: sources::KO_KR,
     },
     CatalogDictionary {
         locale: "ro_RO",
-        aff_path: "ro/ro_RO.aff",
-        dic_path: "ro/ro_RO.dic",
-        origin: Origin::LibreOffice {
-            notice: "ro/README_EN.txt",
-        },
+        aff_path: "ro_RO.aff",
+        dic_path: "ro_RO.dic",
         license_spdx_expression: "GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1",
         requires_tolerant_import: false,
-        aff_sha256: "0c83a02f0ac5202c068e60e1aef5ce99e13d7f6c92ae8e68ca8b9e06829edfd1",
-        dic_sha256: "c26a9356f598a0ae89e7be650f6bdd9ba70acce66b41d7ab14c0c68639b6ed33",
-        archive: archives::RO_RO,
+        aff_sha256: "506adeecc994dca3139bc0428f855234826fc702ecc04227553283cf852a84fc",
+        dic_sha256: "8727fe64cac527f50f68f82628e6cdc6eff1cf88167f833104a0076c46080b54",
+        archive: DictionaryArchive {
+            locale: "ro_RO",
+            sha256: "cd6d4fca4ed69a652ff82db540fa1bcad7e093ab3f8a6f63b0ec75476d1a92b4",
+            bytes: 2_331_762,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "vi_VN",
-        aff_path: "vi/vi_VN.aff",
-        dic_path: "vi/vi_VN.dic",
-        origin: Origin::LibreOffice {
-            notice: "vi/LICENSES-en.txt",
-        },
+        aff_path: "vi_VN.aff",
+        dic_path: "vi_VN.dic",
         license_spdx_expression: "GPL-2.0-only",
         requires_tolerant_import: false,
-        aff_sha256: "b58b31ba3cfbf1c5a3730f2cceb8652604180770020f291d2cf6c6fecc9721f4",
-        dic_sha256: "21d59c8385d2ac8d708bc5dfe83b62753d7769a8b2c9c38d319ce5c57bfba0c7",
-        archive: archives::VI_VN,
+        aff_sha256: "f2d65d3483dcbb6ebe603e086b7f7a93e10e2441971a3131d720ee4a0dc4ffc0",
+        dic_sha256: "fed33a90006462f4dfb86b7fb9c9ec6bd4ffbf69951a598e67b335ea344d7b8d",
+        archive: DictionaryArchive {
+            locale: "vi_VN",
+            sha256: "c3fa41834d53840213cff77369a83afb7647ea87ccfbeffcfb5d0a25fb8b1bfe",
+            bytes: 61_663,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "lb_LU",
         aff_path: "lb_LU.aff",
         dic_path: "lb_LU.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "EUPL-1.1",
         requires_tolerant_import: false,
         aff_sha256: "5e203552d27f9c9ec67e91fea038aec735d7ce19c24f9f54e6b54e21a3f4ef8b",
@@ -652,15 +637,14 @@ pub const CATALOG: &[CatalogDictionary] = &[
         locale: "nb_NO",
         aff_path: "nb_NO.aff",
         dic_path: "nb_NO.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "GPL-2.0-only AND CC-BY-4.0 AND LicenseRef-CLARIN-PUB-BY",
         requires_tolerant_import: false,
-        aff_sha256: "832a87674c25312bc45cea77fe532f2d910642619488971429f1930e7308e5c0",
-        dic_sha256: "a0d19fa92243f3f8542232b47bb69299ec01854ec51944828965f385376041e6",
+        aff_sha256: "525eec7c5f4b86b639a91afa2d66dced905b37f46a2a335fcfc294abe05e56ea",
+        dic_sha256: "f2d19b15032c0f9a1257ad540d651147832267e7e821a22a54851cab1131cba7",
         archive: DictionaryArchive {
             locale: "nb_NO",
-            sha256: "6f4acc90fd19cfe6faa4503a8e98cc847845cd4cd3332c21ba43f3c0ec9e515f",
-            bytes: 9_416_868,
+            sha256: "930379fec044dd69d814d47899d78c89463dba9c29ad13639644330b061918b7",
+            bytes: 9_416_946,
         },
         sources: &[],
     },
@@ -668,7 +652,6 @@ pub const CATALOG: &[CatalogDictionary] = &[
         locale: "nn_NO",
         aff_path: "nn_NO.aff",
         dic_path: "nn_NO.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "GPL-2.0-only AND CC-BY-4.0 AND LicenseRef-CLARIN-PUB-BY",
         requires_tolerant_import: false,
         aff_sha256: "23e27efd6ce0a4fbf97b6519abdb0ae29e2f20c990fd7da87b9cd95706deb985",
@@ -684,7 +667,6 @@ pub const CATALOG: &[CatalogDictionary] = &[
         locale: "sk_SK",
         aff_path: "sk_SK.aff",
         dic_path: "sk_SK.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1",
         requires_tolerant_import: false,
         aff_sha256: "303e2f044f5dff6e3f0140ff18b02666b6a3324518e71693703ff3950ff07311",
@@ -700,86 +682,120 @@ pub const CATALOG: &[CatalogDictionary] = &[
         locale: "sv_SE",
         aff_path: "sv_SE.aff",
         dic_path: "sv_SE.dic",
-        origin: Origin::FerrolexWords,
         license_spdx_expression: "CC-BY-4.0",
         requires_tolerant_import: false,
-        aff_sha256: "5271e4b3e2b6a412a4fbb9d5be44f2db1face629e2cec86dab014070ae121544",
-        dic_sha256: "99f74b1dd33f68585a170a2fdff316516a4558cddc4c21d3506cc6d0c7573f70",
+        aff_sha256: "bd53d036be4983fe3a2d9481d67d83b7e214a8275ec8785c4067d90daa2a9735",
+        dic_sha256: "1c5df24f2d3c27c4d1ef0fde4fe7ae4dc68329af7052e21fc4f800e9ca1835e8",
         archive: DictionaryArchive {
             locale: "sv_SE",
-            sha256: "7616276643090c0b217830b57d13261d93f8497f7c061826ab29e9e3e1e3b815",
-            bytes: 11_537_405,
+            sha256: "79fba0443f16a079f7fe85de49b9b8eacb57d97553f80f69e5750b3febe3fee9",
+            bytes: 11_537_439,
         },
         sources: &[],
     },
     CatalogDictionary {
         locale: "bg_BG",
-        aff_path: "bg_BG/bg_BG.aff",
-        dic_path: "bg_BG/bg_BG.dic",
-        origin: Origin::LibreOffice {
-            notice: "bg_BG/COPYING",
-        },
+        aff_path: "bg_BG.aff",
+        dic_path: "bg_BG.dic",
         license_spdx_expression: "GPL-2.0-only",
         requires_tolerant_import: false,
-        aff_sha256: "cb6bfc56d6b1e70c812061086d7ec5ad6aaf6d35acd927a035f1cee0188ea477",
-        dic_sha256: "416f956a6e8f607565113eafc8bd35a4a5720df28c100b20e023845868b963cb",
-        archive: archives::BG_BG,
+        aff_sha256: "1c587103e9d4b5e1393e7f72d3111599ca8e91514a691cc0ca9788d38e92f7b7",
+        dic_sha256: "5608db6a9d1bdc8070265a4d00e225f5c87bca3176b283d94976833203745634",
+        archive: DictionaryArchive {
+            locale: "bg_BG",
+            sha256: "096967941e469c3efca0d4d967b6043bc66510171980cc036ff477698bbe5086",
+            bytes: 1_663_469,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "hr_HR",
-        aff_path: "hr_HR/hr_HR.aff",
-        dic_path: "hr_HR/hr_HR.dic",
-        origin: Origin::LibreOffice {
-            notice: "hr_HR/README_hr_HR.txt",
-        },
+        aff_path: "hr_HR.aff",
+        dic_path: "hr_HR.dic",
         license_spdx_expression: "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1",
         requires_tolerant_import: false,
-        aff_sha256: "b33461b41ec30851f901af70dc44a2be6d3ad90196ff2d5b01e60695d8182465",
-        dic_sha256: "9c517653968a69389ee240b658b12c9db3ea00ce5415086ab76ade5a725e469d",
-        archive: archives::HR_HR,
+        aff_sha256: "f6faad74d52dbcbf66350277716c15d30efcbd4defc0ee3a64cd640b64932e6d",
+        dic_sha256: "883080a219c39acd04a6e3e71f5761af44d4811c5406f9b9b2c9e030d4d899f9",
+        archive: DictionaryArchive {
+            locale: "hr_HR",
+            sha256: "11f89496c44d5ad36686c45d230cc69652fe3a1175b800b0e21ca0b91bbdcd0b",
+            bytes: 900_173,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "lt_LT",
-        aff_path: "lt_LT/lt.aff",
-        dic_path: "lt_LT/lt.dic",
-        origin: Origin::LibreOffice {
-            notice: "lt_LT/COPYING",
-        },
+        aff_path: "lt_LT.aff",
+        dic_path: "lt_LT.dic",
         license_spdx_expression: "BSD-3-Clause",
         requires_tolerant_import: false,
-        aff_sha256: "79c6f8304490d1c8b27ec93e509b2f635d9bb21d45a2d41c15162b18c8ff897c",
-        dic_sha256: "a751750b040623cf408cf1a3b6f6336141b55ac9519e54068dbeaa52eb395ccd",
-        archive: archives::LT_LT,
+        aff_sha256: "a8f39504f866548bc95e864e0d6f8a9cbd26c2be7afe908c2611549098a66408",
+        dic_sha256: "b6524ed32be29236b770eec8be230091d8627e1805da7a43c5d18a162ab13306",
+        archive: DictionaryArchive {
+            locale: "lt_LT",
+            sha256: "4490fdaa37de93fde3e7fd33e8f0cc36ff56593a62ad5a5b664a4ed0fb09247e",
+            bytes: 1_288_468,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "lv_LV",
-        aff_path: "lv_LV/lv_LV.aff",
-        dic_path: "lv_LV/lv_LV.dic",
-        origin: Origin::LibreOffice {
-            notice: "lv_LV/README_lv_LV.txt",
-        },
+        aff_path: "lv_LV.aff",
+        dic_path: "lv_LV.dic",
         license_spdx_expression: "LGPL-2.1-or-later",
         requires_tolerant_import: false,
-        aff_sha256: "a11f646c6905d6c96f3218ada4a6cf84129c9e6169720ac1a17f1707940a2890",
-        dic_sha256: "bf7d054e28bc5e44df19410f3ed9d5fd8d6a4d8c051676650388c4e8d65c3148",
-        archive: archives::LV_LV,
+        aff_sha256: "ae5b78083e7a87f8d301c1e3eb5fff9848c60f45d8915487d44ebc22103ac043",
+        dic_sha256: "f7d91555885f108bea4a68768297f6c811d2f5916f3be95441baa48159fa3869",
+        archive: DictionaryArchive {
+            locale: "lv_LV",
+            sha256: "ed85683cd7a26c893ccc76fbae3b16a44cdcbd85606c2c076a99c195ad111a90",
+            bytes: 2_033_436,
+        },
         sources: &[],
     },
     CatalogDictionary {
         locale: "sl_SI",
-        aff_path: "sl_SI/sl_SI.aff",
-        dic_path: "sl_SI/sl_SI.dic",
-        origin: Origin::LibreOffice {
-            notice: "sl_SI/README_sl_SI.txt",
-        },
+        aff_path: "sl_SI.aff",
+        dic_path: "sl_SI.dic",
         license_spdx_expression: "LGPL-2.1-only",
         requires_tolerant_import: false,
-        aff_sha256: "3cb3e84824959928c8004e07b37b9d2bcb84176095f514e134f006dbb14a0beb",
-        dic_sha256: "e157aabf1a20d21f639d04cf79f019ff1a3eb623c6780a726ffa4293787fa0ab",
-        archive: archives::SL_SI,
+        aff_sha256: "498f17228aa02a2ee20a025db15741644ff44151f6f481efa45260368f050dbc",
+        dic_sha256: "b74c1a23630238404be9aecec1856e2fca7387c86cbb0d7b20fe9f0578e699ae",
+        archive: DictionaryArchive {
+            locale: "sl_SI",
+            sha256: "b9a50abdb72ea3d242e14ede740d19ab7c7ec4e1924b503401648813d0c8e3d3",
+            bytes: 3_130_636,
+        },
+        sources: &[],
+    },
+    CatalogDictionary {
+        locale: "et_EE",
+        aff_path: "et_EE.aff",
+        dic_path: "et_EE.dic",
+        license_spdx_expression: "LGPL-2.1-only AND LicenseRef-EKI",
+        requires_tolerant_import: false,
+        aff_sha256: "e946a9f1d7a2dde7334a0f6909230891bc074e2f764742d00e7d5b6822c68fc5",
+        dic_sha256: "ce5aa3b23a7fb5a941030db5a52644aaeb201bc6b5a43f5fab6e50ce80c6524d",
+        archive: DictionaryArchive {
+            locale: "et_EE",
+            sha256: "025d3ddd2fa51d8ad35bb8320267e31e9aeb6b3edea870a6ed9eaec56e2d6279",
+            bytes: 4_782_592,
+        },
+        sources: &[],
+    },
+    CatalogDictionary {
+        locale: "fi_FI",
+        aff_path: "fi_FI.aff",
+        dic_path: "fi_FI.dic",
+        license_spdx_expression: "CC0-1.0",
+        requires_tolerant_import: false,
+        aff_sha256: "8af869d273ad39a7185431abfec2bdb6f3fb637a0004e98498442bb0dc7624b5",
+        dic_sha256: "e73976fb3ef79712461189a7486b6ebdbdebc094d22d07bc9f3500be8e5f3cf2",
+        archive: DictionaryArchive {
+            locale: "fi_FI",
+            sha256: "49e0b79c9d28f72acea0a719fa7dfea573a639832203eedfc6ebd183aa4cfb24",
+            bytes: 15_671_022,
+        },
         sources: &[],
     },
 ];
@@ -796,10 +812,6 @@ pub fn find_locale(locale: &str) -> Option<CatalogDictionary> {
 /// The digest is a part of the address, so another file has another address.
 fn download_url(locale: &str, sha256: &str, file_name: &str) -> String {
     format!("{DOWNLOAD_BASE}/{locale}/{}/{file_name}", &sha256[..16])
-}
-
-fn raw_url(path: &str) -> String {
-    format!("{LIBREOFFICE_RAW_BASE}/{LIBREOFFICE_REVISION}/{path}")
 }
 
 fn file_name(path: &'static str) -> &'static str {

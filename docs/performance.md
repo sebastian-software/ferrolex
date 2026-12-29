@@ -72,8 +72,9 @@ both builds to test the 16-entry batches. Other builds use eight entries.
 
 ## Catalog comparison in Lucene mode
 
-In Lucene mode, ferrolex checks words and finds suggestions faster than Apache Lucene and Hunspell for
-every dictionary of the [catalog](dictionary-fetching.md). In the median, it checks words
+These measurements predate ferrolex-words v0.3.0. See the [current quality comparison](catalog-quality.md) for all 39 locales.
+In Lucene mode, ferrolex checked words and found suggestions faster than Apache Lucene and Hunspell for
+every dictionary measured here. In the median, it checks words
 3.5 times as fast as Lucene and 2.9 times as fast as Hunspell, and it finds suggestions 4.2
 and 7.7 times as fast. It also loads every dictionary faster than Lucene. Hunspell loads
 most of them faster than ferrolex.

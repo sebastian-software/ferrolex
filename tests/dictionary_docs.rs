@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::fs;
 
-use ferrolex::dictionaries::{CATALOG, CatalogDictionary, DictionarySource, LIBREOFFICE_REVISION};
+use ferrolex::dictionaries::{CATALOG, CatalogDictionary, DictionarySource};
 
 /// "1.2 MB", or "212 KB" for less than a megabyte, without a line break.
 fn size(bytes: u64) -> String {
@@ -18,12 +18,7 @@ fn size(bytes: u64) -> String {
 /// The end of the table row, after the name of the language.
 fn row_end(source: CatalogDictionary) -> String {
     let archive = source.archive();
-    let notice = source.license_notice_url().replace(
-        &format!(
-            "https://raw.githubusercontent.com/LibreOffice/dictionaries/{LIBREOFFICE_REVISION}"
-        ),
-        &format!("https://github.com/LibreOffice/dictionaries/blob/{LIBREOFFICE_REVISION}"),
-    );
+    let notice = source.license_notice_url();
     format!(
         "| [{}.zip]({}), {} | `{}` | [notice]({notice}) |",
         source.locale(),

@@ -124,8 +124,10 @@ fn download_dimensions(dictionary: CatalogDictionary) -> BTreeMap<String, String
             "language".to_owned(),
             match dictionary.locale() {
                 // The hosted event catalog in app-tracking 0.15 predates these locales.
-                "bg_BG" | "hr_HR" | "lt_LT" | "lv_LV" | "sl_SI" | "da_DK" | "de_AT" | "de_CH"
-                | "en_GB" | "lb_LU" | "nb_NO" | "nn_NO" | "sk_SK" => "other".to_owned(),
+                "et_EE" | "fi_FI" | "bg_BG" | "hr_HR" | "lt_LT" | "lv_LV" | "sl_SI" | "da_DK"
+                | "de_AT" | "de_CH" | "en_GB" | "lb_LU" | "nb_NO" | "nn_NO" | "sk_SK" => {
+                    "other".to_owned()
+                }
                 locale => locale.to_ascii_lowercase(),
             },
         ),

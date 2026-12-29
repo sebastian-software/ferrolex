@@ -10,10 +10,7 @@ use tempfile::TempDir;
 
 use crate::cache::hex_sha256;
 use crate::cache_file::{STALE_TEMPORARY_FILE_AGE, write_new_with_link};
-use crate::{
-    CATALOG, CacheError, CatalogDictionary, DictionaryCache, LIBREOFFICE_REVISION, MAX_FILE_BYTES,
-    find_locale,
-};
+use crate::{CATALOG, CacheError, CatalogDictionary, DictionaryCache, MAX_FILE_BYTES, find_locale};
 
 /// The SHA-256 digests of `aff` and `dic`.
 const AFF_SHA256: &str = "543b4bb6a59be2120f339bc9963f7a5917a919a90c1d47a5a72fdaa88cb71bb2";
@@ -36,24 +33,26 @@ fn is_sha256(text: &str) -> bool {
 
 #[test]
 fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
-    assert_eq!(CATALOG.len(), 37);
+    assert_eq!(CATALOG.len(), 39);
     for locale in [
         "de_AT", "de_CH", "en_GB", "en_US", "de_DE", "hu_HU", "es_ES", "fr_FR", "it_IT", "pt_BR",
         "pt_PT", "nl_NL", "pl_PL", "ru_RU", "tr_TR", "ar", "uk_UA", "id_ID", "hi_IN", "bn_BD",
         "cs_CZ", "da_DK", "el_GR", "fa_IR", "ko_KR", "ro_RO", "vi_VN", "lb_LU", "nb_NO", "nn_NO",
-        "sk_SK", "sv_SE", "bg_BG", "hr_HR", "lt_LT", "lv_LV", "sl_SI",
+        "sk_SK", "sv_SE", "bg_BG", "hr_HR", "lt_LT", "lv_LV", "sl_SI", "et_EE", "fi_FI",
     ] {
         let dictionary = find_locale(locale).expect("catalog contains requested locale");
-        if let Some(url) = dictionary.upstream_archive_url() {
-            assert_eq!(dictionary.revision(), crate::WORDS_RELEASE);
-            assert!(url.ends_with(&format!("/{locale}.zip")));
-            assert_eq!(dictionary.aff_url(), None);
-            assert_eq!(dictionary.dic_url(), None);
-        } else {
-            assert_eq!(dictionary.revision(), LIBREOFFICE_REVISION);
-            assert!(dictionary.aff_url().unwrap().starts_with("https://"));
-            assert!(dictionary.dic_url().unwrap().starts_with("https://"));
-        }
+        assert!(dictionary.is_ferrolex_words());
+        assert_eq!(dictionary.revision(), crate::WORDS_RELEASE);
+        assert!(
+            dictionary
+                .upstream_archive_url()
+                .unwrap()
+                .ends_with(&format!("/{locale}.zip"))
+        );
+        assert_eq!(dictionary.aff_url(), None);
+        assert_eq!(dictionary.dic_url(), None);
+        assert_eq!(dictionary.aff_file_name(), format!("{locale}.aff"));
+        assert_eq!(dictionary.dic_file_name(), format!("{locale}.dic"));
         assert!(dictionary.license_notice_url().starts_with("https://"));
         assert_ne!(dictionary.license_spdx_expression(), "");
         assert!(is_sha256(dictionary.aff_sha256()));
@@ -85,29 +84,6 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
     let has_sources = |locale| !find_locale(locale).expect("it exists").sources().is_empty();
     assert!(has_sources("ko_KR"));
     assert!(!has_sources("fr_FR"));
-
-    let mut release_locales: Vec<_> = CATALOG
-        .iter()
-        .filter(|dictionary| dictionary.is_ferrolex_words())
-        .map(|dictionary| dictionary.locale())
-        .collect();
-    release_locales.sort_unstable();
-    assert_eq!(
-        release_locales,
-        [
-            "cs_CZ", "de_AT", "de_CH", "de_DE", "en_GB", "en_US", "es_ES", "fr_FR", "it_IT",
-            "lb_LU", "nb_NO", "nl_NL", "nn_NO", "pl_PL", "pt_BR", "sk_SK", "sv_SE", "tr_TR",
-        ]
-    );
-
-    let lithuanian = find_locale("lt_LT").expect("Lithuanian exists");
-    assert_eq!(lithuanian.aff_file_name(), "lt.aff");
-    assert_eq!(lithuanian.dic_file_name(), "lt.dic");
-    let german = find_locale("de_DE").expect("German exists");
-
-    assert_eq!(german.aff_file_name(), "de_DE.aff");
-    let french = find_locale("fr_FR").expect("French exists");
-    assert_eq!(french.dic_file_name(), "fr_FR.dic");
 
     let tolerant: Vec<_> = CATALOG
         .iter()
@@ -165,6 +141,8 @@ fn catalog_exposes_reviewed_spdx_expressions_for_each_locale() {
         ("lt_LT", "BSD-3-Clause"),
         ("lv_LV", "LGPL-2.1-or-later"),
         ("sl_SI", "LGPL-2.1-only"),
+        ("et_EE", "LGPL-2.1-only AND LicenseRef-EKI"),
+        ("fi_FI", "CC0-1.0"),
         ("vi_VN", "GPL-2.0-only"),
     ] {
         assert_eq!(

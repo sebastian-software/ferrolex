@@ -601,7 +601,6 @@ dependencies = [
 name = "ferrolex-dictionaries"
 version = "0.6.0"
 dependencies = [
- "flate2",
  "rawzip",
  "rustls",
  "sha2",
