@@ -24,6 +24,10 @@ struct Data {
 
 struct Indexes<'a> {
     counts: HashMap<&'a str, u64>,
+    expansion: Option<Expansion<'a>>,
+}
+
+struct Expansion<'a> {
     roots: search::Index<'a>,
     forms: affix::Affixes<'a>,
     multiple: multi::Multi<'a>,
@@ -38,7 +42,8 @@ self_cell::self_cell!(
 );
 
 impl HunspellDictionary {
-    /// Activates expanded search and learned ranking for a matching dictionary bundle.
+    /// Reranks suggestions with a matching language model. Only US English,
+    /// German and Austrian German also use the expanded candidate index.
     /// Supply the original UTF-8 affix and dictionary contents and the two TSV files.
     /// Missing, malformed or unsupported data keeps ordinary suggestions.
     #[must_use]
@@ -60,7 +65,7 @@ impl HunspellDictionary {
     /// Use the same affix and dictionary bytes as for import.
     #[must_use]
     pub fn with_bundle(self, path: &Path, aff: &[u8], dic: &[u8]) -> Self {
-        let Some(locale @ ("de_DE" | "de_AT" | "en_US")) =
+        let Some(locale @ ("de_DE" | "de_AT" | "en_US" | "it_IT" | "cs_CZ")) =
             path.file_stem().and_then(|s| s.to_str())
         else {
             return self;
@@ -82,7 +87,7 @@ impl HunspellDictionary {
         self.with_ranking(locale, aff, dic, &freq, &weights)
     }
 
-    /// Whether this dictionary uses the expanded search and language model.
+    /// Whether this dictionary uses a language model to rank suggestions.
     #[must_use]
     pub fn has_ranking(&self) -> bool {
         self.extended_suggestions && self.ranking.is_some()
@@ -91,13 +96,16 @@ impl HunspellDictionary {
 
 impl Ranking {
     fn load(locale: &str, aff: &[u8], dic: &[u8], freq: &str, weights: &str) -> Result<Self> {
-        let language = match locale {
-            "en_US" => "en",
-            "de_DE" | "de_AT" => "de",
-            _ => return Err("unsupported ranking locale".into()),
-        };
-        if aff.len() > 4_194_304
-            || dic.len() > 16_777_216
+        let (language, region) = locale.split_once('_').unwrap_or((locale, "XX"));
+        if language.len() != 2
+            || !language.bytes().all(|b| b.is_ascii_lowercase())
+            || region.len() != 2
+            || !region.bytes().all(|b| b.is_ascii_uppercase())
+        {
+            return Err("unsupported ranking locale".into());
+        }
+        let expand = matches!(locale, "en_US" | "de_DE" | "de_AT");
+        if (expand && (aff.len() > 4_194_304 || dic.len() > 16_777_216))
             || freq.len() > 4_194_304
             || weights.len() > 4_194_304
         {
@@ -116,8 +124,16 @@ impl Ranking {
         }
         let data = Data {
             locale: locale.to_owned(),
-            aff: std::str::from_utf8(aff)?.to_owned(),
-            dic: std::str::from_utf8(dic)?.to_owned(),
+            aff: if expand {
+                std::str::from_utf8(aff)?.to_owned()
+            } else {
+                String::new()
+            },
+            dic: if expand {
+                std::str::from_utf8(dic)?.to_owned()
+            } else {
+                String::new()
+            },
             frequencies: freq.to_owned(),
             model: LearnedRanker::from_tsv(weights).ok_or("invalid weights")?,
         };
@@ -146,6 +162,12 @@ impl Ranking {
                 if counts.is_empty() {
                     return Err("empty frequency table".into());
                 }
+                if !expand {
+                    return Ok(Indexes {
+                        counts,
+                        expansion: None,
+                    });
+                }
                 let roots = search::Index::new(&data.aff, &data.dic)?;
                 let multiple = multi::Multi::new(&roots, counts.keys().copied());
                 let forms = match worker {
@@ -156,9 +178,11 @@ impl Ranking {
                 };
                 Ok(Indexes {
                     counts,
-                    roots,
-                    forms,
-                    multiple,
+                    expansion: Some(Expansion {
+                        roots,
+                        forms,
+                        multiple,
+                    }),
                 })
             })
         })
@@ -185,23 +209,32 @@ impl Ranking {
         if expired() {
             return false;
         }
-        common::expand(&indexes.roots, dictionary, typo, words);
+        let rerank = |items: &mut [String]| {
+            data.model.rerank(typo, items, |key| {
+                indexes.counts.get(key).copied().unwrap_or(1)
+            });
+        };
+        let Some(expansion) = &indexes.expansion else {
+            rerank(words);
+            return !expired();
+        };
+        common::expand(&expansion.roots, dictionary, typo, words);
         if expired() {
             return false;
         }
-        indexes
+        expansion
             .roots
             .add_forms(dictionary, &data.locale, typo, words);
         if expired() {
             return false;
         }
-        indexes
+        expansion
             .multiple
-            .add(&indexes.roots, dictionary, typo, words);
+            .add(&expansion.roots, dictionary, typo, words);
         if expired() {
             return false;
         }
-        indexes.forms.add(dictionary, typo, words);
+        expansion.forms.add(dictionary, typo, words);
         if expired() {
             return false;
         }
@@ -221,9 +254,7 @@ impl Ranking {
             .collect();
         scored.sort_by_key(|pair| pair.0);
         words.extend(scored.into_iter().map(|(_, word)| word));
-        data.model.rerank(typo, words, |key| {
-            indexes.counts.get(key).copied().unwrap_or(1)
-        });
+        rerank(words);
         !expired()
     }
 }
@@ -236,6 +267,28 @@ mod tests {
     const DIC: &[u8] = b"3\ncat\ncut\ncot/!\n";
     const FREQ: &str = "# ferrolex-frequency-v1 en\ncat\t5\ncut\t100\ncot\t500\n";
     const MODEL: &str = "ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0";
+
+    #[test]
+    fn multilingual_models_only_reorder_the_plain_candidates() {
+        for locale in ["it_IT", "cs_CZ", "fr_FR", "ar"] {
+            let code = &locale[..2];
+            let plain = import(AFF, DIC).unwrap();
+            let mut expected = plain.suggest_within("cet", None).words;
+            let ranked = plain.with_ranking(
+                locale,
+                AFF,
+                DIC,
+                &FREQ.replace(" en", &format!(" {code}")),
+                &MODEL.replace("\ten", &format!("\t{code}")),
+            );
+            assert!(ranked.has_ranking());
+            let mut actual = ranked.suggest_within("cet", None).words;
+            assert_eq!(actual[0], "cut");
+            actual.sort();
+            expected.sort();
+            assert_eq!(actual, expected);
+        }
+    }
 
     #[test]
     fn bundle_ranks_without_changing_acceptance_or_compatibility() {

@@ -13,11 +13,11 @@ def span(event):
     return event.get("start"), event.get("end")
 
 
-def contexts(archive, wanted):
+def contexts(archive, wanted, language="german"):
     total = Counter()
     examples = {}
     for name in sorted(archive.namelist()):
-        if "/german/" not in name or not name.endswith(".exb"):
+        if f"/{language}/" not in name or not name.endswith(".exb"):
             continue
         xml = archive.read(name).replace(b">&</event>", b">&amp;</event>")
         tiers = defaultdict(list)
@@ -45,23 +45,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("merlin", type=Path)
     parser.add_argument("observed", type=Path)
-    parser.add_argument("augmented", type=Path)
-    parser.add_argument("--pairs", type=Path, help="German Tatoeba pairs matching the candidate frequencies")
+    parser.add_argument("augmented", type=Path, nargs="?")
+    languages = {"de_DE": "german", "it_IT": "italian", "cs_CZ": "czech"}
+    parser.add_argument("--locale", choices=languages, default="de_DE")
+    parser.add_argument("--pairs", type=Path, help="Tatoeba pairs matching the candidate frequencies")
     args = parser.parse_args()
-    cases = read(args.observed)["de_DE"]
-    extra = read(args.augmented)["de_DE"]
+    cases = read(args.observed)[args.locale]
+    if not cases:
+        parser.error("no candidate lists for this locale")
+    extra = read(args.augmented)[args.locale] if args.augmented else []
     with args.observed.open(encoding="utf-8") as rows:
         lists = [line.rstrip("\n").split("\t")[3:] for line in rows
-                 if line.startswith("de_DE\t")]
+                 if line.startswith(args.locale + "\t")]
     with ZipFile(args.merlin) as archive:
-        total, examples = contexts(archive, {(c.typo, c.target) for c in cases})
+        total, examples = contexts(archive, {(c.typo, c.target) for c in cases}, languages[args.locale])
     modes = ["baseline", "context"]
     if args.pairs:
         modes.append("calibrated")
         total = Counter()
         with args.pairs.open(encoding="utf-8") as rows:
-            if next(rows).strip() != "# ferrolex-pairs-v1 de":
-                parser.error("expected a German pair table")
+            if next(rows).strip() != f"# ferrolex-pairs-v1 {args.locale[:2]}":
+                parser.error("wrong language or pair table version")
             for row in rows:
                 if not row.startswith("#"):
                     left, right, count = row.split("\t")
@@ -84,11 +88,11 @@ def main():
                                 count *= 10 / (10 + max(1, int(words[i*3+1])))
                             values[i] += 0.75 * log2(1 + count)
                 order = sorted(range(len(values)), key=values.__getitem__, reverse=True)
-                for k in (1, 3):
+                for k in (1, 3, 10):
                     hits[mode, k] += case.correct in order[:k]
-    print("mode cases top1 top3")
+    print("mode cases top1 top3 top10")
     for mode in modes:
-        print(mode, len(cases), hits[mode, 1], hits[mode, 3])
+        print(mode, len(cases), hits[mode, 1], hits[mode, 3], hits[mode, 10])
 
 
 if __name__ == "__main__":

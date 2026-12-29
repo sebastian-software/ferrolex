@@ -100,6 +100,7 @@ struct Metrics {
     cases: usize,
     first: usize,
     top_three: usize,
+    top_ten: usize,
     found: usize,
     wins: usize,
     losses: usize,
@@ -110,6 +111,7 @@ impl Metrics {
         self.cases += 1;
         self.first += usize::from(place == Some(0));
         self.top_three += usize::from(place.is_some_and(|p| p < 3));
+        self.top_ten += usize::from(place.is_some_and(|p| p < 10));
         self.found += usize::from(place.is_some());
         self.wins += usize::from(place == Some(0) && baseline != Some(0));
         self.losses += usize::from(place != Some(0) && baseline == Some(0));
@@ -149,7 +151,7 @@ fn read_cases(datasets: &[String]) -> Result<Vec<(String, String, String)>> {
             let [locale, typo, target] = fields.as_slice() else {
                 return Err("invalid case".into());
             };
-            if !LOCALES.contains(locale) {
+            if !valid_locale(locale) {
                 return Err("unknown locale".into());
             }
             cases.push((locale.to_string(), typo.to_string(), target.to_string()));
@@ -177,8 +179,8 @@ fn print_metrics(locale: &str, totals: [Metrics; 11]) {
     .filter(|(_, m)| m.cases > 0)
     {
         println!(
-            "{locale} {mode} {} {} {} {} {} {}",
-            m.cases, m.first, m.top_three, m.found, m.wins, m.losses
+            "{locale} {mode} {} {} {} {} {} {} {}",
+            m.cases, m.first, m.top_three, m.top_ten, m.found, m.wins, m.losses
         );
     }
 }
@@ -312,7 +314,9 @@ fn export_candidates(
 ) -> Result<()> {
     use std::fmt::Write;
     // Preserve cases with no suggestions, and keep the label out of selection.
-    rank(typo, words, counts, Scoring::Ranked(locale), original_len);
+    if indexed(locale) {
+        rank(typo, words, counts, Scoring::Ranked(locale), original_len);
+    }
     let mut row = format!("{locale}\t{typo}\t{target}");
     let limit = if env::var_os("FERROLEX_WIDE_EXPORT").is_some() {
         24
@@ -329,7 +333,16 @@ fn export_candidates(
     Ok(())
 }
 
-const LOCALES: [&str; 6] = ["en_US", "de_DE", "de_AT", "es_ES", "fr_FR", "it_IT"];
+fn indexed(locale: &str) -> bool {
+    matches!(locale, "en_US" | "de_DE" | "de_AT")
+}
+
+fn valid_locale(locale: &str) -> bool {
+    let bytes = locale.as_bytes();
+    (bytes.len() == 2
+        || (bytes.len() == 5 && bytes[2] == b'_' && bytes[3..].iter().all(u8::is_ascii_uppercase)))
+        && bytes[..2].iter().all(u8::is_ascii_lowercase)
+}
 
 fn suggestions(dictionary: &HunspellDictionary, typo: &str, target: &str) -> Result<Vec<String>> {
     if dictionary.contains(typo) || !target.split_whitespace().all(|w| dictionary.contains(w)) {
@@ -354,9 +367,40 @@ fn main() -> Result<()> {
     let export = env::var_os("FERROLEX_EXPORT_CANDIDATES").is_some();
     let benchmark = env::var("FERROLEX_BENCH_MODE").ok();
     if benchmark.is_none() && !export {
-        println!("locale mode cases top1 top3 found wins_vs_frequency losses_vs_frequency");
+        println!("locale mode cases top1 top3 top10 found wins_vs_frequency losses_vs_frequency");
     }
     evaluate_locales(directory, tables, &cases, export, benchmark.as_deref())
+}
+
+fn distinct_locales(cases: &[(String, String, String)]) -> Vec<&str> {
+    let mut locales = Vec::new();
+    for (locale, _, _) in cases {
+        if !locales.contains(&locale.as_str()) {
+            locales.push(locale.as_str());
+        }
+    }
+    locales
+}
+
+fn load_dictionary(directory: &str, locale: &str) -> Result<(HunspellDictionary, String, String)> {
+    let path = Path::new(directory).join(locale);
+    let aff_bytes = fs::read(path.with_extension("aff"))?;
+    let dic_bytes = fs::read(path.with_extension("dic"))?;
+    let options = if locale == "bn_BD" {
+        ImportOptions::tolerant()
+    } else {
+        ImportOptions::default()
+    };
+    let dictionary = import_with_options(&aff_bytes, &dic_bytes, options)?;
+    let supports_index = indexed(locale);
+    // Only the experimental index needs UTF-8. Import the original bytes
+    // above so Hungarian and other legacy encodings keep working.
+    let (aff, dic) = if supports_index {
+        (String::from_utf8(aff_bytes)?, String::from_utf8(dic_bytes)?)
+    } else {
+        (String::new(), String::new())
+    };
+    Ok((dictionary, aff, dic))
 }
 
 fn evaluate_locales(
@@ -366,23 +410,16 @@ fn evaluate_locales(
     export: bool,
     benchmark: Option<&str>,
 ) -> Result<()> {
-    for locale in LOCALES {
-        if !cases.iter().any(|(l, _, _)| l == locale) {
-            continue;
-        }
+    for locale in distinct_locales(cases) {
         let started = std::time::Instant::now();
         let counts = if benchmark == Some("default") {
             Counts::new()
         } else {
             load(Path::new(tables), &locale[..2])?
         };
-        let path = Path::new(directory).join(locale);
-        let aff = fs::read_to_string(path.with_extension("aff"))?;
-        let dic = fs::read_to_string(path.with_extension("dic"))?;
-        let dictionary =
-            import_with_options(aff.as_bytes(), dic.as_bytes(), ImportOptions::default())?;
-        let supports_index = matches!(locale, "en_US" | "de_DE" | "de_AT");
-        if !supports_index && (export || benchmark.is_some_and(|m| m != "default")) {
+        let (dictionary, aff, dic) = load_dictionary(directory, locale)?;
+        let supports_index = indexed(locale);
+        if !supports_index && benchmark.is_some_and(|m| m != "default") {
             return Err(format!("no search index for {locale}").into());
         }
         if let Some(mode) = benchmark {
@@ -424,6 +461,10 @@ fn evaluate_locales(
             let mut list = suggestions(&dictionary, typo, target)?;
             let place = |items: &[String]| items.iter().position(|w| w == target);
             let original_len = list.len();
+            if export && !supports_index {
+                export_candidates(locale, typo, target, &mut list, &counts, original_len)?;
+                continue;
+            }
             let evaluate = |words: &[String], model| {
                 let mut ranked = words.to_vec();
                 rank(typo, &mut ranked, &counts, model, original_len);
@@ -471,6 +512,16 @@ fn evaluate_locales(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn locale_names_are_safe_file_stems() {
+        for name in ["ar", "it_IT", "cs_CZ", "bn_BD"] {
+            assert!(valid_locale(name));
+        }
+        for name in ["", "a", "../it", "it/IT", "ä", "xx_..", "de_de"] {
+            assert!(!valid_locale(name));
+        }
+    }
+
     #[test]
     fn breakdown_distinguishes_missing_forms_from_ranking_misses() {
         let dictionary = ferrolex_hunspell::import(

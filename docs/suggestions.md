@@ -740,3 +740,6 @@ To measure the native Hunspell rows on the same files, run
 `reference/hunspell/quality.sh target/dictionaries`. This builds Hunspell at
 [5c3bd546](https://github.com/hunspell/hunspell/commit/5c3bd54650936e0546b843f0d99be7fe8033a3a8)
 with a C++17 compiler and scores the full suggestion lists against the intended words.
+
+See [multilingual ranking](multilingual-ranking.md) for the Italian and Czech pilots,
+including the independent regression results and reproduction commands.

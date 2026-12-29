@@ -14,6 +14,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let language = match fields.next() {
             Some("de_DE" | "de_AT") => "de",
             Some("en_US") => "en",
+            Some("it_IT") => "it",
+            Some("cs_CZ") => "cs",
             _ => return Err("unknown locale".into()),
         };
         if let std::collections::hash_map::Entry::Vacant(slot) = models.entry(language) {
