@@ -154,6 +154,18 @@ impl<'dictionary> Suggester<'dictionary> {
     /// words from word lists.
     #[must_use]
     pub fn suggest(&self, word: &str) -> Suggestions {
+        self.suggest_with_context(word, None, None)
+    }
+
+    /// Supplies immediate neighbors to dictionaries with context models.
+    /// Pass `None` at sentence boundaries. The result limit applies after ranking.
+    #[must_use]
+    pub fn suggest_with_context(
+        &self,
+        word: &str,
+        previous: Option<&str>,
+        next: Option<&str>,
+    ) -> Suggestions {
         let max_results = self.options.max_results.unwrap_or(usize::MAX);
         if max_results == 0 {
             return Suggestions::default();
@@ -167,7 +179,7 @@ impl<'dictionary> Suggester<'dictionary> {
         let suggestions = if similar.len() < max_results
             && let Some(source) = self.dictionary.as_suggestion_source()
         {
-            source.suggest_within(word, self.options.time_limit)
+            source.suggest_with_context(word, previous, next, self.options.time_limit)
         } else {
             Suggestions::default()
         };

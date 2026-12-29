@@ -66,3 +66,34 @@ test("slightly malformed Hunspell files need the tolerant option", () => {
     assert.equal(checker.check("ferrolex"), true);
   });
 });
+
+const suggestFirst = (checker, context) =>
+  checker.suggest("cet", { maxResults: 1, timeLimitMs: Infinity, ...context }).suggestions;
+
+test("matching word pairs affect the first suggestion only with context", () => {
+  withHunspellFiles("SET UTF-8\n", "2\ncat\ncut\n", (aff, dic) => {
+    const file = (name) => path.join(path.dirname(aff), name);
+    fs.renameSync(aff, file("en_US.aff"));
+    fs.renameSync(dic, file("en_US.dic"));
+    const load = () => SpellChecker.fromHunspell(file("en_US.aff"), file("en_US.dic"));
+    const digest = "# Source SHA-256: " + "a".repeat(64);
+    fs.writeFileSync(
+      file("en.freq.tsv"),
+      `# ferrolex-frequency-v1 en\n${digest}\ncat\t5\ncut\t100\n`,
+    );
+    fs.writeFileSync(
+      file("en.errors-v2.tsv"),
+      "ferrolex-errors-v2\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0",
+    );
+    const left = { previousWord: "The" };
+    assert.deepEqual(suggestFirst(load(), left), ["cut"]);
+    const pairs = `# ferrolex-pairs-v1 en\n${digest}\ncat\tsleeps\t5\nthe\tcat\t5\n`;
+    fs.writeFileSync(file("en.pairs.tsv"), pairs);
+    const checker = load();
+    assert.deepEqual(suggestFirst(checker, left), ["cat"]);
+    assert.deepEqual(suggestFirst(checker, { nextWord: "sleeps" }), ["cat"]);
+    assert.deepEqual(suggestFirst(checker, {}), ["cut"]);
+    fs.writeFileSync(file("en.pairs.tsv"), pairs.replace("aaa", "bbb"));
+    assert.deepEqual(suggestFirst(load(), left), ["cut"]);
+  });
+});

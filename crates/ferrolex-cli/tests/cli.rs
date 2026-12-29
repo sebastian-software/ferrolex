@@ -897,3 +897,31 @@ fn ranking_files_beside_a_dictionary_enable_expansion() {
         .run("suggest --hunspell en_US.aff cet")
         .assert(0, "suggestion: cut\nsuggestion: cat\n");
 }
+
+#[test]
+fn analyze_ranks_repeated_words_in_their_own_context() {
+    let source = format!("# Source SHA-256: {}", "a".repeat(64));
+    let project = Project::new(&[
+        ("en_US.aff", "SET UTF-8\n"),
+        ("en_US.dic", "3\ncat\ncut\nthe\n"),
+        (
+            "en.freq.tsv",
+            &format!("# ferrolex-frequency-v1 en\n{source}\ncat\t5\ncut\t100\n"),
+        ),
+        (
+            "en.pairs.tsv",
+            &format!("# ferrolex-pairs-v1 en\n{source}\nthe\tcat\t5\n"),
+        ),
+        (
+            "en.errors-v2.tsv",
+            "ferrolex-errors-v2\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0",
+        ),
+        ("source.txt", "cet\nthe cet\nthe. cet\n"),
+    ]);
+    let result = project.run("analyze --hunspell en_US.aff --suggest --format json source.txt");
+    let rows = result.json();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["suggestions"][0], "cut");
+    assert_eq!(rows[1]["suggestions"][0], "cat");
+    assert_eq!(rows[2]["suggestions"][0], "cut");
+}

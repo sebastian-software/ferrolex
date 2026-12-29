@@ -12,4 +12,6 @@ export const unknown = new SpellChecker("ferrolex", { normalization: "nfd" });
 
 export const isComplete: boolean =
   checker.suggest("ferolex", { maxResults: 3, timeLimitMs: Infinity }).completeness === "complete";
-export const isStopped: boolean = hunspell.suggest("ferolex").completeness === "timeLimitReached";
+export const isStopped: boolean =
+  hunspell.suggest("ferolex", { previousWord: "use", nextWord: "now" }).completeness ===
+  "timeLimitReached";

@@ -43,6 +43,14 @@ time limit of 250 ms, and `Infinity` turns it off. If the limit was reached,
 `completeness` is `'timeLimitReached'` instead of `'complete'`. `suggest` runs
 synchronously. See [Suggestions](suggestions.md) for the order.
 
+For a dictionary with [matching pair counts](suggestions.md#dictionary-bundles-with-learned-ranking),
+pass either or both adjacent words from the same sentence. The checker
+automatically applies the language calibration before limiting results.
+
+```js
+english.suggest('sieze', { previousWord: 'to', nextWord: 'the', maxResults: 1 })
+```
+
 The option `normalization` is `'exact'`, `'nfc'`, or `'nfkc'` and applies to word lists
 and user words.
 

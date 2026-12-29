@@ -43,4 +43,21 @@ pub trait SuggestionSource: Send + Sync {
     /// Finds suggestions for a misspelled word. The search stops after the time
     /// limit, if there is one, and returns what it has found so far.
     fn suggest_within(&self, word: &str, time_limit: Option<Duration>) -> Suggestions;
+
+    /// Whether callers need to include neighboring words in cache keys.
+    fn uses_context(&self) -> bool {
+        false
+    }
+
+    /// Uses immediate neighbors when available. Sources without a context
+    /// model retain their usual order and time limit.
+    fn suggest_with_context(
+        &self,
+        word: &str,
+        _previous: Option<&str>,
+        _next: Option<&str>,
+        time_limit: Option<Duration>,
+    ) -> Suggestions {
+        self.suggest_within(word, time_limit)
+    }
 }
