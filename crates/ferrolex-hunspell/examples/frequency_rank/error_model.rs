@@ -13,7 +13,37 @@ fn gap(chars: &[char], i: usize, german: bool) -> usize {
     }
 }
 
-fn substitute(x: char, y: char, german: bool) -> usize {
+// Approximate key centers in quarter-key units. The input is text, so
+// these are layout distances rather than measured touchscreen coordinates.
+fn center(key: char, german: bool) -> Option<(i32, i32)> {
+    let rows = if german {
+        ["qwertzuiopü", "asdfghjklöä", "yxcvbnm"]
+    } else {
+        ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+    };
+    for (row, (offset, y)) in rows.into_iter().zip([(0, 0), (1, 4), (3, 8)]) {
+        if let Some(column) = row.chars().position(|c| c == key) {
+            return Some((offset + 4 * i32::try_from(column).ok()?, y));
+        }
+    }
+    None
+}
+
+fn spatial(a: char, b: char, german: bool) -> usize {
+    let (Some((x, y)), Some((other_x, other_y))) = (center(a, german), center(b, german)) else {
+        return EDIT;
+    };
+    // A clipped quadratic penalty approximates a Gaussian negative log
+    // likelihood. Keep horizontal neighbors at the original six points.
+    let squared = (x - other_x).pow(2) + (y - other_y).pow(2);
+    match squared {
+        0..=20 => 6,
+        21..=32 => 7,
+        _ => EDIT,
+    }
+}
+
+fn substitute(x: char, y: char, german: bool, geometry: bool) -> usize {
     if x == y {
         return 0;
     }
@@ -29,6 +59,9 @@ fn substitute(x: char, y: char, german: bool) -> usize {
     };
     if german && matches!((a.min(b), a.max(b)), ('a', 'ä') | ('o', 'ö') | ('u', 'ü')) {
         return 4;
+    }
+    if geometry {
+        return spatial(a, b, german);
     }
     if a != ' '
         && b != ' '
@@ -65,6 +98,10 @@ fn spelling(pair: &[char], single: char, german: bool) -> bool {
 /// Weighted optimal string alignment with three rolling rows. Swaps and
 /// spelling equivalents consume both letters together, without overlap.
 pub(super) fn cost(locale: &str, typo: &str, candidate: &str) -> usize {
+    weighted_cost(locale, typo, candidate, false)
+}
+
+pub(super) fn weighted_cost(locale: &str, typo: &str, candidate: &str, geometry: bool) -> usize {
     let german = matches!(locale, "de_DE" | "de_AT");
     let a: Vec<_> = typo.chars().collect();
     let b: Vec<_> = candidate.chars().collect();
@@ -80,7 +117,7 @@ pub(super) fn cost(locale: &str, typo: &str, candidate: &str) -> usize {
         for (j, &y) in b.iter().enumerate() {
             let mut best = (prev[j + 1] + deletion)
                 .min(row[j] + gap(&b, j, german))
-                .min(prev[j] + substitute(x, y, german));
+                .min(prev[j] + substitute(x, y, german, geometry));
             if i > 0 && j > 0 && x == b[j - 1] && y == a[i - 1] {
                 best = best.min(older[j - 1] + 4);
             }
@@ -100,7 +137,23 @@ pub(super) fn cost(locale: &str, typo: &str, candidate: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::cost;
+    use super::{cost, weighted_cost};
+
+    #[test]
+    fn layout_distance_includes_diagonals_and_switches_y_and_z() {
+        for (locale, a, b, n) in [
+            ("en_US", "t", "f", 7),
+            ("de_DE", "z", "g", 7),
+            ("en_US", "z", "g", 8),
+            ("de_AT", "ü", "ä", 6),
+            ("en_US", "m", "n", 6),
+            ("de_DE", "x", "?", 8),
+        ] {
+            assert_eq!(weighted_cost(locale, a, b, true), n);
+            assert_eq!(weighted_cost(locale, b, a, true), n);
+        }
+        assert_eq!(cost("en_US", "t", "f"), 8);
+    }
 
     #[test]
     fn costs_work_in_both_directions() {

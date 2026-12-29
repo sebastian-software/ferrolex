@@ -227,8 +227,8 @@ The earlier independent sample and the blind sample are reserved for evaluation.
 
 ### Two-edit search and language-specific costs
 
-The same example prints six experimental modes alongside the default.
-All six use the same frequency counts. The last two columns of the output
+The same example prints ten experimental modes alongside the default.
+All ten use the same frequency counts. The last two columns of the output
 count first-place gains and losses against `frequency` on the same inputs.
 We fixed the scoring rules before evaluating the two reserved samples.
 
@@ -367,6 +367,58 @@ python3 scripts/observed-errors.py target/toefl.tsv target/merlin.zip target/dic
 FERROLEX_ERROR_BREAKDOWN=1 cargo run --release -p ferrolex-hunspell --example frequency_rank -- \
   target/dictionaries ../ferrolex-words/frequencies target/observed.tsv
 ```
+
+### Wider search and keyboard distance
+
+We used the observed errors above to investigate missing candidates. These
+are follow-up measurements on known samples, not a fresh blind evaluation.
+The library and bindings do not use these experimental indexes.
+
+| Corpus | Mode | First | Top three | Anywhere |
+| --- | --- | ---: | ---: | ---: |
+| TOEFL-Spell | ranked | 2,309 | 2,605 | 2,712 |
+| TOEFL-Spell | affix | 2,316 | 2,631 | 2,770 |
+| TOEFL-Spell | multi | 2,324 | 2,639 | 2,766 |
+| TOEFL-Spell | expanded | 2,328 | 2,650 | 2,809 |
+| TOEFL-Spell | geometry | 2,327 | 2,645 | 2,809 |
+| MERLIN | ranked | 728 | 826 | 878 |
+| MERLIN | affix | 738 | 866 | 962 |
+| MERLIN | multi | 742 | 846 | 920 |
+| MERLIN | expanded | 745 | 878 | 997 |
+| MERLIN | geometry | 743 | 879 | 997 |
+
+- `affix` applies one prefix or suffix to flagged stems in the benchmark
+  dictionaries. For inputs of 4–24 characters it checks forms within two
+  edits and requires a Hunspell explanation with an affix. The experiment
+  does not support flag aliases or explicit FLAG directives.
+- `multi` searches roots and frequency-table words within three edits for
+  inputs of 5–24 characters with no suggestion within one edit. Character
+  counts filter candidates before exact distance checks. Corpus words need
+  a dictionary derivation as an inflection or compound.
+- `expanded` takes the union of both searches and keeps the ranked scoring
+  rules. Across 4,096 observed errors it found 216 more targets, with 36
+  more first-place hits. On the 1,080 synthetic cases it found 1,063 instead
+  of 1,053 but first-place hits fell from 963 to 961. On the separate 150
+  cases they fell from 145 to 144.
+- `geometry` uses the same candidates as `expanded`. It extends horizontal
+  adjacency to staggered QWERTY and QWERTZ rows. For ordinary substitutions,
+  squared key-center distances in quarter-key units up to 20 cost six points,
+  up to 32 cost seven, and larger or unknown distances cost eight.
+  [Touch models](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/p194-goodman.pdf)
+  can use a Gaussian likelihood around each key. Our text input lacks touch
+  coordinates and device layout. The heuristic lost three first-place hits
+  overall on the observed samples, which do not identify touchscreen users.
+
+In one local release run over 360 blind cases per locale, the extra indexes
+increased startup time, peak process memory and median latency. Run
+`scripts/measure-suggestion-search.py` with the dictionary and frequency
+directories to compare modes in fresh processes.
+
+| Locale | Setup (ms), ranked → expanded | Peak RSS (MiB) | Median query (ms) |
+| --- | ---: | ---: | ---: |
+| en_US | 35.7 → 46.8 | 18.3 → 23.6 | 1.05 → 1.49 |
+| de_DE | 179.7 → 260.5 | 70.4 → 97.0 | 2.29 → 3.38 |
+| de_AT | 173.2 → 262.3 | 72.2 → 104.7 | 4.21 → 5.81 |
 
 ### Reproducing the measurements
 
