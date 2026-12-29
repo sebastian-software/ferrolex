@@ -2,6 +2,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from catalog_calibration import adjust, passes
+from catalog_holdout import fresh, language_tool
 from catalog_models import qualifies
 from catalog_samples import mutate, prepare
 
@@ -35,3 +37,34 @@ class CatalogTests(unittest.TestCase):
         for word in ("किकिकि", "কিকিকি"):
             result = mutate("hi_IN", word)
             self.assertIn(result, (word[:2] * n for n in (2, 3, 4)))
+
+
+class CalibrationTests(unittest.TestCase):
+    def test_require_new_evidence_without_source_regressions(self):
+        clean = (100, 70, 75, 90, 90)
+        suites = dict(test=clean, synthetic=clean, office=clean)
+        self.assertFalse(passes({"es_ES": suites}))
+        suites["rules"] = (49, 30, 34, 43, 45)
+        self.assertFalse(passes({"es_ES": suites}))
+        suites["reserve"] = (15, 7, 9, 12, 12)
+        self.assertTrue(passes({"es_ES": suites}))
+        suites["reserve"] = (15, 7, 9, 12, 11)
+        self.assertFalse(passes({"es_ES": suites}))
+
+    def test_never_mutate_original(self):
+        weights = dict(rank=1, unseen=-2, frequency=0)
+        self.assertEqual(adjust(weights, (8, 1, 4)), dict(rank=9, unseen=-2, frequency=4))
+        self.assertEqual(weights["rank"], 1)
+
+    def test_unique_and_disjoint_literal_rules(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "fr.grammar.xml").write_text(
+                '<example correction="pain"><marker>paim</marker></example>'
+                '<!-- <example correction="chat"><marker>cha</marker></example> -->',
+                encoding="utf-8")
+            (directory / "fr.replace.txt").write_text(
+                "testt=test\ncasx=cas\ncasx=cass\ncielx=ciel|ciels\n", encoding="utf-8")
+            pairs = list(language_tool(directory, "fr"))
+            self.assertEqual(fresh(pairs, {"test"}, True), [("paim", "pain")])
+            self.assertEqual(fresh(pairs, {"paim"}, True), [("testt", "test")])

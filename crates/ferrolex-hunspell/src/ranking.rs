@@ -106,7 +106,7 @@ impl HunspellDictionary {
         let contextual = match locale {
             "de_DE" | "de_AT" | "en_US" | "it_IT" | "cs_CZ" => true,
             // Synthetic pilots lack calibrated context measurements.
-            "pl_PL" | "sk_SK" | "tr_TR" => false,
+            "es_ES" | "fr_FR" | "pl_PL" | "ru_RU" | "sk_SK" | "tr_TR" => false,
             _ => return self,
         };
         let file_for = |kind: &str| {
@@ -399,7 +399,9 @@ mod tests {
     fn synthetic_pilots_load_without_uncalibrated_context() {
         let dir = std::env::temp_dir().join(format!("ferrolex-pilot-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
-        for locale in ["pl_PL", "sk_SK", "tr_TR", "pt_PT"] {
+        for locale in [
+            "es_ES", "fr_FR", "pl_PL", "ru_RU", "sk_SK", "tr_TR", "pt_PT",
+        ] {
             let code = &locale[..2];
             let source = format!("# Source SHA-256: {}", "a".repeat(64));
             let freq = format!("# ferrolex-frequency-v1 {code}\n{source}\ncat\t5\ncut\t6\n");

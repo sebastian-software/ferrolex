@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from catalog_holdout import prepare as prepare_holdout
 from catalog_models import run
 from catalog_office import probes
 from catalog_samples import prepare
@@ -16,13 +17,18 @@ def main():
     parser.add_argument("words", type=Path)
     parser.add_argument("output", type=Path, help="new directory for local data")
     parser.add_argument("--office", type=Path, help="optional AutoCorrect XML directory")
+    parser.add_argument("--rules", type=Path, help="pinned LanguageTool files for fresh probes")
     parser.add_argument("--jobs", type=int, default=2)
     args = parser.parse_args()
+    if args.rules and not args.office:
+        parser.error("--rules requires --office")
     output = args.output
     output.mkdir(parents=True)
     prepare(args.words, output)
     if args.office:
         probes(output, args.office)
+    if args.rules:
+        prepare_holdout(output, args.office, args.rules)
     binary = Path("target/release/examples/frequency_rank")
     dictionaries = output / "dictionaries"
     dictionaries.mkdir()
@@ -45,6 +51,7 @@ def main():
             subprocess.run([binary, dictionaries, tables, path], env=env, stdout=stream, check=True)
 
     inputs += sorted(output.glob("*.test")) + sorted(output.glob("*.office"))
+    inputs += sorted(output.glob("*.reserve")) + sorted(output.glob("*.rules"))
     with ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(export, inputs))
     run(output)
