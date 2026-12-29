@@ -112,14 +112,45 @@ impl Metrics {
     }
 }
 
-fn main() -> Result<()> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    let [directory, tables, datasets @ ..] = args.as_slice() else {
-        return Err("expected dictionary directory, frequency directory and TSV files".into());
-    };
-    if datasets.is_empty() {
-        return Err("no evaluation cases".into());
+fn expand(
+    index: &search::Index,
+    dictionary: &ferrolex_hunspell::HunspellDictionary,
+    typo: &str,
+    words: &mut Vec<String>,
+) {
+    let original_len = words.len();
+    for word in index.nearby(typo) {
+        if !words[..original_len].iter().any(|w| w == word) && dictionary.contains(word) {
+            words.push(word.to_owned());
+        }
     }
+}
+
+fn measure(
+    locale: &str,
+    mode: &str,
+    setup: std::time::Duration,
+    inputs: &[&str],
+    run: impl Fn(&str),
+) -> Result<()> {
+    run(inputs[0]);
+    let mut times = Vec::new();
+    for word in inputs {
+        let now = std::time::Instant::now();
+        run(word);
+        times.push(now.elapsed());
+    }
+    times.sort_unstable();
+    let mean = times.iter().sum::<std::time::Duration>() / u32::try_from(times.len())?;
+    println!(
+        "{locale} {mode} setup {setup:.2?} mean {mean:.2?} median {:.2?} p95 {:.2?}",
+        times[times.len() / 2],
+        times[(times.len() * 95).div_ceil(100) - 1]
+    );
+    Ok(())
+}
+
+fn read_cases(datasets: &[String]) -> Result<Vec<(String, String, String)>> {
     let mut cases = Vec::new();
     for file in datasets {
         let content = fs::read_to_string(file)?;
@@ -134,16 +165,66 @@ fn main() -> Result<()> {
             cases.push((locale.to_string(), typo.to_string(), target.to_string()));
         }
     }
-    println!("locale mode cases top1 top3 found wins_vs_frequency losses_vs_frequency");
+    Ok(cases)
+}
+
+fn main() -> Result<()> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let [directory, tables, datasets @ ..] = args.as_slice() else {
+        return Err("expected dictionary directory, frequency directory and TSV files".into());
+    };
+    if datasets.is_empty() {
+        return Err("no evaluation cases".into());
+    }
+    let cases = read_cases(datasets)?;
+    let benchmark = env::var("FERROLEX_BENCH_MODE").ok();
+    if benchmark.is_none() {
+        println!("locale mode cases top1 top3 found wins_vs_frequency losses_vs_frequency");
+    }
     for locale in ["en_US", "de_DE", "de_AT"] {
-        let counts = load(Path::new(tables), &locale[..2])?;
+        if !cases.iter().any(|(l, _, _)| l == locale) {
+            continue;
+        }
+        let started = std::time::Instant::now();
+        let counts = if benchmark.as_deref() == Some("default") {
+            Counts::new()
+        } else {
+            load(Path::new(tables), &locale[..2])?
+        };
         let path = Path::new(directory).join(locale);
         let aff = fs::read_to_string(path.with_extension("aff"))?;
         let dic = fs::read_to_string(path.with_extension("dic"))?;
         let dictionary =
             import_with_options(aff.as_bytes(), dic.as_bytes(), ImportOptions::default())?;
+        if let Some(mode) = &benchmark {
+            let inputs: Vec<_> = cases
+                .iter()
+                .filter(|(l, _, _)| l == locale)
+                .map(|(_, word, _)| word.as_str())
+                .collect();
+            let index = match mode.as_str() {
+                "default" => None,
+                "roots" | "forms" => Some(search::Index::new(&aff, &dic)?),
+                _ => return Err("expected default, roots or forms".into()),
+            };
+            let setup = started.elapsed();
+            let run = |typo: &str| {
+                let mut words = dictionary.suggest_within(typo, None).words;
+                if let Some(index) = &index {
+                    let original_len = words.len();
+                    expand(index, &dictionary, typo, &mut words);
+                    if mode == "forms" {
+                        index.add_forms(&dictionary, locale, typo, &mut words);
+                    }
+                    rank(typo, &mut words, &counts, Some(locale), original_len);
+                }
+                std::hint::black_box(words);
+            };
+            measure(locale, mode, setup, &inputs, run)?;
+            continue;
+        }
         let index = search::Index::new(&aff, &dic)?;
-        let mut totals: [Metrics; 5] = Default::default();
+        let mut totals: [Metrics; 6] = Default::default();
         for (_, typo, target) in cases.iter().filter(|(l, _, _)| l == locale) {
             if dictionary.contains(typo)
                 || !target.split_whitespace().all(|w| dictionary.contains(w))
@@ -165,17 +246,13 @@ fn main() -> Result<()> {
             totals[0].record(place(&list.words), baseline);
             totals[1].record(baseline, baseline);
             totals[2].record(evaluate(&list.words, Some(locale)), baseline);
-            for word in index.nearby(typo) {
-                if !list.words[..original_len].iter().any(|w| w == word)
-                    && dictionary.contains(word)
-                {
-                    list.words.push(word.to_owned());
-                }
-            }
+            expand(&index, &dictionary, typo, &mut list.words);
             totals[3].record(evaluate(&list.words, None), baseline);
             totals[4].record(evaluate(&list.words, Some(locale)), baseline);
+            index.add_forms(&dictionary, locale, typo, &mut list.words);
+            totals[5].record(evaluate(&list.words, Some(locale)), baseline);
         }
-        for (mode, m) in ["default", "frequency", "model", "search", "both"]
+        for (mode, m) in ["default", "frequency", "model", "search", "both", "forms"]
             .into_iter()
             .zip(totals)
         {

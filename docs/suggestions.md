@@ -227,8 +227,8 @@ The earlier independent sample and the blind sample are reserved for evaluation.
 
 ### Two-edit search and language-specific costs
 
-The same example prints four experimental modes alongside the default.
-All four use the same frequency counts. The last two columns of the output
+The same example prints five experimental modes alongside the default.
+All five use the same frequency counts. The last two columns of the output
 count first-place gains and losses against `frequency` on the same inputs.
 We fixed the scoring rules before evaluating the two reserved samples.
 
@@ -239,8 +239,9 @@ We fixed the scoring rules before evaluating the two reserved samples.
 | model | 868 | 922 | 945 | 45 |
 | search | 891 | 971 | 1,012 | 76 |
 | both | 910 | 977 | 1,012 | 88 |
+| forms | 943 | 1,017 | 1,053 | 121 |
 
-The combined experiment gained 59 first-place hits and lost nine against
+The `both` experiment gained 59 first-place hits and lost nine against
 frequency alone. On the separate 150-case sample it went from 138 to 140
 first-place hits, with three gains and one loss. None of these changes affect
 the library, CLI, Node binding or Lucene compatibility mode.
@@ -255,14 +256,28 @@ the library, CLI, Node binding or Lucene compatibility mode.
   two edits. Added words get the position weight of the third original suggestion.
   To isolate double errors, pass the last 60 rows per locale from the blind file.
 
-This offline index requires extra memory and has no deadline. It only supports
+The root index requires extra memory and has no deadline. It only supports
 the three benchmark dictionaries with single-character flags. It conservatively
 excludes roots with any restricted entry, including homonyms. It does not expand
 affixes or generate new compounds. Of 134 missing double-error targets, 48
 had no literal dictionary root. Case changes can also put a target beyond two
 edits when a synthetic deletion removes the initial capital and the next letter
-is capitalized. Even after expansion, 68 targets across the full sample were
+is capitalized. With root expansion alone, 68 targets across the full sample were
 absent, limiting a perfect ranking to 93.7%.
+
+### Inflected words and compounds
+
+The `forms` mode adds a fallback to `both`. If no suggestion is within one edit,
+it tries an adjacent swap followed by inserting or removing a letter. It limits
+this work to alphabetic inputs of 5–16 characters. The dictionary must accept
+each addition and explain it as an affixed word or a compound. We exclude
+restricted stems and keep a single copy of each spelling.
+
+This targets the known error pattern of the synthetic double-error group.
+The extra search found 154 of those 180 targets, up from 113. All 33 additional
+first-place hits came from this group. The separate 150-case sample stayed at
+140 first-place hits. These results do not estimate the effect on other kinds
+of double errors. See the [runtime and memory measurements](performance.md#experimental-search).
 
 ### Reproducing the measurements
 
