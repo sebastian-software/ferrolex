@@ -110,6 +110,27 @@ impl Suggestions {
         previous
     }
 
+    /// Keep discovery order on ties and leave all candidates intact on timeout.
+    pub(crate) fn rank(&mut self, speller: &Hunspell<'_>) -> Checked<()> {
+        if self.list.len() < 2 {
+            return Ok(());
+        }
+        let mut scores = Vec::with_capacity(self.len());
+        for suggestion in &self.list {
+            let word = &suggestion.raw;
+            speller.spend(word.len() + 1)?;
+            let compound = !word.contains(&' ')
+                && speller.check_simple_word(word, None)?.is_none()
+                && speller.check_compounds(word, None)?;
+            scores.push(compound);
+        }
+        let mut ranked: Vec<_> = scores.into_iter().zip(self.list.drain(..)).collect();
+        ranked.sort_by_key(|(score, _)| *score);
+        self.list
+            .extend(ranked.into_iter().map(|(_, suggestion)| suggestion));
+        Ok(())
+    }
+
     /// The final suggestions without duplicates.
     pub(crate) fn output(&self) -> Vec<String> {
         let mut output: Vec<String> = Vec::new();

@@ -105,6 +105,23 @@ fn extended_search_keeps_replacements_and_tries_swaps() {
 }
 
 #[test]
+fn only_compounds_without_an_independent_entry_move_back() {
+    let aff = b"SET UTF-8\nCOMPOUNDFLAG C\nTRY i\nREP 1\nREP dg dog\n";
+    let suggest = |dic: &[u8]| {
+        ferrolex::import(aff, dic)
+            .unwrap()
+            .with_extended_suggestions(true)
+            .suggest_within("catdg", None)
+            .words
+    };
+    assert_eq!(suggest(b"3\ncat/C\ndog/C\ncatdig\n"), ["catdig", "catdog"]);
+    assert_eq!(
+        suggest(b"4\ncat/C\ndog/C\ncatdig\ncatdog\n"),
+        ["catdog", "catdig"]
+    );
+}
+
+#[test]
 #[ignore = "needs dictionaries"]
 fn the_documented_suggestion_quality_is_the_measured_one() {
     let directory = PathBuf::from(
