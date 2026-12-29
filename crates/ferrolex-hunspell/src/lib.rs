@@ -131,7 +131,8 @@ pub struct HunspellDictionary {
 }
 
 impl HunspellDictionary {
-    /// Enables additional suggestion candidates after a successful `REP` replacement.
+    /// Continues after a successful `REP` replacement and ranks candidates that
+    /// require compound rules after standalone words.
     ///
     /// The default (`false`) preserves Lucene's search and suggestion order.
     /// Extended searches share the same time limit and can take longer.

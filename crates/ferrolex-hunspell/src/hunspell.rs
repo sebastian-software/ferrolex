@@ -326,7 +326,11 @@ impl<'d> Hunspell<'d> {
         })
     }
 
-    fn check_compounds(&self, word: &[char], original_case: Option<WordCase>) -> Checked<bool> {
+    pub(crate) fn check_compounds(
+        &self,
+        word: &[char],
+        original_case: Option<WordCase>,
+    ) -> Checked<bool> {
         if self.dictionary.directives.compound_rules.is_some()
             && self.check_compound_rules(word, &mut Vec::new())?
         {

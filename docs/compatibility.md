@@ -94,6 +94,8 @@ languages.
 
 - With `HunspellDictionary::with_extended_suggestions(true)`, the search continues
   after a successful `REP` replacement. The default comparison uses Lucene's order.
+- Extended suggestions put candidates accepted only as compounds last. A word with
+  its own entry or a valid affix derivation keeps its place among standalone words.
 
 - Words are UTF-8 at the interface, and the engine counts Unicode characters where Lucene
   counts UTF-16 units. This only matters for characters beyond U+FFFF, such as emoji.

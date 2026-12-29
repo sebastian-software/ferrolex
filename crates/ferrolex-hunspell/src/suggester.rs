@@ -213,6 +213,9 @@ impl<'d> Suggester<'d> {
                 suggestions.add(Suggestion::new(raw, word, word_case, &speller)?);
             }
         }
+        if self.proceed_past_rep {
+            suggestions.rank(&speller)?;
+        }
         Ok(())
     }
 
