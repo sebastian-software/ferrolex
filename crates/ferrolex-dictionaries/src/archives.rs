@@ -15,12 +15,6 @@ pub(crate) const BN_BD: DictionaryArchive = DictionaryArchive {
     bytes: 441_087,
 };
 
-pub(crate) const CS_CZ: DictionaryArchive = DictionaryArchive {
-    locale: "cs_CZ",
-    sha256: "005f2305d964d834ba705f5afadd8542b9d7fe4258ea1e2962c94ed1174d0a12",
-    bytes: 994_076,
-};
-
 pub(crate) const DA_DK: DictionaryArchive = DictionaryArchive {
     locale: "da_DK",
     sha256: "8c8d952711128b496e4d9d3c8af1edda3714b582eaa86d3b71eb9aa82d675c69",
@@ -79,12 +73,6 @@ pub(crate) const RU_RU: DictionaryArchive = DictionaryArchive {
     locale: "ru_RU",
     sha256: "1d39d941bec73514bcd59c16dfa6459a18c7f7bd8f0fa4a550e20043143fd3b4",
     bytes: 603_501,
-};
-
-pub(crate) const TR_TR: DictionaryArchive = DictionaryArchive {
-    locale: "tr_TR",
-    sha256: "747751aa5ed3d8e55953520ae30c9d8f837e44dba0899d1dc3a9ca96f8b66a29",
-    bytes: 14_552_851,
 };
 
 pub(crate) const UK_UA: DictionaryArchive = DictionaryArchive {

@@ -20,29 +20,34 @@ misspellings.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `ar` | 10,185 | 0.00% | 0 | 0 | 73% |
 | `bn_BD` | 9,815 | 0.02% | 0 | 2 | 92% |
-| `cs_CZ` | 13,256 | 0.01% | 1 | 0 | 92% |
+| `cs_CZ` | 13,221 | 0.02% | 3 | 0 | 90% |
 | `da_DK` | 10,237 | 0.14% | 12 | 2 | 59% |
-| `de_AT` | 11,250 | 0.04% | 4 | 0 | 87% |
-| `de_CH` | 11,248 | 0.03% | 2 | 1 | 94% |
-| `de_DE` | 11,247 | 0.02% | 2 | 0 | 90% |
+| `de_AT` | 11,323 | 0.01% | 0 | 1 | 87% |
+| `de_CH` | 11,202 | 0.00% | 0 | 0 | 95% |
+| `de_DE` | 11,225 | 0.02% | 2 | 0 | 90% |
 | `el_GR` | 9,571 | 0.00% | 0 | 0 | 99% |
 | `en_GB` | 11,082 | 0.01% | 0 | 1 | 95% |
-| `en_US` | 10,783 | 0.01% | 1 | 0 | 92% |
+| `en_US` | 10,743 | 0.03% | 3 | 0 | 92% |
 | `es_ES` | 11,324 | 0.02% | 0 | 2 | 87% |
 | `fa_IR` | 7,085 | 0.00% | 0 | 0 | 86% |
-| `fr_FR` | 13,142 | 0.72% | 0 | 95 | 87% |
+| `fr_FR` | 13,142 | 0.72% | 0 | 95 | 88% |
 | `hi_IN` | 9,393 | 0.00% | 0 | 0 | 95% |
 | `hu_HU` | 9,879 | 2.55% | 214 | 38 | 74% |
 | `id_ID` | 10,195 | 0.04% | 3 | 1 | 88% |
 | `it_IT` | 11,706 | 0.05% | 0 | 6 | 91% |
 | `ko_KR` | 6,667 | 0.00% | 0 | 0 | 91% |
-| `nl_NL` | 10,218 | 0.25% | 24 | 2 | 86% |
-| `pl_PL` | 12,164 | 0.00% | 0 | 0 | 90% |
-| `pt_BR` | 10,886 | 0.10% | 0 | 11 | 96% |
+| `lb_LU` | 11,260 | 0.05% | 0 | 6 | 91% |
+| `nb_NO` | 9,543 | 0.03% | 3 | 0 | 90% |
+| `nl_NL` | 10,215 | 0.38% | 36 | 3 | 86% |
+| `nn_NO` | 9,564 | 0.00% | 0 | 0 | 94% |
+| `pl_PL` | 12,323 | 0.00% | 0 | 0 | 91% |
+| `pt_BR` | 10,896 | 0.12% | 0 | 13 | 95% |
 | `pt_PT` | 11,309 | 0.00% | 0 | 0 | 93% |
 | `ro_RO` | 11,910 | 0.01% | 0 | 1 | 92% |
 | `ru_RU` | 12,840 | 0.00% | 0 | 0 | 94% |
-| `tr_TR` | 12,544 | 0.00% | 0 | 0 | 90% |
+| `sk_SK` | 11,734 | 0.00% | 0 | 0 | 93% |
+| `sv_SE` | 9,570 | 0.00% | 0 | 0 | 94% |
+| `tr_TR` | 12,546 | 0.00% | 0 | 0 | 92% |
 | `uk_UA` | 12,684 | 0.00% | 0 | 0 | 95% |
 | `vi_VN` | 9,452 | 0.00% | 0 | 0 | 84% |
 
@@ -53,7 +58,8 @@ Lucene spends more than five seconds. For Danish, Lucene completed 96 of the
 The 59% in the table compares the first suggestion with Hunspell. For a test
 against intended corrections, see [suggestion quality](suggestions.md#quality).
 
-Measured on 2026-12-25 (Danish and the eleven ferrolex-words dictionaries on 2026-12-28) with Hunspell at commit
+We measured the 18 ferrolex-words v0.2.0 dictionaries on 2026-12-29, Danish on
+2026-12-28, and the rest on 2026-12-25. We used Hunspell at commit
 [`5c3bd546`](https://github.com/hunspell/hunspell/commit/5c3bd54650936e0546b843f0d99be7fe8033a3a8)
 and the script `reference/hunspell/compare.sh`. The numbers describe this sample. Words
 in real texts are distributed differently.

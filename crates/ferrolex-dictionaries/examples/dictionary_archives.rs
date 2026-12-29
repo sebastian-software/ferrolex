@@ -43,11 +43,9 @@ const SPDX_REVISION: &str = "31ba1a50e5397e00a304dbadc76531740e89ee48";
 /// Files next to the license notice that name authors, terms, or the origin.
 const MORE_NOTICES: &[(&str, &[&str])] = &[
     ("pt_PT", &["pt_PT/README_pt_PT.txt"]),
-    ("tr_TR", &["tr_TR/README.txt"]),
     ("ar", &["ar/AUTHORS.txt", "ar/README_ar.txt"]),
     ("id_ID", &["id/README-dict.adoc"]),
     ("hi_IN", &["hi_IN/Copyright", "hi_IN/README_hi_IN.txt"]),
-    ("cs_CZ", &["cs_CZ/README_en.txt"]),
     ("fa_IR", &["fa_IR/README_fa_IR.txt"]),
     ("vi_VN", &["vi/LICENSES-vi.txt"]),
 ];

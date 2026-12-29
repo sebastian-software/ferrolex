@@ -36,11 +36,12 @@ fn is_sha256(text: &str) -> bool {
 
 #[test]
 fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
-    assert_eq!(CATALOG.len(), 27);
+    assert_eq!(CATALOG.len(), 32);
     for locale in [
         "de_AT", "de_CH", "en_GB", "en_US", "de_DE", "hu_HU", "es_ES", "fr_FR", "it_IT", "pt_BR",
         "pt_PT", "nl_NL", "pl_PL", "ru_RU", "tr_TR", "ar", "uk_UA", "id_ID", "hi_IN", "bn_BD",
-        "cs_CZ", "da_DK", "el_GR", "fa_IR", "ko_KR", "ro_RO", "vi_VN",
+        "cs_CZ", "da_DK", "el_GR", "fa_IR", "ko_KR", "ro_RO", "vi_VN", "lb_LU", "nb_NO", "nn_NO",
+        "sk_SK", "sv_SE",
     ] {
         let dictionary = find_locale(locale).expect("catalog contains requested locale");
         if let Some(url) = dictionary.upstream_archive_url() {
@@ -85,8 +86,20 @@ fn catalog_pins_all_requested_locales_and_exact_upstream_paths() {
     assert!(has_sources("ko_KR"));
     assert!(!has_sources("fr_FR"));
 
-    // The Swedish license review is still open.
-    assert!(find_locale("sv_SE").is_none());
+    let mut release_locales: Vec<_> = CATALOG
+        .iter()
+        .filter(|dictionary| dictionary.is_ferrolex_words())
+        .map(|dictionary| dictionary.locale())
+        .collect();
+    release_locales.sort_unstable();
+    assert_eq!(
+        release_locales,
+        [
+            "cs_CZ", "de_AT", "de_CH", "de_DE", "en_GB", "en_US", "es_ES", "fr_FR", "it_IT",
+            "lb_LU", "nb_NO", "nl_NL", "nn_NO", "pl_PL", "pt_BR", "sk_SK", "sv_SE", "tr_TR",
+        ]
+    );
+
     let german = find_locale("de_DE").expect("German exists");
 
     assert_eq!(german.aff_file_name(), "de_DE.aff");
@@ -127,6 +140,17 @@ fn catalog_exposes_reviewed_spdx_expressions_for_each_locale() {
         ("id_ID", "LGPL-3.0-only"),
         ("hi_IN", "GPL-2.0-only"),
         ("bn_BD", "GPL-2.0-only"),
+        ("lb_LU", "EUPL-1.1"),
+        (
+            "nb_NO",
+            "GPL-2.0-only AND CC-BY-4.0 AND LicenseRef-CLARIN-PUB-BY",
+        ),
+        (
+            "nn_NO",
+            "GPL-2.0-only AND CC-BY-4.0 AND LicenseRef-CLARIN-PUB-BY",
+        ),
+        ("sk_SK", "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1"),
+        ("sv_SE", "CC-BY-4.0"),
         ("cs_CZ", "GPL-2.0-only"),
         ("da_DK", "GPL-2.0-only OR LGPL-2.1-only OR MPL-1.1"),
         ("el_GR", "GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1"),
