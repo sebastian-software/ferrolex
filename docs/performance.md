@@ -155,6 +155,8 @@ FERROLEX_LUCENE_ORDER=1 reference/measure.sh target/compatibility/results/catalo
 
 ## Experimental search
 
+### Original index
+
 On an Apple M1 Ultra, we measured the 360 synthetic blind cases per locale
 with ferrolex-words v0.2.0 and the [frequency tables](suggestions.md#blind-evaluation-of-frequency-ranking).
 These inputs differ from the generated timing sample above. Each row averages
@@ -181,7 +183,33 @@ seven-character prefix now share one set of deletion keys. The `forms` mode
 also checks inflected words and compounds on demand. This mostly affects
 slower queries. Small RSS differences between the two experiments vary by run.
 
-To repeat on macOS or Linux, start in the workspace root with the three
+### Compact index
+
+The index now borrows dictionary roots and groups prefix IDs into contiguous
+buckets in two passes. The first counts entries and the second fills each
+bucket. This avoids sorting all deletion keys and retaining a key alongside
+each ID. We still verify the full distance, so hash collisions only add work.
+The old and new indexes returned identical ordered root lists on all 1,466 inputs.
+
+We repeated the comparison on the same machine and inputs. Each locale ran
+in the order old, forms, ranked, ranked, forms, old. Here `old` means the
+`forms` binary from #380. The new `forms` mode isolates the index change.
+The `ranked` mode also uses the new [ranking weights](suggestions.md#ranking-the-expanded-list).
+Small timing differences between these last two modes may be noise.
+
+| Locale | Mode | Setup (ms) | Mean (ms) | p95 (ms) | Peak RSS (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| en_US | old | 63.2 | 1.59 | 2.54 | 21.9 |
+| en_US | forms | 38.2 | 1.16 | 1.70 | 19.1 |
+| en_US | ranked | 39.5 | 1.19 | 1.73 | 20.7 |
+| de_DE | old | 250.9 | 4.54 | 11.92 | 86.2 |
+| de_DE | forms | 187.2 | 3.81 | 10.50 | 74.9 |
+| de_DE | ranked | 190.5 | 3.73 | 9.96 | 74.5 |
+| de_AT | old | 247.4 | 7.39 | 17.25 | 89.2 |
+| de_AT | forms | 189.1 | 6.25 | 16.34 | 77.9 |
+| de_AT | ranked | 188.3 | 5.89 | 15.82 | 76.6 |
+
+To measure the current modes on macOS or Linux, start in the workspace root with the three
 dictionaries and the frequency tables already downloaded.
 
 ```sh

@@ -7,7 +7,9 @@ mod error_model;
 mod search;
 
 use ferrolex_core::Completeness;
-use ferrolex_hunspell::{ImportOptions, import_with_options};
+use ferrolex_hunspell::{
+    AcceptedPiece, Explanation, HunspellDictionary, ImportOptions, import_with_options,
+};
 use std::collections::HashMap;
 use std::error::Error;
 use std::path::Path;
@@ -57,11 +59,28 @@ fn distance(a: &[char], b: &[char]) -> usize {
     prev[b.len()]
 }
 
+#[derive(Clone, Copy)]
+enum Scoring<'a> {
+    Frequency,
+    Model(&'a str),
+    Ranked(&'a str),
+}
+
+// A small prior for preserving word boundaries. Trust the discovery order
+// most at the front. A late original suggestion should have the same chance
+// as one added later by the index. Missing counts mean fewer than two
+// observations in the corpus, so use a one-point discount for known words.
+fn prior(typo: &str, word: &str, index: usize, seen: bool) -> usize {
+    let initial = usize::from(typo.chars().next() != word.chars().next());
+    let ending = usize::from(typo.chars().next_back() != word.chars().next_back());
+    index.min(2) + 3 * initial + 2 * ending + usize::from(!seen)
+}
+
 fn rank(
     typo: &str,
     words: &mut [String],
     counts: &Counts,
-    locale: Option<&str>,
+    scoring: Scoring<'_>,
     original_len: usize,
 ) {
     let input: Vec<_> = typo.chars().collect();
@@ -70,17 +89,22 @@ fn rank(
         .enumerate()
         .map(|(index, word)| {
             let key = word.replace('’', "'").to_lowercase();
-            let frequency = counts.get(&key).copied().unwrap_or(1).ilog2().min(12) as usize;
-            let edit_cost = locale.map_or_else(
-                || distance(&input, &word.chars().collect::<Vec<_>>()) * 8,
-                |locale| error_model::cost(locale, typo, word),
-            );
-            // A fourfold frequency advantage offsets one position. Cap the
-            // influence of very common words and retain discovery order on ties.
+            let count = counts.get(&key);
+            let frequency = count.copied().unwrap_or(1).ilog2().min(12) as usize;
+            let edit_cost = match scoring {
+                Scoring::Frequency => distance(&input, &word.chars().collect::<Vec<_>>()) * 8,
+                Scoring::Model(locale) | Scoring::Ranked(locale) => {
+                    error_model::cost(locale, typo, word)
+                }
+            };
             // New roots have no discovery position. Give them the prior of
             // the third suggestion, independent of the original list length.
             let position = if index < original_len { index } else { 2 };
-            let cost = edit_cost + position * 2 + 12 - frequency;
+            let penalty = match scoring {
+                Scoring::Ranked(_) => prior(typo, word, position, count.is_some()),
+                _ => position * 2,
+            };
+            let cost = edit_cost + penalty + 12 - frequency;
             (cost, index)
         })
         .collect();
@@ -113,7 +137,7 @@ impl Metrics {
 }
 
 fn expand(
-    index: &search::Index,
+    index: &search::Index<'_>,
     dictionary: &ferrolex_hunspell::HunspellDictionary,
     typo: &str,
     words: &mut Vec<String>,
@@ -168,6 +192,75 @@ fn read_cases(datasets: &[String]) -> Result<Vec<(String, String, String)>> {
     Ok(cases)
 }
 
+fn print_metrics(locale: &str, totals: [Metrics; 7]) {
+    for (mode, m) in [
+        "default",
+        "frequency",
+        "model",
+        "search",
+        "both",
+        "forms",
+        "ranked",
+    ]
+    .into_iter()
+    .zip(totals)
+    {
+        println!(
+            "{locale} {mode} {} {} {} {} {} {}",
+            m.cases, m.first, m.top_three, m.found, m.wins, m.losses
+        );
+    }
+}
+
+// Diagnose missing targets without printing corpus text or feeding the
+// intended correction into candidate generation.
+#[derive(Default)]
+struct Breakdown {
+    edits: [Metrics; 3],
+    missing: [usize; 4],
+}
+
+impl Breakdown {
+    fn record(
+        &mut self,
+        dictionary: &HunspellDictionary,
+        typo: &str,
+        target: &str,
+        place: Option<usize>,
+    ) {
+        let edits = distance(
+            &typo.chars().collect::<Vec<_>>(),
+            &target.chars().collect::<Vec<_>>(),
+        );
+        self.edits[edits.clamp(1, 3) - 1].record(place, place);
+        if place.is_none() {
+            let category = match dictionary.explain(target) {
+                Explanation::Accepted(parts) => match parts.as_slice() {
+                    [AcceptedPiece::Compound(_)] => 2,
+                    [AcceptedPiece::Word(d)] if d.affixes.is_empty() => 0,
+                    [AcceptedPiece::Word(_)] => 1,
+                    _ => 3,
+                },
+                _ => 3,
+            };
+            self.missing[category] += 1;
+        }
+    }
+
+    fn report(&self, locale: &str) {
+        for (label, m) in ["1", "2", "3+"].into_iter().zip(&self.edits) {
+            eprintln!(
+                "{locale} ranked edits={label} cases={} first={} top3={} found={}",
+                m.cases, m.first, m.top_three, m.found
+            );
+        }
+        let [roots, affixed, compounds, other] = self.missing;
+        eprintln!(
+            "{locale} missing roots={roots} affixed={affixed} compounds={compounds} other={other}"
+        );
+    }
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let [directory, tables, datasets @ ..] = args.as_slice() else {
@@ -204,8 +297,8 @@ fn main() -> Result<()> {
                 .collect();
             let index = match mode.as_str() {
                 "default" => None,
-                "roots" | "forms" => Some(search::Index::new(&aff, &dic)?),
-                _ => return Err("expected default, roots or forms".into()),
+                "roots" | "forms" | "ranked" => Some(search::Index::new(&aff, &dic)?),
+                _ => return Err("expected default, roots, forms or ranked".into()),
             };
             let setup = started.elapsed();
             let run = |typo: &str| {
@@ -213,10 +306,15 @@ fn main() -> Result<()> {
                 if let Some(index) = &index {
                     let original_len = words.len();
                     expand(index, &dictionary, typo, &mut words);
-                    if mode == "forms" {
+                    if mode != "roots" {
                         index.add_forms(&dictionary, locale, typo, &mut words);
                     }
-                    rank(typo, &mut words, &counts, Some(locale), original_len);
+                    let scoring = if mode == "ranked" {
+                        Scoring::Ranked(locale)
+                    } else {
+                        Scoring::Model(locale)
+                    };
+                    rank(typo, &mut words, &counts, scoring, original_len);
                 }
                 std::hint::black_box(words);
             };
@@ -224,7 +322,8 @@ fn main() -> Result<()> {
             continue;
         }
         let index = search::Index::new(&aff, &dic)?;
-        let mut totals: [Metrics; 6] = Default::default();
+        let mut breakdown = env::var_os("FERROLEX_ERROR_BREAKDOWN").map(|_| Breakdown::default());
+        let mut totals: [Metrics; 7] = Default::default();
         for (_, typo, target) in cases.iter().filter(|(l, _, _)| l == locale) {
             if dictionary.contains(typo)
                 || !target.split_whitespace().all(|w| dictionary.contains(w))
@@ -242,24 +341,24 @@ fn main() -> Result<()> {
                 rank(typo, &mut ranked, &counts, model, original_len);
                 place(&ranked)
             };
-            let baseline = evaluate(&list.words, None);
+            let baseline = evaluate(&list.words, Scoring::Frequency);
             totals[0].record(place(&list.words), baseline);
             totals[1].record(baseline, baseline);
-            totals[2].record(evaluate(&list.words, Some(locale)), baseline);
+            totals[2].record(evaluate(&list.words, Scoring::Model(locale)), baseline);
             expand(&index, &dictionary, typo, &mut list.words);
-            totals[3].record(evaluate(&list.words, None), baseline);
-            totals[4].record(evaluate(&list.words, Some(locale)), baseline);
+            totals[3].record(evaluate(&list.words, Scoring::Frequency), baseline);
+            totals[4].record(evaluate(&list.words, Scoring::Model(locale)), baseline);
             index.add_forms(&dictionary, locale, typo, &mut list.words);
-            totals[5].record(evaluate(&list.words, Some(locale)), baseline);
+            totals[5].record(evaluate(&list.words, Scoring::Model(locale)), baseline);
+            let ranked = evaluate(&list.words, Scoring::Ranked(locale));
+            totals[6].record(ranked, baseline);
+            if let Some(stats) = &mut breakdown {
+                stats.record(&dictionary, typo, target, ranked);
+            }
         }
-        for (mode, m) in ["default", "frequency", "model", "search", "both", "forms"]
-            .into_iter()
-            .zip(totals)
-        {
-            println!(
-                "{locale} {mode} {} {} {} {} {} {}",
-                m.cases, m.first, m.top_three, m.found, m.wins, m.losses
-            );
+        print_metrics(locale, totals);
+        if let Some(stats) = breakdown {
+            stats.report(locale);
         }
     }
     Ok(())
@@ -268,6 +367,35 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn breakdown_distinguishes_missing_forms_from_ranking_misses() {
+        let dictionary = ferrolex_hunspell::import(
+            b"SET UTF-8\nCOMPOUNDFLAG C\nSFX S Y 1\nSFX S 0 s .\n",
+            b"3\nplant/S\nsun/C\nflower/C\n",
+        )
+        .expect("fixture");
+        let mut stats = Breakdown::default();
+        stats.record(&dictionary, "palnt", "plant", Some(1));
+        stats.record(&dictionary, "plnt", "plant", None);
+        stats.record(&dictionary, "plnts", "plants", None);
+        stats.record(&dictionary, "snflwer", "sunflower", None);
+        assert_eq!(stats.missing, [1, 1, 1, 0]);
+        assert_eq!(stats.edits[0].cases, 3);
+        assert_eq!(stats.edits[0].top_three, 1);
+        assert_eq!(stats.edits[1].cases, 1);
+    }
+
+    #[test]
+    fn ranked_prior_limits_position_bias_and_prefers_preserved_boundaries() {
+        assert_eq!(
+            prior("café", "côte", 30, true),
+            prior("café", "côte", 2, true)
+        );
+        assert!(prior("café", "côte", 0, true) > prior("café", "côté", 0, true));
+        assert!(prior("äbc", "abc", 0, true) > prior("äbc", "ädc", 0, true));
+        assert!(prior("cat", "cot", 0, false) > prior("cat", "cot", 0, true));
+    }
+
     #[test]
     fn unicode_swaps_and_missing_letters() {
         for (a, b, n) in [
@@ -288,13 +416,13 @@ mod tests {
     #[test]
     fn frequency_can_break_a_tie_without_adding_words() {
         let mut items = ["cat".to_string(), "cot".to_string()];
-        rank("cet", &mut items, &Counts::new(), None, 2);
+        rank("cet", &mut items, &Counts::new(), Scoring::Frequency, 2);
         assert_eq!(items, ["cat", "cot"]);
         rank(
             "cet",
             &mut items,
             &Counts::from([("cot".into(), 16)]),
-            None,
+            Scoring::Frequency,
             2,
         );
         assert_eq!(items, ["cot", "cat"]);

@@ -231,8 +231,8 @@ The earlier independent sample and the blind sample are reserved for evaluation.
 
 ### Two-edit search and language-specific costs
 
-The same example prints five experimental modes alongside the default.
-All five use the same frequency counts. The last two columns of the output
+The same example prints six experimental modes alongside the default.
+All six use the same frequency counts. The last two columns of the output
 count first-place gains and losses against `frequency` on the same inputs.
 We fixed the scoring rules before evaluating the two reserved samples.
 
@@ -244,6 +244,7 @@ We fixed the scoring rules before evaluating the two reserved samples.
 | search | 891 | 971 | 1,012 | 76 |
 | both | 910 | 977 | 1,012 | 88 |
 | forms | 943 | 1,017 | 1,053 | 121 |
+| ranked | 963 | 1,027 | 1,053 | 124 |
 
 The `both` experiment gained 59 first-place hits and lost nine against
 frequency alone. On the separate 150-case sample it went from 138 to 140
@@ -282,6 +283,94 @@ The extra search found 154 of those 180 targets, up from 113. All 33 additional
 first-place hits came from this group. The separate 150-case sample stayed at
 140 first-place hits. These results do not estimate the effect on other kinds
 of double errors. See the [runtime and memory measurements](performance.md#experimental-search).
+
+### Ranking the expanded list
+
+The `ranked` mode scores the same candidates as `forms`. It caps the discovery
+order penalty at two points, adds three for changing the first character and
+two for changing the last, and adds one for a missing frequency count. We
+chose the weights on the 236 development cases. There, first-place hits
+rose from 216 to 224.
+
+In a paired comparison against `forms`, the new ranking gained 32 first-place
+hits and lost 12 across the 1,080 blind cases. The separate 150-case sample
+went from 140 to 145 first-place hits. These are synthetic inputs. Both
+samples have been evaluated repeatedly, so a fresh evaluation on real errors
+would be useful before changing the default.
+
+### Observed spelling errors in learner writing
+
+We evaluated the frozen ranking from #381 with ferrolex-words v0.2.0 and
+the same frequency tables as above. These samples come from language exams.
+They do not estimate the error distribution of native speakers or of a
+particular application. We score each distinct misspelling once, without
+sentence context, against the annotated target.
+
+| Sample | Mode | Cases | First | Top three | Anywhere |
+| --- | --- | ---: | ---: | ---: | ---: |
+| TOEFL-Spell | default | 2,927 | 1,990 | 2,431 | 2,633 |
+| TOEFL-Spell | native Hunspell | 2,927 | 2,008 | 2,460 | 2,578 |
+| TOEFL-Spell | frequency | 2,927 | 2,214 | 2,519 | 2,633 |
+| TOEFL-Spell | forms | 2,927 | 2,226 | 2,538 | 2,712 |
+| TOEFL-Spell | ranked | 2,927 | 2,309 | 2,605 | 2,712 |
+| MERLIN | default | 1,169 | 539 | 703 | 802 |
+| MERLIN | native Hunspell | 1,169 | 550 | 714 | 780 |
+| MERLIN | frequency | 1,169 | 656 | 752 | 802 |
+| MERLIN | forms | 1,169 | 680 | 796 | 878 |
+| MERLIN | ranked | 1,169 | 728 | 826 | 878 |
+
+The prototype found nearly all targets one edit away. The gap widens
+with two or more edits. We count Unicode characters with optimal string
+alignment distance, so an adjacent swap counts as one edit. The counts
+describe string differences, not recorded keystrokes.
+
+| Sample | Edits | Cases | Ranked first | Anywhere |
+| --- | ---: | ---: | ---: | ---: |
+| TOEFL-Spell | 1 | 2,267 | 2,044 | 2,267 |
+| TOEFL-Spell | 2 | 460 | 245 | 394 |
+| TOEFL-Spell | 3+ | 200 | 20 | 51 |
+| MERLIN | 1 | 734 | 655 | 731 |
+| MERLIN | 2 | 267 | 64 | 134 |
+| MERLIN | 3+ | 168 | 9 | 13 |
+
+Of the 291 German targets missing from the expanded lists, the dictionary
+explained 174 as affixed words, 83 as simple entries and 34 as compounds.
+Of 215 missing English targets, 121 were affixed and 94 were simple entries.
+The swap-based fallback added only three English targets and no German
+targets beyond the root index. Its gains on synthetic errors therefore
+do not carry over to these samples.
+
+#### Data and reproduction
+
+- English uses type M from [TOEFL-Spell](https://github.com/EducationalTestingService/TOEFL-Spell)
+  by Flor, Fried and Rozovskaya (2019), with the US dictionary.
+- German uses the [MERLIN corpus](https://www.merlin-platform.eu/) by
+  Wisniewski et al., EXMARaLDA v1.2. We select German `O_Graph` annotations
+  with one original token and one TH1 correction on exactly the same span.
+  The source does not identify a dictionary region. We used `de_DE`.
+- Both sources use [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+  Keep downloads and derived pairs local. The script verifies both input
+  hashes and writes a credited TSV under `target/`.
+
+We keep alphabetic words with different Unicode case folds. This excludes
+case-only changes and equivalent folds such as German ss and ß. We drop
+ambiguous corrections and exclude either word appearing in the four existing
+test files, ignoring case. This left 2,991 English and 1,356 German pairs
+before dictionary checks. Native Hunspell must reject the input and accept
+the target. The Rust example checks both conditions again. There is no
+distance cutoff. These numbers measure ranking on eligible pairs only.
+
+Run from the root after fetching dictionaries as described below. The native
+helper uses the same pinned revision as the synthetic comparison.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/EducationalTestingService/TOEFL-Spell/252ee893b75dbf6186facf9ffda5fc4bc5dc9eca/Annotations.tsv -o target/toefl.tsv
+curl -fsSL https://clarin.eurac.edu/repository/xmlui/bitstream/handle/20.500.12124/59/merlin-exmaralda-v1.2.zip -o target/merlin.zip
+bash -ec 'source reference/hunspell/common.sh'
+python3 scripts/observed-errors.py target/toefl.tsv target/merlin.zip target/dictionaries --score
+FERROLEX_ERROR_BREAKDOWN=1 cargo run --release -p ferrolex-hunspell --example frequency_rank -- \
+  target/dictionaries ../ferrolex-words/frequencies target/observed.tsv
+```
 
 ### Reproducing the measurements
 

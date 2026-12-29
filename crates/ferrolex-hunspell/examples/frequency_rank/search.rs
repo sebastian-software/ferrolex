@@ -7,44 +7,47 @@ use std::collections::HashSet;
 const PREFIX: usize = 7;
 
 #[derive(Default)]
-pub(super) struct Index {
-    roots: Vec<String>,
+pub(super) struct Index<'a> {
+    roots: Vec<&'a str>,
     restricted: HashSet<String>,
     // Each distinct prefix points to a range of sorted roots.
     starts: Vec<u32>,
-    // Sorted (deletion signature, prefix index). Verify collisions with full distance.
-    entries: Vec<(u32, u32)>,
+    // Bucket offsets into a flat array of prefix IDs. Hash collisions
+    // only add candidates to the final distance check.
+    offsets: Vec<u32>,
+    entries: Vec<u32>,
 }
 
 // For two edits, both prefixes can reach a common subsequence by dropping
 // at most two characters each. Use a short prefix to bound index size.
-fn signatures(word: &str) -> Vec<u32> {
-    let chars: Vec<_> = word.chars().take(PREFIX).collect();
-    let mut keys = Vec::new();
-    for i in 0..=chars.len() {
-        for j in i..=chars.len() {
-            // A pair of prefixes within two edits shares a subsequence
-            // of at most PREFIX - 2 characters after dropping up to two each.
-            let removed = usize::from(i < chars.len()) + usize::from(i != j && j < chars.len());
-            if chars.len() - removed > PREFIX - 2 {
+fn signatures(word: &str, mask: usize, mut visit: impl FnMut(usize)) {
+    let mut chars = [0u32; PREFIX];
+    let mut n = 0;
+    for ch in word.chars().take(PREFIX) {
+        chars[n] = u32::from(ch);
+        n += 1;
+    }
+    // A full prefix needs just the two-deletion keys. Shorter prefixes
+    // also need the zero- and one-deletion variants up to that length.
+    for i in 0..=n {
+        for j in i..=n {
+            let removed = usize::from(i < n) + usize::from(i != j && j < n);
+            if n - removed > PREFIX - 2 {
                 continue;
             }
             let mut key = 1u32;
-            for (k, &ch) in chars.iter().enumerate() {
+            for (k, &ch) in chars[..n].iter().enumerate() {
                 if k != i && k != j {
-                    key = key.wrapping_mul(1_114_113).wrapping_add(u32::from(ch));
+                    key = key.wrapping_mul(16_777_619) ^ ch;
                 }
             }
-            keys.push(key);
+            visit((key ^ (key >> 16)) as usize & mask);
         }
     }
-    keys.sort_unstable();
-    keys.dedup();
-    keys
 }
 
-impl Index {
-    pub(super) fn new(aff: &str, dic: &str) -> Result<Self> {
+impl<'a> Index<'a> {
+    pub(super) fn new(aff: &str, dic: &'a str) -> Result<Self> {
         let mut index = Self::default();
         let mut restricted = Vec::new();
         let mut excluded = Vec::new();
@@ -84,10 +87,11 @@ impl Index {
                 .chars()
                 .all(|c| c.is_alphabetic() || matches!(c, '\'' | '-'))
             {
-                index.roots.push(word.to_owned());
+                index.roots.push(word);
             }
         }
-        index.roots.retain(|w| !blocked.contains(w.as_str()));
+        index.roots.retain(|w| !blocked.contains(*w));
+        drop(blocked);
         index.roots.sort_unstable();
         index.roots.dedup();
         for (id, word) in index.roots.iter().enumerate() {
@@ -100,28 +104,47 @@ impl Index {
                 continue;
             }
             index.starts.push(u32::try_from(id)?);
-            let id = u32::try_from(index.starts.len() - 1)?;
-            index
-                .entries
-                .extend(signatures(word).into_iter().map(|key| (key, id)));
+        }
+        // Count first, then fill backwards so the same offsets double as
+        // write cursors. No global sort or temporary array of (key, id) pairs.
+        // At most (PREFIX + 1) * (PREFIX + 2) / 2 pairs per prefix,
+        // even when all signatures collide in one bucket.
+        let max_keys = (PREFIX + 1) * (PREFIX + 2) / 2;
+        if index.starts.len() > u32::MAX as usize / max_keys {
+            return Err("too many prefixes".into());
+        }
+        let buckets = index.starts.len().next_power_of_two().min(1 << 19) * 4;
+        let mask = buckets - 1;
+        index.offsets = vec![0; buckets + 1];
+        let mut size = 0_u32;
+        for &start in &index.starts {
+            signatures(index.roots[start as usize], mask, |bucket| {
+                index.offsets[bucket] += 1;
+            });
+        }
+        for offset in &mut index.offsets {
+            size += *offset;
+            *offset = size;
+        }
+        index.entries = vec![0; size as usize];
+        for (id, &start) in index.starts.iter().enumerate() {
+            let id = u32::try_from(id)?;
+            signatures(index.roots[start as usize], mask, |bucket| {
+                index.offsets[bucket] -= 1;
+                index.entries[index.offsets[bucket] as usize] = id;
+            });
         }
         index.starts.push(u32::try_from(index.roots.len())?);
-        index.entries.sort_unstable();
         Ok(index)
     }
 
     pub(super) fn nearby(&self, typo: &str) -> Vec<&str> {
         let input: Vec<_> = typo.chars().collect();
         let mut ids = Vec::new();
-        for key in signatures(typo) {
-            let start = self.entries.partition_point(|&(k, _)| k < key);
-            ids.extend(
-                self.entries[start..]
-                    .iter()
-                    .take_while(|&&(k, _)| k == key)
-                    .map(|&(_, id)| id),
-            );
-        }
+        signatures(typo, self.offsets.len() - 2, |bucket| {
+            let range = self.offsets[bucket] as usize..self.offsets[bucket + 1] as usize;
+            ids.extend_from_slice(&self.entries[range]);
+        });
         ids.sort_unstable();
         ids.dedup();
         ids.into_iter()
@@ -129,7 +152,7 @@ impl Index {
                 let i = id as usize;
                 self.starts[i] as usize..self.starts[i + 1] as usize
             })
-            .map(|id| self.roots[id].as_str())
+            .map(|id| self.roots[id])
             .filter(|w| {
                 let chars: Vec<_> = w.chars().collect();
                 input.len().abs_diff(chars.len()) <= 2 && distance(&input, &chars) <= 2
@@ -237,6 +260,31 @@ mod tests {
         let mut words = vec!["plants".to_owned()];
         index.add_forms(&dictionary, "en_US", "plnts", &mut words);
         assert_eq!(words, ["plants"]);
+    }
+
+    #[test]
+    fn bucket_lookup_matches_exhaustive_search_with_repeated_and_unicode_keys() {
+        let dic = "10\na\nää\nääa\naaa\naaaa\naaaaaaa\naaaaaaaa\nääabcde\nääabcdef\nzebra";
+        let index = Index::new("", dic).expect("fixture");
+        for typo in [
+            "",
+            "a",
+            "ää",
+            "ääa",
+            "aaaaaa",
+            "äaäbcde",
+            "aaaaaaa",
+            "zeber",
+        ] {
+            let input: Vec<_> = typo.chars().collect();
+            let expected: Vec<_> = index
+                .roots
+                .iter()
+                .copied()
+                .filter(|w| distance(&input, &w.chars().collect::<Vec<_>>()) <= 2)
+                .collect();
+            assert_eq!(index.nearby(typo), expected, "{typo}");
+        }
     }
 
     #[test]
