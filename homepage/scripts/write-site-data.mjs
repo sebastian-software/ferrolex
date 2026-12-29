@@ -119,7 +119,13 @@ function rewriteLinks(markdown, source) {
         return line;
       }
       if (fence) return fence.rust && /^#(?: |$)/.test(line) ? null : line;
-      return line.replaceAll(/(?<=\]\()[^\s)]+/g, (href) => resolveLink(href, source));
+      // Release Please copies plain Rust types from commit messages. Without
+      // code spans the page compiler interprets <String> as an opening tag.
+      const text =
+        source === "CHANGELOG.md"
+          ? line.replaceAll(/(?<!`)\bOption<String>(?!`)/g, "`Option<String>`")
+          : line;
+      return text.replaceAll(/(?<=\]\()[^\s)]+/g, (href) => resolveLink(href, source));
     })
     .filter((line) => line !== null)
     .join("\n");
