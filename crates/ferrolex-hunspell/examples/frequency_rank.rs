@@ -1,6 +1,11 @@
 //! Offline ranking experiment. Run from the workspace root with dictionary,
 //! frequency and case paths. See docs/suggestions.md for the evaluation protocol.
 
+#[path = "frequency_rank/error_model.rs"]
+mod error_model;
+#[path = "frequency_rank/search.rs"]
+mod search;
+
 use ferrolex_core::Completeness;
 use ferrolex_hunspell::{ImportOptions, import_with_options};
 use std::collections::HashMap;
@@ -52,7 +57,13 @@ fn distance(a: &[char], b: &[char]) -> usize {
     prev[b.len()]
 }
 
-fn rank(typo: &str, words: &mut [String], counts: &Counts) {
+fn rank(
+    typo: &str,
+    words: &mut [String],
+    counts: &Counts,
+    locale: Option<&str>,
+    original_len: usize,
+) {
     let input: Vec<_> = typo.chars().collect();
     let mut scored: Vec<_> = words
         .iter()
@@ -60,10 +71,16 @@ fn rank(typo: &str, words: &mut [String], counts: &Counts) {
         .map(|(index, word)| {
             let key = word.replace('’', "'").to_lowercase();
             let frequency = counts.get(&key).copied().unwrap_or(1).ilog2().min(12) as usize;
-            let edits = distance(&input, &word.chars().collect::<Vec<_>>());
+            let edit_cost = locale.map_or_else(
+                || distance(&input, &word.chars().collect::<Vec<_>>()) * 8,
+                |locale| error_model::cost(locale, typo, word),
+            );
             // A fourfold frequency advantage offsets one position. Cap the
             // influence of very common words and retain discovery order on ties.
-            let cost = edits * 8 + index * 2 + 12 - frequency;
+            // New roots have no discovery position. Give them the prior of
+            // the third suggestion, independent of the original list length.
+            let position = if index < original_len { index } else { 2 };
+            let cost = edit_cost + position * 2 + 12 - frequency;
             (cost, index)
         })
         .collect();
@@ -71,6 +88,27 @@ fn rank(typo: &str, words: &mut [String], counts: &Counts) {
     let original = words.to_vec();
     for (word, (_, index)) in words.iter_mut().zip(scored) {
         word.clone_from(&original[index]);
+    }
+}
+
+#[derive(Default)]
+struct Metrics {
+    cases: usize,
+    first: usize,
+    top_three: usize,
+    found: usize,
+    wins: usize,
+    losses: usize,
+}
+
+impl Metrics {
+    fn record(&mut self, place: Option<usize>, baseline: Option<usize>) {
+        self.cases += 1;
+        self.first += usize::from(place == Some(0));
+        self.top_three += usize::from(place.is_some_and(|p| p < 3));
+        self.found += usize::from(place.is_some());
+        self.wins += usize::from(place == Some(0) && baseline != Some(0));
+        self.losses += usize::from(place != Some(0) && baseline == Some(0));
     }
 }
 
@@ -96,16 +134,16 @@ fn main() -> Result<()> {
             cases.push((locale.to_string(), typo.to_string(), target.to_string()));
         }
     }
-    println!("locale cases base@1 rank@1 base@3 rank@3 wins losses");
+    println!("locale mode cases top1 top3 found wins_vs_frequency losses_vs_frequency");
     for locale in ["en_US", "de_DE", "de_AT"] {
         let counts = load(Path::new(tables), &locale[..2])?;
         let path = Path::new(directory).join(locale);
-        let dictionary = import_with_options(
-            &fs::read(path.with_extension("aff"))?,
-            &fs::read(path.with_extension("dic"))?,
-            ImportOptions::default(),
-        )?;
-        let mut totals = [0usize; 7];
+        let aff = fs::read_to_string(path.with_extension("aff"))?;
+        let dic = fs::read_to_string(path.with_extension("dic"))?;
+        let dictionary =
+            import_with_options(aff.as_bytes(), dic.as_bytes(), ImportOptions::default())?;
+        let index = search::Index::new(&aff, &dic)?;
+        let mut totals: [Metrics; 5] = Default::default();
         for (_, typo, target) in cases.iter().filter(|(l, _, _)| l == locale) {
             if dictionary.contains(typo)
                 || !target.split_whitespace().all(|w| dictionary.contains(w))
@@ -116,24 +154,36 @@ fn main() -> Result<()> {
             if list.completeness != Completeness::Complete {
                 return Err("incomplete search".into());
             }
-            let place =
-                |items: &[String]| items.iter().position(|w| w == target).unwrap_or(usize::MAX);
-            let before = place(&list.words);
-            rank(typo, &mut list.words, &counts);
-            let after = place(&list.words);
-            for (counter, hit) in totals.iter_mut().zip([
-                true,
-                before == 0,
-                after == 0,
-                before < 3,
-                after < 3,
-                before != 0 && after == 0,
-                before == 0 && after != 0,
-            ]) {
-                *counter += usize::from(hit);
+            let place = |items: &[String]| items.iter().position(|w| w == target);
+            let original_len = list.words.len();
+            let evaluate = |words: &[String], model| {
+                let mut ranked = words.to_vec();
+                rank(typo, &mut ranked, &counts, model, original_len);
+                place(&ranked)
+            };
+            let baseline = evaluate(&list.words, None);
+            totals[0].record(place(&list.words), baseline);
+            totals[1].record(baseline, baseline);
+            totals[2].record(evaluate(&list.words, Some(locale)), baseline);
+            for word in index.nearby(typo) {
+                if !list.words[..original_len].iter().any(|w| w == word)
+                    && dictionary.contains(word)
+                {
+                    list.words.push(word.to_owned());
+                }
             }
+            totals[3].record(evaluate(&list.words, None), baseline);
+            totals[4].record(evaluate(&list.words, Some(locale)), baseline);
         }
-        println!("{locale} {totals:?}");
+        for (mode, m) in ["default", "frequency", "model", "search", "both"]
+            .into_iter()
+            .zip(totals)
+        {
+            println!(
+                "{locale} {mode} {} {} {} {} {} {}",
+                m.cases, m.first, m.top_three, m.found, m.wins, m.losses
+            );
+        }
     }
     Ok(())
 }
@@ -161,9 +211,15 @@ mod tests {
     #[test]
     fn frequency_can_break_a_tie_without_adding_words() {
         let mut items = ["cat".to_string(), "cot".to_string()];
-        rank("cet", &mut items, &Counts::new());
+        rank("cet", &mut items, &Counts::new(), None, 2);
         assert_eq!(items, ["cat", "cot"]);
-        rank("cet", &mut items, &Counts::from([("cot".into(), 16)]));
+        rank(
+            "cet",
+            &mut items,
+            &Counts::from([("cot".into(), 16)]),
+            None,
+            2,
+        );
         assert_eq!(items, ["cot", "cat"]);
     }
 }
