@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Asks Hunspell about the words on standard input, one per line in UTF-8. Prints a
-// line for each word: 1 or 0 for accepted or rejected, or the first suggestion.
+// line for each word: 1 or 0 for accepted or rejected, the first suggestion,
+// or all suggestions separated by tabs.
 //
-// Usage: check spell|suggest <affix file> <dictionary file> < words
+// Usage: check spell|suggest|all <affix file> <dictionary file> < words
 //
 // With "measure", it prints how long Hunspell needs instead. This is the counterpart
 // of MeasureSpeed.java and measure_speed.rs. It reads the words that Lucene has been
@@ -82,10 +83,11 @@ int main(int argc, char** argv) {
     return measure(argv[2], argv[3]);
   }
   if (argc != 4) {
-    std::cerr << "usage: check spell|suggest <affix file> <dictionary file> < words\n";
+    std::cerr << "usage: check spell|suggest|all <affix file> <dictionary file> < words\n";
     return 2;
   }
-  const bool is_suggesting = argv[1] == std::string("suggest");
+  const bool all = argv[1] == std::string("all");
+  const bool is_suggesting = all || argv[1] == std::string("suggest");
   Hunspell hunspell(argv[2], argv[3]);
   const std::string encoding = hunspell.get_dict_encoding();
   const iconv_t encoder = iconv_open(encoding.c_str(), "UTF-8");
@@ -101,8 +103,10 @@ int main(int argc, char** argv) {
       std::cout << (!encoded.empty() && hunspell.spell(encoded));
     } else if (!encoded.empty()) {
       const auto suggestions = hunspell.suggest(encoded);
-      if (!suggestions.empty()) {
-        std::cout << convert(decoder, suggestions.front());
+      for (size_t i = 0; i < suggestions.size(); ++i) {
+        if (i != 0) std::cout << '\t';
+        std::cout << convert(decoder, suggestions[i]);
+        if (!all) break;
       }
     }
     std::cout << '\n';

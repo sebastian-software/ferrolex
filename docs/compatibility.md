@@ -1,8 +1,9 @@
 # Compatibility
 
 The Hunspell engine of ferrolex is a port of the one in Apache Lucene 10.6.1. For the
-same dictionary and the same word, ferrolex gives the same answer as Lucene, including
-the suggestions and their order. This is tested, and every difference is a bug. The
+same dictionary and word, ferrolex checks spelling like Lucene. Suggestions use
+[extended ranking](suggestions.md#quality) by default. The parity test disables it
+and checks every suggestion in order. The
 [last section](#differences-from-lucene) lists the few exceptions.
 
 Lucene in turn implements the format of Hunspell but is not identical to it. The rest
@@ -10,7 +11,7 @@ of this page shows what that means in practice.
 
 ## Dictionaries of the catalog
 
-The following table compares ferrolex with Hunspell for the dictionaries of the
+The following table compares ferrolex in Lucene mode with Hunspell for the dictionaries of the
 [catalog](dictionary-fetching.md). The words come from the dictionaries: entries and
 their inflected forms, in several capitalizations, joined words, and generated
 misspellings.
@@ -49,7 +50,8 @@ misspellings.
 suggestion* refers to 300 misspelled words for each language, except for those on which
 Lucene spends more than five seconds. For Danish, Lucene completed 96 of the
 300 searches. All 96 suggestion lists matched ferrolex in full, including the order.
-The 59% in the table compares the first suggestion with Hunspell.
+The 59% in the table compares the first suggestion with Hunspell. For a test
+against intended corrections, see [suggestion quality](suggestions.md#quality).
 
 Measured on 2026-12-25 (Danish and the eleven ferrolex-words dictionaries on 2026-12-28) with Hunspell at commit
 [`5c3bd546`](https://github.com/hunspell/hunspell/commit/5c3bd54650936e0546b843f0d99be7fe8033a3a8)
@@ -78,7 +80,7 @@ in real texts are distributed differently.
 ## Hunspell's test suite
 
 Hunspell has 184 test dictionaries with correct and wrong words. ferrolex passes 169 of
-them completely, and 33 of the 38 that also have expected suggestions. The tests name
+them completely, and in Lucene mode passes 33 of the 38 that also have expected suggestions. The tests name
 the others in `DIFFERENT_WORDS` and `DIFFERENT_SUGGESTIONS` in
 [`hunspell_suite.rs`](../crates/ferrolex-hunspell/src/lucene_tests/hunspell_suite.rs).
 They concern rare cases, for example some patterns at compound boundaries, and features
@@ -92,8 +94,8 @@ languages.
 
 ## Differences from Lucene
 
-- With `HunspellDictionary::with_extended_suggestions(true)`, the search continues
-  after a successful `REP` replacement. The default comparison uses Lucene's order.
+- By default the search continues after a successful `REP` replacement.
+  Use `dictionary.with_extended_suggestions(false)` in Rust for Lucene's behavior.
 - Extended suggestions put candidates accepted only as compounds last. A word with
   its own entry or a valid affix derivation counts as standalone. For title-case
   input, lowercase candidates share the lower priority of compound-only words.

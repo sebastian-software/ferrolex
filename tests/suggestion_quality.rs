@@ -93,13 +93,11 @@ fn extended_search_keeps_replacements_and_tries_swaps() {
     .unwrap();
     let suggest =
         |dict: &ferrolex::HunspellDictionary| dict.suggest_within("paradesier", None).words;
-    assert_eq!(suggest(&dictionary), ["paradesir"]);
-    let extended = dictionary.with_extended_suggestions(true);
-    let words = suggest(&extended);
+    let words = suggest(&dictionary);
     assert!(words.iter().any(|word| word == "paradesir"));
     assert!(words.iter().any(|word| word == "paradeiser"));
     assert_eq!(
-        suggest(&extended.with_extended_suggestions(false)),
+        suggest(&dictionary.with_extended_suggestions(false)),
         ["paradesir"]
     );
 }
@@ -110,7 +108,6 @@ fn only_compounds_without_an_independent_entry_move_back() {
     let suggest = |dic: &[u8]| {
         ferrolex::import(aff, dic)
             .unwrap()
-            .with_extended_suggestions(true)
             .suggest_within("catdg", None)
             .words
     };
@@ -126,12 +123,12 @@ fn a_missing_doubled_letter_outranks_an_unrelated_deletion() {
     let dictionary = ferrolex::import(b"SET UTF-8\nTRY d\n", b"2\ndress\naddress\n").unwrap();
     assert_eq!(
         dictionary.suggest_within("adress", None).words,
-        ["dress", "address"]
-    );
-    let extended = dictionary.with_extended_suggestions(true);
-    assert_eq!(
-        extended.suggest_within("adress", None).words,
         ["address", "dress"]
+    );
+    let lucene = dictionary.with_extended_suggestions(false);
+    assert_eq!(
+        lucene.suggest_within("adress", None).words,
+        ["dress", "address"]
     );
 }
 
@@ -141,8 +138,7 @@ fn lowercasing_does_not_promote_a_verb_over_a_capitalized_compound() {
         b"SET UTF-8\nCOMPOUNDFLAG C\nTRY oi\n",
         b"3\nCat/C\ndog/C\ncatdig\n",
     )
-    .unwrap()
-    .with_extended_suggestions(true);
+    .unwrap();
     assert_eq!(
         dictionary.suggest_within("Catdag", None).words,
         ["Catdog", "Catdig"]
@@ -169,24 +165,24 @@ fn the_documented_suggestion_quality_is_the_measured_one() {
     let (german, _) = load("de_DE");
     let words = english_words(&String::from_utf8(english_dic).expect("the file is UTF-8"));
     let rows = [
-        measure("English dictionary", "en_US", &english),
-        measure("German dictionary", "de_DE", &german),
-        measure("Austrian German dictionary", "de_AT", &austrian),
+        measure("ferrolex en_US", "en_US", &english),
+        measure("ferrolex de_DE", "de_DE", &german),
+        measure("ferrolex de_AT", "de_AT", &austrian),
         measure("English word list", "en_US", &words),
         measure(
-            "Extended English",
+            "Lucene mode en_US",
             "en_US",
-            &english.with_extended_suggestions(true),
+            &english.with_extended_suggestions(false),
         ),
         measure(
-            "Extended German",
+            "Lucene mode de_DE",
             "de_DE",
-            &german.with_extended_suggestions(true),
+            &german.with_extended_suggestions(false),
         ),
         measure(
-            "Extended Austrian German",
+            "Lucene mode de_AT",
             "de_AT",
-            &austrian.with_extended_suggestions(true),
+            &austrian.with_extended_suggestions(false),
         ),
     ];
 

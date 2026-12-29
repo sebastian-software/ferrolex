@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Shows how often Hunspell itself disagrees with Lucene, and so with ferrolex.
+# Shows how often Hunspell itself disagrees with Lucene, and with ferrolex in Lucene mode.
 #
 # Needs the results of reference/lucene/run.sh for the dictionaries, for example
 # `target/parity/catalog`. Prints a table with the share of words that only one of

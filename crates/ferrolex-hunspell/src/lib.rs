@@ -2,7 +2,7 @@
 //!
 //! The engine is a port of the Hunspell implementation in [Apache Lucene]. It reads
 //! an affix file (`.aff`) and a dictionary file (`.dic`), checks words, and suggests
-//! corrections. Given the same files, the results are the same as those of Lucene.
+//! corrections. Use `HunspellDictionary::with_extended_suggestions(false)` for Lucene's order.
 //!
 //! ```
 //! let dictionary = ferrolex_hunspell::import(
@@ -119,7 +119,7 @@ pub fn import_with_options(
     Ok(HunspellDictionary {
         dictionary: loading::load(affix, &[dictionary], options)?,
         suggester_cache: SuggesterCache::default(),
-        extended_suggestions: false,
+        extended_suggestions: true,
     })
 }
 
@@ -136,7 +136,7 @@ impl HunspellDictionary {
     /// Within each group, favors
     /// adjacent swaps, doubled-letter edits, and original-case dictionary replacements.
     ///
-    /// The default (`false`) preserves Lucene's search and suggestion order.
+    /// Enabled by default. Pass `false` for Lucene's search and suggestion order.
     /// Extended searches share the same time limit and can take longer.
     #[must_use]
     pub fn with_extended_suggestions(mut self, enabled: bool) -> Self {

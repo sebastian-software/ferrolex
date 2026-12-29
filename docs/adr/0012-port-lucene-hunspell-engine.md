@@ -19,12 +19,12 @@ one-to-one port of Lucene's `analysis.hunspell` package at release 10.6.1. This
 includes its loading and error behavior, so the strict and lenient import modes
 and their diagnostics go away.
 
-The default engine aims at parity with Lucene, including for languages
+Recognition and the compatibility mode aim at parity with Lucene, including for languages
 where Lucene is weaker than the previous engine. Deviations toward Hunspell follow
 as separate changes after parity, so that porting mistakes and deliberate
 improvements never mix.
 
-The Rust API also offers an opt-in extended suggestion search. It continues after
+Rust, the CLI, and Node use extended suggestions by default. The search continues after
 a successful `REP` replacement to recover candidates that early termination hides.
 It ranks words accepted only as compounds below standalone words because
 productive compounding admits many unlikely corrections. For title-case input,
@@ -32,9 +32,10 @@ lowercase candidates share the lower priority to avoid promoting verb forms
 over capitalized nouns such as `Vorschlag`. Within each group,
 favor a single swap or doubled-letter edit alongside original-case dictionary
 replacements. A general edit distance demoted valid replacements such as
-`Strasse` to `Straße`. Recognition and the default search stay unchanged.
-CI checks the default against
-Lucene and measures both modes on the same [misspellings](../suggestions.md#quality).
+`Strasse` to `Straße`. The extended search put the intended correction first in 121 of 136 cases,
+up from 103, with no first-place losses on this sample. Recognition stays unchanged.
+CI selects `with_extended_suggestions(false)` to check parity with Lucene and
+measures both modes on the same [misspellings](../suggestions.md#quality).
 
 Words enter and leave the engine as UTF-8, while Lucene uses UTF-16. Inside, the
 engine counts Unicode scalar values, because Lucene's algorithms jump between

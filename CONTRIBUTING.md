@@ -112,8 +112,8 @@ aligned.
 
 ### Changes to the Hunspell engine
 
-The engine in `crates/ferrolex-hunspell` must give the same results as Apache Lucene
-10.6.1. Compare them after every change to it:
+Recognition and the Lucene suggestion mode in `crates/ferrolex-hunspell` must
+match Apache Lucene 10.6.1. The default ranking has a separate quality test. Compare them after every change to it:
 
 ```sh
 just parity en_US de_DE de_AT hu_HU ar
