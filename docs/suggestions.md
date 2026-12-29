@@ -574,6 +574,25 @@ All 450 contextual and 1,080 single-word lists matched in full, including
 order, without a timeout. The extra setup favors long-lived dictionaries.
 Applications that load a dictionary for a single request can take longer overall.
 
+### Short candidate keys
+
+The modification search tracks candidates it has already tried. Compound
+checks also remember which prefixes can start a compound. Both tables now
+store keys of up to 16 nonzero Latin-1 characters inline. Longer keys,
+NULs and characters outside Latin-1 use the original full-character keys.
+The tables live for one search or batch of related edits.
+
+We repeated the contextual first pass against `4ba6642` with 150 inputs
+per locale, alternating build order over four release runs without a time
+limit. The table shows medians across runs. All 1,530 comparison lists
+matched in full, including order.
+
+| Locale | Median (ms) | p95 (ms) |
+| --- | ---: | ---: |
+| en_US | 1.08 → 1.04 | 2.35 → 2.31 |
+| de_DE | 4.30 → 4.03 | 15.47 → 13.97 |
+| de_AT | 4.12 → 3.83 | 15.04 → 12.91 |
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.

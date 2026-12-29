@@ -26,7 +26,7 @@ use std::ops::ControlFlow;
 use rustc_hash::FxHashMap;
 
 use crate::char_set::CharSet;
-use crate::chars::is_upper;
+use crate::chars::{ShortWord, is_upper};
 use crate::check_compound_pattern::CheckCompoundPattern;
 use crate::compound_rule::{CompoundRule, PartFlags};
 use crate::dictionary::Dictionary;
@@ -104,7 +104,14 @@ pub(crate) struct FoundPart {
 
 /// Caches the expensive searches for the first part of a compound. The suggestion
 /// algorithm issues many of them, often with the same text.
-type CompoundCache = RefCell<FxHashMap<Vec<char>, Option<Root>>>;
+type CompoundCache = RefCell<Prefixes>;
+
+#[derive(Default)]
+struct Prefixes {
+    // Most prefixes miss. Keep the table compact and allocate only for hits.
+    short: FxHashMap<ShortWord, Option<Box<Root>>>,
+    other: FxHashMap<Vec<char>, Option<Root>>,
+}
 
 /// The parts found so far in a word with COMPOUNDFLAG/BEGIN/MIDDLE/END compounding.
 struct CompoundPart<'p> {
@@ -401,11 +408,22 @@ impl<'d> Hunspell<'d> {
             && context == WordContext::CompoundBegin
             && original_case.is_none()
         {
-            if let Some(root) = cache.borrow().get(word) {
+            if let Some(key) = ShortWord::new(word) {
+                if let Some(root) = cache.borrow().short.get(&key) {
+                    return Ok(root.as_deref().cloned());
+                }
+                let root = self.find_stem_uncached(word, original_case, context)?;
+                cache
+                    .borrow_mut()
+                    .short
+                    .insert(key, root.clone().map(Box::new));
+                return Ok(root);
+            }
+            if let Some(root) = cache.borrow().other.get(word) {
                 return Ok(root.clone());
             }
             let root = self.find_stem_uncached(word, original_case, context)?;
-            cache.borrow_mut().insert(word.to_vec(), root.clone());
+            cache.borrow_mut().other.insert(word.to_vec(), root.clone());
             return Ok(root);
         }
         self.find_stem_uncached(word, original_case, context)

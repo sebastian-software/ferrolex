@@ -23,7 +23,7 @@ use rustc_hash::FxHashSet;
 
 use crate::MAX_GROWTH;
 use crate::char_set::CharSet;
-use crate::chars::{is_upper, to_upper, to_upper_string};
+use crate::chars::{ShortWord, is_upper, to_upper, to_upper_string};
 use crate::fragment_checker::FragmentChecker;
 use crate::hunspell::Hunspell;
 use crate::suggester::SuggesterCache;
@@ -47,6 +47,7 @@ pub(crate) struct ModifyingSuggester<'s> {
     cache: Option<&'s SuggesterCache>,
     proceed_past_rep: bool,
     tried: FxHashSet<Vec<char>>,
+    tried_short: FxHashSet<ShortWord>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -75,6 +76,7 @@ impl<'s> ModifyingSuggester<'s> {
             cache,
             proceed_past_rep,
             tried: FxHashSet::default(),
+            tried_short: FxHashSet::default(),
         }
     }
 
@@ -510,10 +512,16 @@ impl<'s> ModifyingSuggester<'s> {
 
     fn try_suggestion(&mut self, candidate: &[char]) -> Checked<bool> {
         self.speller.spend(candidate.len() + 1)?;
-        if self.tried.contains(candidate) {
-            return Ok(false);
+        if let Some(key) = ShortWord::new(candidate) {
+            if !self.tried_short.insert(key) {
+                return Ok(false);
+            }
+        } else {
+            if self.tried.contains(candidate) {
+                return Ok(false);
+            }
+            self.tried.insert(candidate.to_vec());
         }
-        self.tried.insert(candidate.to_vec());
         if !self.speller.check_word(candidate)? {
             return Ok(false);
         }

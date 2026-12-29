@@ -9,6 +9,24 @@
 
 use crate::char_data::{CLASSES, DIGIT_ZEROS, PAGE_INDEX, PAGES, SPECIAL_UPPER};
 
+/// Exact inline key for common suggestion candidates. Zero pads the unused
+/// tail, so words containing NUL must use the full character slice instead.
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub(crate) struct ShortWord([u8; 16]);
+
+impl ShortWord {
+    pub(crate) fn new(word: &[char]) -> Option<Self> {
+        let mut key = [0; 16];
+        for (slot, &c) in key.get_mut(..word.len())?.iter_mut().zip(word) {
+            if c == '\0' {
+                return None;
+            }
+            *slot = u8::try_from(c).ok()?;
+        }
+        Some(Self(key))
+    }
+}
+
 const UPPER: u8 = 1;
 const LOWER: u8 = 2;
 const LETTER: u8 = 4;
@@ -220,5 +238,17 @@ mod tests {
         assert_eq!(parse_int("2$"), None);
         assert_eq!(parse_int(""), None);
         assert_eq!(parse_int("-"), None);
+    }
+
+    #[test]
+    fn short_words_preserve_case_and_reject_ambiguous_or_oversized_keys() {
+        let key = |text: &str| ShortWord::new(&text.chars().collect::<Vec<_>>());
+        assert!(key("Ärger") != key("ärger"));
+        assert!(key("a") != key("aa"));
+        assert!(key("a\0").is_none());
+        assert!(key("ā").is_none());
+        assert!(key("ÿ").is_some());
+        assert!(ShortWord::new(&['ß'; 16]).is_some());
+        assert!(ShortWord::new(&['ß'; 17]).is_none());
     }
 }
