@@ -18,4 +18,4 @@ for (const locale of wantedLocales([])) {
   writeFileSync("target/catalog-quality/" + locale + ".tsv", pairs.map(pair => pair.join("\t")).join("\n") + "\n");
 }
 JS
-cargo run --quiet --release --example catalog_quality -- target/catalog-quality "$hunspell_check"
+cargo run --quiet --release --example catalog_quality -- target/catalog-quality "$hunspell_check" "${@:2}"

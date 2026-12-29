@@ -1,14 +1,16 @@
 # Dictionary quality across 39 locales
 
-On December 29, 2026, we ran the [ferrolex-words v0.3.0](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.3.0)
-regression pairs through both engines with the same dictionary files. The target
-came first 1,491 times in ferrolex and 1,486 times in native Hunspell out of
-1,575 cases. Each found 1,551 targets somewhere in its lists. The first-place
-counts favored ferrolex in seven locales and Hunspell in two, with 30 ties.
+On December 29, 2026, we tested the [v0.3.0 dictionaries](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.3.0)
+with [expanded regression pairs](https://github.com/sebastian-software/ferrolex-words/tree/29b5a89b06cd4d8e3ceb142d41aab3b125106873).
+Of 1,827 targets, ferrolex ranked 1,693 first and native Hunspell ranked
+1,682 first. They returned 1,802 and 1,786 targets anywhere in the list,
+respectively. First place favored ferrolex in 11 locales and Hunspell in six,
+with 22 ties.
 
-These are dictionary regression tests. They target known gaps and share cases
-across regional variants. The 21 newly packaged locales have just 55 typos
-between them. A one-word difference can change a score by 50 percentage points.
+The 21 locales added in v0.3.0 now have 307 pairs. Of these, 252 are synthetic
+swaps, deletions and duplications of graphemes in accepted test words.
+Some regional variants share cases. Small samples and selected vocabulary
+limit what these scores tell us about everyday writing.
 See the [independent and blind evaluations](suggestions.md#quality) for larger
 held-out samples in US English and German.
 
@@ -17,54 +19,56 @@ held-out samples in US English and German.
 We used the default ferrolex ranking and 250 ms budget, and native Hunspell
 [5c3bd546](https://github.com/hunspell/hunspell/commit/5c3bd54650936e0546b843f0d99be7fe8033a3a8)
 with its own defaults. A timeout counts the suggestions available at the deadline.
-Timing can change the results. All four Finnish searches and six Dutch searches
-hit the limit. Check those searches before attributing misses to vocabulary.
+Timing can change the results. On the original 181 Dutch and four Finnish
+cases, the previous build hit the limit six and four times respectively.
+The new build completed all 185 and ranked 168 targets first, up from 162.
+The table includes 12 additional Finnish pairs.
 The [older compatibility table](compatibility.md) measures agreement, including
 cases where both engines picked the wrong word.
 
 | Locale | Typos | ferrolex first | Hunspell first | ferrolex anywhere | Hunspell anywhere | ferrolex timeouts |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `ar` | 2 | 2 | 2 | 2 | 2 | 0 |
-| `bg_BG` | 4 | 4 | 4 | 4 | 4 | 0 |
-| `bn_BD` | 2 | 2 | 2 | 2 | 2 | 0 |
+| `ar` | 14 | 10 | 10 | 14 | 14 | 0 |
+| `bg_BG` | 16 | 14 | 14 | 16 | 16 | 0 |
+| `bn_BD` | 14 | 7 | 7 | 11 | 9 | 0 |
 | `cs_CZ` | 3 | 3 | 3 | 3 | 3 | 0 |
-| `da_DK` | 2 | 2 | 2 | 2 | 2 | 0 |
+| `da_DK` | 14 | 11 | 11 | 14 | 12 | 0 |
 | `de_AT` | 173 | 160 | 161 | 169 | 170 | 0 |
-| `de_CH` | 174 | 165 | 164 | 171 | 170 | 0 |
+| `de_CH` | 174 | 165 | 164 | 171 | 171 | 0 |
 | `de_DE` | 123 | 116 | 116 | 121 | 122 | 0 |
-| `el_GR` | 2 | 2 | 2 | 2 | 2 | 0 |
+| `el_GR` | 14 | 14 | 14 | 14 | 14 | 0 |
 | `en_GB` | 66 | 63 | 63 | 64 | 64 | 0 |
 | `en_US` | 91 | 91 | 90 | 91 | 91 | 0 |
 | `es_ES` | 123 | 114 | 113 | 120 | 120 | 0 |
-| `et_EE` | 4 | 4 | 4 | 4 | 4 | 0 |
-| `fa_IR` | 1 | 1 | 1 | 1 | 1 | 0 |
-| `fi_FI` | 4 | 3 | 3 | 3 | 4 | 4 |
+| `et_EE` | 16 | 16 | 15 | 16 | 16 | 0 |
+| `fa_IR` | 13 | 9 | 10 | 13 | 13 | 0 |
+| `fi_FI` | 16 | 15 | 12 | 16 | 13 | 0 |
 | `fr_FR` | 131 | 126 | 125 | 131 | 131 | 0 |
-| `hi_IN` | 2 | 2 | 2 | 2 | 2 | 0 |
-| `hr_HR` | 4 | 4 | 4 | 4 | 4 | 0 |
-| `hu_HU` | 2 | 2 | 2 | 2 | 2 | 0 |
-| `id_ID` | 2 | 2 | 2 | 2 | 2 | 0 |
+| `hi_IN` | 14 | 7 | 7 | 11 | 11 | 0 |
+| `hr_HR` | 16 | 14 | 14 | 16 | 16 | 0 |
+| `hu_HU` | 14 | 14 | 14 | 14 | 14 | 0 |
+| `id_ID` | 14 | 12 | 13 | 14 | 14 | 0 |
 | `it_IT` | 151 | 148 | 147 | 150 | 150 | 0 |
-| `ko_KR` | 2 | 1 | 0 | 2 | 1 | 0 |
+| `ko_KR` | 14 | 10 | 8 | 14 | 10 | 0 |
 | `lb_LU` | 2 | 1 | 1 | 2 | 2 | 0 |
-| `lt_LT` | 4 | 4 | 4 | 4 | 4 | 0 |
-| `lv_LV` | 4 | 4 | 4 | 4 | 4 | 0 |
+| `lt_LT` | 16 | 13 | 14 | 16 | 16 | 0 |
+| `lv_LV` | 16 | 13 | 13 | 16 | 16 | 0 |
 | `nb_NO` | 2 | 2 | 2 | 2 | 2 | 0 |
-| `nl_NL` | 181 | 159 | 159 | 173 | 172 | 6 |
-| `nn_NO` | 2 | 1 | 1 | 2 | 2 | 0 |
+| `nl_NL` | 181 | 164 | 159 | 178 | 172 | 0 |
+| `nn_NO` | 2 | 1 | 1 | 2 | 1 | 0 |
 | `pl_PL` | 131 | 124 | 123 | 131 | 131 | 0 |
 | `pt_BR` | 147 | 145 | 146 | 147 | 147 | 0 |
-| `pt_PT` | 2 | 2 | 2 | 2 | 2 | 0 |
-| `ro_RO` | 2 | 2 | 2 | 2 | 2 | 0 |
-| `ru_RU` | 2 | 2 | 2 | 2 | 2 | 0 |
+| `pt_PT` | 14 | 10 | 10 | 14 | 14 | 0 |
+| `ro_RO` | 14 | 12 | 14 | 14 | 14 | 0 |
+| `ru_RU` | 14 | 12 | 12 | 14 | 14 | 0 |
 | `sk_SK` | 3 | 3 | 3 | 3 | 3 | 0 |
-| `sl_SI` | 4 | 4 | 4 | 4 | 4 | 0 |
+| `sl_SI` | 16 | 13 | 12 | 16 | 16 | 0 |
 | `sv_SE` | 14 | 14 | 14 | 14 | 14 | 0 |
 | `tr_TR` | 3 | 3 | 3 | 3 | 3 | 0 |
-| `uk_UA` | 2 | 2 | 2 | 2 | 2 | 0 |
-| `vi_VN` | 2 | 2 | 2 | 2 | 2 | 0 |
+| `uk_UA` | 14 | 13 | 13 | 14 | 14 | 0 |
+| `vi_VN` | 14 | 11 | 11 | 13 | 13 | 0 |
 
-To repeat the comparison, use a checkout of ferrolex-words at v0.3.0 with
+To repeat the comparison, use ferrolex-words at `29b5a89` with
 Node.js 24, Rust, Git and a C++17 compiler. The script downloads the pinned
 archives, checks their hashes and reads the local and inherited test pairs.
 
@@ -83,9 +87,9 @@ locales matched [the current tree](https://github.com/LibreOffice/dictionaries/t
 That includes an [Estonian source from 2004](https://github.com/LibreOffice/dictionaries/blob/79195b017e6d70151337856c59e7d13d311d6630/et_EE/README_et_EE.txt).
 The Finnish [0.2 release](https://github.com/fginter/hunspell-fi/releases/tag/0.2)
 dates from 2023. [Swedish SALDOM](https://spraakbanken.gu.se/resurser/saldom)
-dates from 2017. Dutch needs a source review because
+dates from 2017. The [proposed Dutch refresh](https://github.com/sebastian-software/ferrolex-words/pull/29) uses
 [OpenTaal's later snapshot](https://github.com/OpenTaal/opentaal-hunspell/tree/ad0351b7c1a862f05d88131046a054f1cc84944a)
-has different files under the same 2.20.23 version.
+under the same 2.20.23 version. The table still measures v0.3.0.
 
 The last column compares the original with the packaged dictionary, using the
 [release's wordfreq sample and methodology](https://github.com/sebastian-software/ferrolex-words/blob/v0.3.0/reviews/quality-2026-12-29.md).
@@ -136,10 +140,36 @@ before treating misses as gaps, especially in Vietnamese, Korean and Indonesian.
 
 ## Frequency ranking
 
-The two optional Tatoeba tables cover German and English across regions. They
-are separate from the wordfreq recognition sample and the shipped ranking.
 The [blind experiment](suggestions.md#blind-evaluation-of-frequency-ranking)
-improved first place from 782 to 860 of 1,080 without adding candidates.
-Spanish, French and Italian each have at least 120 regression pairs and make
-practical next pilots. Collect separate held-out errors and check frequency
-coverage before deciding whether to ship ranking changes for each language.
+improved first place from 782 to 860 of 1,080 in English and German.
+We tested three additional Tatoeba tables with the same frequency scoring.
+This experiment only reorders suggestions and leaves the shipped defaults unchanged.
+
+| Locale | Regression cases | Default first | Frequency first | Common targets | Default first | Frequency first |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| es_ES | 123 | 114 | 110 | 100 | 78 | 95 |
+| fr_FR | 131 | 126 | 125 | 100 | 84 | 92 |
+| it_IT | 151 | 148 | 147 | 100 | 77 | 91 |
+
+Across the regression cases, first place fell from 388 to 382 and top three
+rose from 399 to 400. On synthetic errors in frequent words, first place rose
+from 239 to 278 and top three from 272 to 293. Selecting targets by wordfreq
+favors frequency ranking even though Tatoeba supplies the counts. We need
+observed errors before choosing a default for these languages.
+
+After running the catalog comparison above, use the same words checkout
+with its dependencies installed and uv available. Run each sample separately.
+
+```sh
+words=../ferrolex-words
+(cd "$words" && node scripts/frequency-cases.mjs) >target/frequent.tsv
+for locale in es_ES fr_FR it_IT; do
+  awk -v locale="$locale" '{print locale "\t" $0}' "target/catalog-quality/$locale.tsv"
+  cp "target/catalog-quality/$locale/$locale.aff" target/catalog-quality/
+  cp "target/catalog-quality/$locale/$locale.dic" target/catalog-quality/
+done >target/regression.tsv
+for cases in target/regression.tsv target/frequent.tsv; do
+  cargo run --release -p ferrolex-hunspell --example frequency_rank -- \
+    target/catalog-quality "$words/frequencies" "$cases"
+done
+```

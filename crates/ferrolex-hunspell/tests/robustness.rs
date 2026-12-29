@@ -366,7 +366,9 @@ fn the_time_limit_stops_the_search_for_affixes() {
         + &affixes("PFX", 'B', 4000, |flag| format!("0 bbb/{flag} ."));
     for (affix, words, misspelled) in [
         (two_suffixes, "1\ncd/C\n", "cdaax"),
-        (cross_product, "1\ncde/AB\n", "bbbcdxaaa"),
+        // Keep a real stem with incompatible flags so the prefix prefilter
+        // cannot discard the entire cross product after one lookup.
+        (cross_product, "2\ncde/AB\ncdx/C\n", "bbbcdxaaa"),
     ] {
         let dictionary = load(&format!("SET UTF-8\nFLAG UTF-8\n{affix}"), words);
         assert_is_stopped(&dictionary, misspelled);

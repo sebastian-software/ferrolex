@@ -190,7 +190,7 @@ fn read_cases(datasets: &[String]) -> Result<Vec<(String, String, String)>> {
             let [locale, typo, target] = fields.as_slice() else {
                 return Err("invalid case".into());
             };
-            if !matches!(*locale, "de_DE" | "de_AT" | "en_US") {
+            if !LOCALES.contains(locale) {
                 return Err("unknown locale".into());
             }
             cases.push((locale.to_string(), typo.to_string(), target.to_string()));
@@ -215,6 +215,7 @@ fn print_metrics(locale: &str, totals: [Metrics; 11]) {
     ]
     .into_iter()
     .zip(totals)
+    .filter(|(_, m)| m.cases > 0)
     {
         println!(
             "{locale} {mode} {} {} {} {} {} {}",
@@ -361,6 +362,19 @@ fn export_candidates(
     Ok(())
 }
 
+const LOCALES: [&str; 6] = ["en_US", "de_DE", "de_AT", "es_ES", "fr_FR", "it_IT"];
+
+fn suggestions(dictionary: &HunspellDictionary, typo: &str, target: &str) -> Result<Vec<String>> {
+    if dictionary.contains(typo) || !target.split_whitespace().all(|w| dictionary.contains(w)) {
+        return Err(format!("invalid case: {typo} -> {target}").into());
+    }
+    let list = dictionary.suggest_within(typo, None);
+    if list.completeness != Completeness::Complete {
+        return Err("incomplete search".into());
+    }
+    Ok(list.words)
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let [directory, tables, datasets @ ..] = args.as_slice() else {
@@ -375,12 +389,22 @@ fn main() -> Result<()> {
     if benchmark.is_none() && !export {
         println!("locale mode cases top1 top3 found wins_vs_frequency losses_vs_frequency");
     }
-    for locale in ["en_US", "de_DE", "de_AT"] {
+    evaluate_locales(directory, tables, &cases, export, benchmark.as_deref())
+}
+
+fn evaluate_locales(
+    directory: &str,
+    tables: &str,
+    cases: &[(String, String, String)],
+    export: bool,
+    benchmark: Option<&str>,
+) -> Result<()> {
+    for locale in LOCALES {
         if !cases.iter().any(|(l, _, _)| l == locale) {
             continue;
         }
         let started = std::time::Instant::now();
-        let counts = if benchmark.as_deref() == Some("default") {
+        let counts = if benchmark == Some("default") {
             Counts::new()
         } else {
             load(Path::new(tables), &locale[..2])?
@@ -390,7 +414,11 @@ fn main() -> Result<()> {
         let dic = fs::read_to_string(path.with_extension("dic"))?;
         let dictionary =
             import_with_options(aff.as_bytes(), dic.as_bytes(), ImportOptions::default())?;
-        if let Some(mode) = &benchmark {
+        let supports_index = matches!(locale, "en_US" | "de_DE" | "de_AT");
+        if !supports_index && (export || benchmark.is_some_and(|m| m != "default")) {
+            return Err(format!("no search index for {locale}").into());
+        }
+        if let Some(mode) = benchmark {
             let inputs: Vec<_> = cases
                 .iter()
                 .filter(|(l, _, _)| l == locale)
@@ -406,49 +434,55 @@ fn main() -> Result<()> {
             .benchmark(mode, &inputs, started)?;
             continue;
         }
-        let index = search::Index::new(&aff, &dic)?;
-        let affixes = affix::Affixes::new(&aff, &dic)?;
-        let multi = multi::Multi::new(&index, &counts);
-        let mut breakdown = env::var_os("FERROLEX_ERROR_BREAKDOWN").map(|_| Breakdown::default());
+        let index = supports_index
+            .then(|| search::Index::new(&aff, &dic))
+            .transpose()?;
+        let models = if let Some(index) = &index {
+            Some((
+                index,
+                affix::Affixes::new(&aff, &dic)?,
+                multi::Multi::new(index, &counts),
+            ))
+        } else {
+            None
+        };
+        let mut breakdown = env::var_os("FERROLEX_ERROR_BREAKDOWN")
+            .filter(|_| supports_index)
+            .map(|_| Breakdown::default());
         let mut totals: [Metrics; 11] = Default::default();
         for (_, typo, target) in cases.iter().filter(|(l, _, _)| l == locale) {
-            if dictionary.contains(typo)
-                || !target.split_whitespace().all(|w| dictionary.contains(w))
-            {
-                return Err(format!("invalid case: {typo} -> {target}").into());
-            }
-            let mut list = dictionary.suggest_within(typo, None);
-            if list.completeness != Completeness::Complete {
-                return Err("incomplete search".into());
-            }
+            let mut list = suggestions(&dictionary, typo, target)?;
             let place = |items: &[String]| items.iter().position(|w| w == target);
-            let original_len = list.words.len();
+            let original_len = list.len();
             let evaluate = |words: &[String], model| {
                 let mut ranked = words.to_vec();
                 rank(typo, &mut ranked, &counts, model, original_len);
                 place(&ranked)
             };
-            let baseline = evaluate(&list.words, Scoring::Frequency);
-            totals[0].record(place(&list.words), baseline);
+            let baseline = evaluate(&list, Scoring::Frequency);
+            totals[0].record(place(&list), baseline);
             totals[1].record(baseline, baseline);
-            totals[2].record(evaluate(&list.words, Scoring::Model(locale)), baseline);
-            expand(&index, &dictionary, typo, &mut list.words);
-            totals[3].record(evaluate(&list.words, Scoring::Frequency), baseline);
-            totals[4].record(evaluate(&list.words, Scoring::Model(locale)), baseline);
-            index.add_forms(&dictionary, locale, typo, &mut list.words);
-            totals[5].record(evaluate(&list.words, Scoring::Model(locale)), baseline);
-            let ranked = evaluate(&list.words, Scoring::Ranked(locale));
+            let Some((index, affixes, multi)) = &models else {
+                continue;
+            };
+            totals[2].record(evaluate(&list, Scoring::Model(locale)), baseline);
+            expand(index, &dictionary, typo, &mut list);
+            totals[3].record(evaluate(&list, Scoring::Frequency), baseline);
+            totals[4].record(evaluate(&list, Scoring::Model(locale)), baseline);
+            index.add_forms(&dictionary, locale, typo, &mut list);
+            totals[5].record(evaluate(&list, Scoring::Model(locale)), baseline);
+            let ranked = evaluate(&list, Scoring::Ranked(locale));
             totals[6].record(ranked, baseline);
-            let mut inflected = list.words.clone();
+            let mut inflected = list.clone();
             affixes.add(&dictionary, typo, &mut inflected);
             totals[7].record(evaluate(&inflected, Scoring::Ranked(locale)), baseline);
-            multi.add(&index, &dictionary, typo, &mut list.words);
-            totals[8].record(evaluate(&list.words, Scoring::Ranked(locale)), baseline);
-            merge_forms(&mut list.words, inflected);
-            totals[9].record(evaluate(&list.words, Scoring::Ranked(locale)), baseline);
-            totals[10].record(evaluate(&list.words, Scoring::Geometry(locale)), baseline);
+            multi.add(index, &dictionary, typo, &mut list);
+            totals[8].record(evaluate(&list, Scoring::Ranked(locale)), baseline);
+            merge_forms(&mut list, inflected);
+            totals[9].record(evaluate(&list, Scoring::Ranked(locale)), baseline);
+            totals[10].record(evaluate(&list, Scoring::Geometry(locale)), baseline);
             if export {
-                export_candidates(locale, typo, target, &mut list.words, &counts, original_len)?;
+                export_candidates(locale, typo, target, &mut list, &counts, original_len)?;
             } else if let Some(stats) = &mut breakdown {
                 stats.record(&dictionary, typo, target, ranked);
             }
