@@ -100,10 +100,14 @@ impl HunspellDictionary {
     /// Use the same affix and dictionary bytes as for import.
     #[must_use]
     pub fn with_bundle(mut self, path: &Path, aff: &[u8], dic: &[u8]) -> Self {
-        let Some(locale @ ("de_DE" | "de_AT" | "en_US" | "it_IT" | "cs_CZ")) =
-            path.file_stem().and_then(|s| s.to_str())
-        else {
+        let Some(locale) = path.file_stem().and_then(|s| s.to_str()) else {
             return self;
+        };
+        let contextual = match locale {
+            "de_DE" | "de_AT" | "en_US" | "it_IT" | "cs_CZ" => true,
+            // Synthetic pilots lack calibrated context measurements.
+            "pl_PL" | "sk_SK" | "tr_TR" => false,
+            _ => return self,
         };
         let file_for = |kind: &str| {
             let file = path.with_file_name(format!("{}.{kind}.tsv", &locale[..2]));
@@ -125,16 +129,10 @@ impl HunspellDictionary {
         let Some(freq) = read("freq") else {
             return self;
         };
-        self.ranking = Ranking::load(
-            locale,
-            aff,
-            dic,
-            &freq,
-            &weights,
-            file_for("pairs").as_deref(),
-        )
-        .ok()
-        .map(Box::new);
+        let pairs = if contextual { file_for("pairs") } else { None };
+        self.ranking = Ranking::load(locale, aff, dic, &freq, &weights, pairs.as_deref())
+            .ok()
+            .map(Box::new);
         if self.has_ranking() {
             self.suggester_cache.prepare(&self.dictionary);
         }
@@ -396,6 +394,31 @@ mod tests {
     const DIC: &[u8] = b"3\ncat\ncut\ncot/!\n";
     const FREQ: &str = "# ferrolex-frequency-v1 en\ncat\t5\ncut\t100\ncot\t500\n";
     const MODEL: &str = "ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0";
+
+    #[test]
+    fn synthetic_pilots_load_without_uncalibrated_context() {
+        let dir = std::env::temp_dir().join(format!("ferrolex-pilot-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        for locale in ["pl_PL", "sk_SK", "tr_TR", "pt_PT"] {
+            let code = &locale[..2];
+            let source = format!("# Source SHA-256: {}", "a".repeat(64));
+            let freq = format!("# ferrolex-frequency-v1 {code}\n{source}\ncat\t5\ncut\t6\n");
+            let pairs = format!("# ferrolex-pairs-v1 {code}\n{source}\na\tcat\t5\n");
+            let model = MODEL.replace("\ten", &format!("\t{code}"));
+            std::fs::write(dir.join(format!("{code}.freq.tsv")), freq).unwrap();
+            std::fs::write(dir.join(format!("{code}.pairs.tsv")), pairs).unwrap();
+            std::fs::write(dir.join(format!("{code}.errors.tsv")), model).unwrap();
+            let dict =
+                import(AFF, DIC)
+                    .unwrap()
+                    .with_bundle(&dir.join(format!("{locale}.aff")), AFF, DIC);
+            assert_eq!(dict.has_ranking(), locale != "pt_PT");
+            if let Some(ranking) = dict.ranking.as_ref() {
+                assert!(!ranking.uses_context());
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn context_also_ranks_without_an_expanded_index() {

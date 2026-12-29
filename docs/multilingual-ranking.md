@@ -75,3 +75,66 @@ cmp target/held.order target/rust-held.order
 
 The training report calls the input order `expanded`. For these two languages
 the exporter supplies the plain list because neither uses the expanded index.
+
+## Synthetic screening across the remaining 31 languages
+
+The experiment covers 32 locales. Both Portuguese dictionaries contribute
+to one model. Only Polish, Slovak and Turkish passed the screen. To opt in,
+put the matching v2 model and frequency file beside the dictionary before
+calling `with_bundle`. For example, use `pl.errors-v2.tsv`, `pl.freq.tsv`,
+`pl_PL.aff` and `pl_PL.dic`. These pilots use ordinary suggestions and
+no context calibration. The default archives contain no pilot weights.
+
+We generated up to 800 examples per locale from Tatoeba counts in
+[ferrolex-words at 1c075a5](https://github.com/sebastian-software/ferrolex-words/tree/1c075a5).
+The generator uses deletions, transpositions, repeated keys and loss of
+decomposable Greek or Latin accents. It keeps combining marks with their
+base for whole-unit edits. These operations approximate typing errors.
+They do not estimate how often speakers actually make them.
+
+We exclude both sides of dictionary tests across regions, reject accepted
+typos and require accepted targets. Fold zero of the case-folded target
+hash stays outside training. We also exclude overlapping input words.
+Of 16,732 training rows, 14,135 had a choice of candidates and a correct
+answer in the first ten. The v2 fit uses those lists without augmentation.
+The synthetic holdout favors words with known frequencies.
+
+The external screen uses [LibreOffice AutoCorrect](https://github.com/LibreOffice/core/tree/libreoffice-25.2.0.3/extras/source/autocorr/lang).
+The XML stays local. We remove generated vocabulary, retain alphabetic
+single-word changes of 3 to 20 letters, sample up to 400 distinct pairs
+per locale by hash and apply the same dictionary eligibility checks.
+These curated substitutions may include style preferences. They are
+not a sample of user traffic. No AutoCorrect pairs enter training.
+
+The exploratory rule requires at least 100 eligible external examples and
+a first-place improvement in every region. First-place and top-three counts
+must never decrease on any of the three suites. We chose the screen after
+exploring the data. Treat its results as model selection, not an unbiased
+estimate of future gains. A second fit suppressing frequency and table
+membership got 2,928 external first places versus 3,005 for the full fit
+and 3,244 for plain suggestions. Only the full fit is used below.
+
+### Reproduce the screen
+
+Use Python 3.10 or later and Bash. Build ferrolex-words with `pnpm build`
+in the adjacent checkout first. Use a fresh output directory to avoid
+mixing different runs. Keep the downloaded XML, exported lists and
+experimental weights local. See the frequency file headers for attribution.
+
+```bash
+mkdir -p target/office
+base=https://raw.githubusercontent.com/LibreOffice/core/libreoffice-25.2.0.3/extras/source/autocorr/lang
+for lang in bg da el es fa fi fr hr hu ko lb-LU lt nl pl pt-BR pt-PT ro ru sk sl sv tr vi; do
+  curl -fsSL "$base/$lang/DocumentList.xml" -o "target/office/$lang.xml" || exit 1
+done
+cargo build --release -p ferrolex-hunspell --example frequency_rank
+python3 scripts/catalog_ranking.py ../ferrolex-words target/catalog-run --office target/office >target/catalog-scores.txt
+cargo run --release -p ferrolex-suggest --example replay -- target/catalog-run/models target/catalog-run/cases >target/catalog-rust.txt
+cmp target/catalog-run/order target/catalog-rust.txt
+```
+
+Each score row gives locale, suite, cases, first-place hits before and
+after ranking, then top-three hits before and after. The fit rows give
+training and usable counts. Without `--office` the local experiments
+still run and the screen withholds every model. The replay compares
+the complete exported order for all 9,454 cases, including empty lists.

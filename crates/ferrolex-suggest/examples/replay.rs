@@ -11,13 +11,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let data = fs::read_to_string(cases)?;
     for line in data.lines() {
         let mut fields = line.split('\t');
-        let language = match fields.next() {
-            Some("de_DE" | "de_AT") => "de",
-            Some("en_US") => "en",
-            Some("it_IT") => "it",
-            Some("cs_CZ") => "cs",
-            _ => return Err("unknown locale".into()),
-        };
+        let locale = fields.next().ok_or("missing locale")?;
+        let language = locale.split('_').next().ok_or("missing language")?;
+        if language.len() != 2 || !language.bytes().all(|b| b.is_ascii_lowercase()) {
+            return Err("invalid language".into());
+        }
         if let std::collections::hash_map::Entry::Vacant(slot) = models.entry(language) {
             let path = Path::new(directory).join(format!("{language}.errors-v2.tsv"));
             let path = if path.exists() {
@@ -25,9 +23,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 Path::new(directory).join(format!("{language}.errors.tsv"))
             };
-            slot.insert(
-                LearnedRanker::from_tsv(&fs::read_to_string(path)?).ok_or("invalid model")?,
-            );
+            let data = fs::read_to_string(path)?;
+            if data
+                .lines()
+                .next()
+                .and_then(|line| line.split_once('\t'))
+                .map(|(_, code)| code)
+                != Some(language)
+            {
+                return Err("wrong model language".into());
+            }
+            slot.insert(LearnedRanker::from_tsv(&data).ok_or("invalid model")?);
         }
         let typo = fields.next().ok_or("missing input")?;
         fields.next().ok_or("missing target")?;
