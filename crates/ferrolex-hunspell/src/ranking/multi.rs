@@ -1,6 +1,6 @@
 //! A length-banded fallback for general combinations of edits.
 use super::engine::HunspellDictionary;
-use super::{distance, search::Index};
+use super::{common::Matcher, search::Index};
 
 const MAX_LEN: usize = 24;
 const RADIUS: usize = 3;
@@ -77,17 +77,14 @@ impl<'a> Multi<'a> {
     ) {
         let input: Vec<_> = typo.chars().collect();
         let n = input.len();
-        if !(5..=MAX_LEN).contains(&n)
-            || words
-                .iter()
-                .any(|w| distance(&input, &w.chars().collect::<Vec<_>>()) <= 1)
-        {
+        let matcher = Matcher::new(&input);
+        if !(5..=MAX_LEN).contains(&n) || words.iter().any(|w| matcher.bounded::<1>(w) <= 1) {
             return;
         }
         let mask = inventory(input.iter().copied());
         let title = input[0].is_uppercase();
         let mut added = Vec::new();
-        let mut chars = Vec::with_capacity(n + RADIUS);
+        let mut titled = String::new();
         for len in n - RADIUS..=n + RADIUS {
             let bucket = &self.lengths[len];
             for (i, &letters) in bucket.masks.iter().enumerate() {
@@ -101,28 +98,34 @@ impl<'a> Multi<'a> {
                 } else {
                     index.roots[id]
                 };
-                chars.clear();
-                chars.extend(text.chars());
-                if corpus && title {
-                    let mut upper = chars[0].to_uppercase();
+                let word = if corpus && title {
+                    let mut chars = text.chars();
+                    let Some(initial) = chars.next() else {
+                        continue;
+                    };
+                    let mut upper = initial.to_uppercase();
                     let Some(first) = upper.next() else { continue };
-                    if upper.next().is_some() || first.to_lowercase().next() != Some(chars[0]) {
+                    if upper.next().is_some() || first.to_lowercase().next() != Some(initial) {
                         continue;
                     }
-                    chars[0] = first;
-                }
-                let edits = distance(&input, &chars);
+                    titled.clear();
+                    titled.push(first);
+                    titled.push_str(chars.as_str());
+                    titled.as_str()
+                } else {
+                    text
+                };
+                let edits = matcher.bounded::<RADIUS>(word);
                 if edits > RADIUS || (!corpus && edits <= 2) {
                     continue;
                 }
-                let word: String = chars.iter().collect();
-                if words.contains(&word) || !dictionary.contains(&word) {
+                if words.iter().any(|w| w == word) || !dictionary.contains(word) {
                     continue;
                 }
                 // Frequencies are evidence of usage only. Require a real
                 // derivation for tokens that did not come from the root index.
-                if !corpus || index.derived(dictionary, &word) {
-                    added.push(word);
+                if !corpus || index.derived(dictionary, word) {
+                    added.push(word.to_owned());
                 }
             }
         }

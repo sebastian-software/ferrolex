@@ -1,7 +1,7 @@
 //! Single-affix expansion for the UTF-8 benchmark dictionaries. The index
 //! proposes spellings. Hunspell itself checks the conditions and derivation.
 use super::engine::{AcceptedPiece, Explanation, HunspellDictionary};
-use super::{Result, distance};
+use super::{Result, common::Matcher};
 use std::collections::{HashMap, HashSet};
 
 const MAX_INPUT: usize = 24;
@@ -177,7 +177,8 @@ impl<'a> Affixes<'a> {
         }
         let bits = parity(input.iter().copied());
         let mut candidates = HashSet::new();
-        let mut chars = Vec::with_capacity(MAX_FORM);
+        let matcher = Matcher::new(&input);
+        let mut word = String::with_capacity(MAX_FORM);
         for n in input.len() - 2..=input.len() + 2 {
             // Every required insertion/deletion consumes one edit and changes one bit.
             let limit = 4 - n.abs_diff(input.len());
@@ -190,10 +191,11 @@ impl<'a> Affixes<'a> {
                 let Some((a, b)) = self.rules[usize::from(form.rule)].apply(stem) else {
                     continue;
                 };
-                chars.clear();
-                chars.extend(a.chars().chain(b.chars()));
-                if distance(&input, &chars) <= 2 {
-                    candidates.insert(chars.iter().collect::<String>());
+                word.clear();
+                word.push_str(a);
+                word.push_str(b);
+                if matcher.bounded::<2>(&word) <= 2 {
+                    candidates.insert(word.clone());
                 }
             }
         }
