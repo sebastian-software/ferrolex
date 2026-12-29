@@ -122,6 +122,34 @@ fn only_compounds_without_an_independent_entry_move_back() {
 }
 
 #[test]
+fn a_missing_doubled_letter_outranks_an_unrelated_deletion() {
+    let dictionary = ferrolex::import(b"SET UTF-8\nTRY d\n", b"2\ndress\naddress\n").unwrap();
+    assert_eq!(
+        dictionary.suggest_within("adress", None).words,
+        ["dress", "address"]
+    );
+    let extended = dictionary.with_extended_suggestions(true);
+    assert_eq!(
+        extended.suggest_within("adress", None).words,
+        ["address", "dress"]
+    );
+}
+
+#[test]
+fn lowercasing_does_not_promote_a_verb_over_a_capitalized_compound() {
+    let dictionary = ferrolex::import(
+        b"SET UTF-8\nCOMPOUNDFLAG C\nTRY oi\n",
+        b"3\nCat/C\ndog/C\ncatdig\n",
+    )
+    .unwrap()
+    .with_extended_suggestions(true);
+    assert_eq!(
+        dictionary.suggest_within("Catdag", None).words,
+        ["Catdog", "Catdig"]
+    );
+}
+
+#[test]
 #[ignore = "needs dictionaries"]
 fn the_documented_suggestion_quality_is_the_measured_one() {
     let directory = PathBuf::from(

@@ -131,8 +131,10 @@ pub struct HunspellDictionary {
 }
 
 impl HunspellDictionary {
-    /// Continues after a successful `REP` replacement and ranks candidates that
-    /// require compound rules after standalone words.
+    /// Continues after a successful `REP` replacement. Gives lower priority to
+    /// compound-only candidates and, for title-case input, lowercase candidates.
+    /// Within each group, favors
+    /// adjacent swaps, doubled-letter edits, and original-case dictionary replacements.
     ///
     /// The default (`false`) preserves Lucene's search and suggestion order.
     /// Extended searches share the same time limit and can take longer.

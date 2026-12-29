@@ -214,7 +214,7 @@ impl<'d> Suggester<'d> {
             }
         }
         if self.proceed_past_rep {
-            suggestions.rank(&speller)?;
+            suggestions.rank(word, &speller)?;
         }
         Ok(())
     }

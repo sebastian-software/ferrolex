@@ -161,6 +161,7 @@ impl<'s> ModifyingSuggester<'s> {
         let dictionary = self.speller.dictionary;
         let mut has_good = self.try_suggestion(&to_upper_string(word))?;
 
+        let before = self.result.len();
         let rep_result = self.try_rep(word)?;
         if rep_result == GradedSuggestions::Best && !self.proceed_past_rep {
             return Ok(true);
@@ -169,6 +170,10 @@ impl<'s> ModifyingSuggester<'s> {
 
         if !dictionary.directives.map_table.is_empty() {
             self.enumerate_map_replacements(word, &mut Vec::new(), 0)?;
+        }
+        // A replacement found only after changing case is a weaker signal.
+        if self.proceed_past_rep && word == self.misspelled {
+            self.result.mark_replacements(before);
         }
         self.try_swapping_chars(word)?;
         self.try_long_swap(word)?;
