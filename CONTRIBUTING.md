@@ -135,11 +135,10 @@ expression and included source archives. Record the ZIP size and digest and the
 digests of both extracted files in `catalog.rs`. The archive workflow mirrors the
 original bytes.
 
-For LibreOffice, regenerate the archives and their checksums after changing the
-dictionary, license or notices.
+To verify all release archives against the catalog, run
 
 ```sh
-cargo run --release -p ferrolex-dictionaries --example dictionary_archives -- update target/archives
+cargo run --release -p ferrolex-dictionaries --example dictionary_archives -- build target/archives
 cargo test --test dictionary_docs
 ```
 

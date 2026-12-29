@@ -92,6 +92,10 @@ plain set of words, or from `as_suggestion_source`, if it has its own suggestion
 
 ## Quality
 
+The [catalog comparison](catalog-quality.md) scores all 39 locales on
+ferrolex-words regression cases. The separate evaluation below includes
+independent and blind sets for three locales.
+
 The test checks 65 US English and 65 German misspellings, including missing
 apostrophes, missing umlauts, and typing errors on neighboring keys. It also tracks
 six Austrian German examples from [issue #359](https://github.com/sebastian-software/ferrolex/issues/359)
@@ -214,7 +218,7 @@ On the 900 single edits, the first-place score rose from 739 to 815 and
 the top-three score from 848 to 877. To reproduce this subset, pass the
 first 300 non-comment rows of each locale to the example.
 
-Use the standalone tables from [ferrolex-words](https://github.com/sebastian-software/ferrolex-words/pull/26)
+Use the standalone tables from [ferrolex-words](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.3.0)
 at revision `2435484`. German and Austrian German share a table.
 
 ```sh

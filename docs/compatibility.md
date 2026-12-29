@@ -11,6 +11,9 @@ of this page shows what that means in practice.
 
 ## Dictionaries of the catalog
 
+For v0.3.0 see the [39-locale comparison against intended corrections](catalog-quality.md).
+The historical measurements below predate that release.
+
 The following table compares ferrolex in Lucene mode with Hunspell for the dictionaries of the
 [catalog](dictionary-fetching.md). The words come from the dictionaries: entries and
 their inflected forms, in several capitalizations, joined words, and generated

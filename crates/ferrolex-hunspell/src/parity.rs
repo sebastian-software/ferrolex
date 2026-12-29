@@ -379,7 +379,12 @@ fn compare_explanations(
         }
         let actual = match dictionary.explain(&line[0]) {
             crate::Explanation::Accepted(pieces) => {
-                assert!(!pieces.is_empty(), "{} has no pieces", line[0]);
+                // Empty input and periods alone have no lexical pieces (see explanation.rs).
+                assert!(
+                    !pieces.is_empty() || line[0].trim_matches('.').is_empty(),
+                    "{} has no pieces",
+                    line[0]
+                );
                 "1"
             }
             crate::Explanation::Rejected(_) => "0",

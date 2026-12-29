@@ -23,10 +23,10 @@ that ferrolex offers. Every entry pins an immutable upstream revision, paths, SH
 digests of the source bytes, an SPDX license expression, and the license notice.
 
 The catalog offers one dictionary per locale. This keeps the locale sufficient to
-select a dictionary in the CLI and the Rust API. [ferrolex-words v0.2.0](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.2.0)
-supplies 18 dictionaries. This includes Czech and Turkish, previously taken
-from LibreOffice, and adds Luxembourgish, Norwegian Bokmål and Nynorsk,
-Slovak, and Swedish. The remaining 19 locales use LibreOffice.
+select a dictionary in the CLI and the Rust API. [ferrolex-words v0.3.0](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.3.0)
+supplies all 39 dictionaries, including Estonian and Finnish. The release owns
+the upstream inputs, language-specific additions, and notices. We mirror the
+ZIPs unchanged and pin both the archives and their extracted dictionary pairs.
 
 We offer every dictionary of the catalog as a ZIP archive on our own server,
 `assets.ferrolex.dev`. People can download it by hand, and the command-line tool downloads
@@ -107,9 +107,8 @@ with other programs.
   Checking text always works offline.
 - Old archives stay on the server, so its storage only grows. All archives of the first
   catalog together have 33 MB, and the source files 19 MB.
-- The German ZIPs include the igerman98 and frami sources. Users unpack
-  ferrolex-words archives into the locale directory and LibreOffice archives
-  into the cache root. The CLI handles both layouts.
+- German and Korean ZIPs include their source archives. Users unpack each
+  flat ZIP into the corresponding locale directory.
 - Swedish uses [SALDOM](https://doi.org/10.23695/agcm-ny22) under CC BY 4.0.
   This avoids the [unresolved source questions](https://github.com/sebastian-software/ferrolex-words/blob/v0.2.0/reviews/sv_SE.md)
   in other Swedish dictionaries.

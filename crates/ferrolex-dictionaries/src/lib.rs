@@ -31,7 +31,6 @@
 
 #![forbid(unsafe_code)]
 
-mod archives;
 mod cache;
 mod cache_file;
 mod catalog;

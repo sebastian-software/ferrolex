@@ -146,11 +146,7 @@ fn download_archive(source: CatalogDictionary, cache_path: &Path) -> Result<Vec<
         }
         Err(error) => error.to_string(),
     };
-    let destination = if source.is_ferrolex_words() {
-        cache_path.join(locale)
-    } else {
-        cache_path.to_path_buf()
-    };
+    let destination = cache_path.join(locale);
     Err(format!(
         "{reason}\n\nYou can also download {locale} yourself and unpack it into `{}`:\n  {url}",
         destination.display()

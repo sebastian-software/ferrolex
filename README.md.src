@@ -115,10 +115,10 @@ silicon, and Windows. It needs Node.js 22.13 or newer. See the
 ## Dictionaries
 
 The catalog contains reviewed dictionaries for Arabic, Bengali, Bulgarian, Croatian, Czech,
-Danish, Dutch, English, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Korean,
+Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Korean,
 Latvian, Lithuanian, Luxembourgish, Norwegian (Bokmål and Nynorsk), Persian, Polish,
 Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish, Ukrainian, and
-Vietnamese from ferrolex-words and LibreOffice. ferrolex downloads them only when you ask for it and
+Vietnamese from ferrolex-words. ferrolex downloads them only when you ask for it and
 verifies their checksums. You can also download them as ZIP archives. Every dictionary has its own
 license; see [Dictionary fetching](docs/dictionary-fetching.md).
 
