@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-25
-- Last updated: 2026-12-25
+- Last updated: 2026-12-29
 - Deciders: Sebastian Werner
 
 ## Context
@@ -19,10 +19,15 @@ one-to-one port of Lucene's `analysis.hunspell` package at release 10.6.1. This
 includes its loading and error behavior, so the strict and lenient import modes
 and their diagnostics go away.
 
-The port aims at parity with Lucene and nothing else, including for languages
+The default engine aims at parity with Lucene, including for languages
 where Lucene is weaker than the previous engine. Deviations toward Hunspell follow
 as separate changes after parity, so that porting mistakes and deliberate
 improvements never mix.
+
+The Rust API also offers an opt-in extended suggestion search. It continues after
+a successful `REP` replacement to recover candidates that early termination hides.
+Recognition and the default search stay unchanged. CI checks the default against
+Lucene and measures both modes on the same [misspellings](../suggestions.md#quality).
 
 Words enter and leave the engine as UTF-8, while Lucene uses UTF-16. Inside, the
 engine counts Unicode scalar values, because Lucene's algorithms jump between

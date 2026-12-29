@@ -119,6 +119,7 @@ pub fn import_with_options(
     Ok(HunspellDictionary {
         dictionary: loading::load(affix, &[dictionary], options)?,
         suggester_cache: SuggesterCache::default(),
+        extended_suggestions: false,
     })
 }
 
@@ -126,9 +127,20 @@ pub fn import_with_options(
 pub struct HunspellDictionary {
     dictionary: Dictionary,
     suggester_cache: SuggesterCache,
+    extended_suggestions: bool,
 }
 
 impl HunspellDictionary {
+    /// Enables additional suggestion candidates after a successful `REP` replacement.
+    ///
+    /// The default (`false`) preserves Lucene's search and suggestion order.
+    /// Extended searches share the same time limit and can take longer.
+    #[must_use]
+    pub fn with_extended_suggestions(mut self, enabled: bool) -> Self {
+        self.extended_suggestions = enabled;
+        self
+    }
+
     /// Returns whether the word's spelling is correct.
     #[must_use]
     pub fn contains(&self, word: &str) -> bool {
@@ -149,9 +161,11 @@ impl HunspellDictionary {
     /// has found so far. Without a limit, a few words can take seconds.
     #[must_use]
     pub fn suggest_within(&self, word: &str, time_limit: Option<Duration>) -> Suggestions {
-        let output = Suggester::new(&self.dictionary)
-            .with_cache(&self.suggester_cache)
-            .suggest(&to_chars(word), time_limit);
+        let mut suggester = Suggester::new(&self.dictionary).with_cache(&self.suggester_cache);
+        if self.extended_suggestions {
+            suggester = suggester.proceeding_past_rep();
+        }
+        let output = suggester.suggest(&to_chars(word), time_limit);
         let completeness = if output.is_stopped {
             Completeness::TimeLimitReached
         } else {

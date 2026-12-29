@@ -85,6 +85,26 @@ fn english_words(dic: &str) -> WordList {
 }
 
 #[test]
+fn extended_search_keeps_replacements_and_tries_swaps() {
+    let dictionary = ferrolex::import(
+        b"SET UTF-8\nREP 1\nREP ie i\n",
+        b"2\nparadesir\nparadeiser\n",
+    )
+    .unwrap();
+    let suggest =
+        |dict: &ferrolex::HunspellDictionary| dict.suggest_within("paradesier", None).words;
+    assert_eq!(suggest(&dictionary), ["paradesir"]);
+    let extended = dictionary.with_extended_suggestions(true);
+    let words = suggest(&extended);
+    assert!(words.iter().any(|word| word == "paradesir"));
+    assert!(words.iter().any(|word| word == "paradeiser"));
+    assert_eq!(
+        suggest(&extended.with_extended_suggestions(false)),
+        ["paradesir"]
+    );
+}
+
+#[test]
 #[ignore = "needs dictionaries"]
 fn the_documented_suggestion_quality_is_the_measured_one() {
     let directory = PathBuf::from(
@@ -108,6 +128,21 @@ fn the_documented_suggestion_quality_is_the_measured_one() {
         measure("German dictionary", "de_DE", &german),
         measure("Austrian German dictionary", "de_AT", &austrian),
         measure("English word list", "en_US", &words),
+        measure(
+            "Extended English",
+            "en_US",
+            &english.with_extended_suggestions(true),
+        ),
+        measure(
+            "Extended German",
+            "de_DE",
+            &german.with_extended_suggestions(true),
+        ),
+        measure(
+            "Extended Austrian German",
+            "de_AT",
+            &austrian.with_extended_suggestions(true),
+        ),
     ];
 
     let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/suggestions.md");
