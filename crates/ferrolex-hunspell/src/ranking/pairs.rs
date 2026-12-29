@@ -1,7 +1,11 @@
-//! Keep the sorted TSV and a four-byte offset per pair.
+//! Sorted blocks of right-hand words share their left-hand word.
+//! One offset pair per block bounds the linear scan after binary search.
+const BLOCK_SIZE: usize = 8;
+
 pub(super) struct Pairs {
-    text: String,
-    offsets: Vec<u32>,
+    left: String,
+    rows: String,
+    ends: Box<[(u32, u32)]>,
 }
 
 fn source(text: &str) -> Option<&str> {
@@ -13,61 +17,159 @@ fn source(text: &str) -> Option<&str> {
 }
 
 impl Pairs {
-    pub(super) fn load(text: String, frequencies: &str, language: &str) -> Option<Self> {
-        if text.lines().next()? != format!("# ferrolex-pairs-v1 {language}")
-            || source(&text)? != source(frequencies)?
-        {
+    pub(super) fn load(
+        mut input: impl std::io::BufRead,
+        frequencies: &str,
+        language: &str,
+    ) -> Option<Self> {
+        let digest = source(frequencies)?;
+        let mut line = String::new();
+        input.read_line(&mut line).ok()?;
+        if line.lines().next()? != format!("# ferrolex-pairs-v1 {language}") {
             return None;
         }
-        let mut offsets = Vec::new();
-        let mut previous = ("", "");
-        let mut offset = 0;
-        for row in text.split_inclusive('\n') {
-            if !row.starts_with('#') {
-                let (left, rest) = row.trim_end_matches(['\r', '\n']).split_once('\t')?;
-                let (right, count) = rest.split_once('\t')?;
-                if left.is_empty()
-                    || right.is_empty()
-                    || (left, right) <= previous
-                    || count.parse::<u32>().ok()? == 0
-                {
-                    return None;
-                }
-                offsets.push(u32::try_from(offset).ok()?);
-                previous = (left, right);
+        let mut matched = false;
+        let mut keys = String::new();
+        let mut rows = String::new();
+        let mut ends = Vec::new();
+        // Refer back into the compact output to validate sort order
+        // without keeping a second line buffer or copying either word.
+        let mut previous_key = 0;
+        let mut previous_word = 0..0;
+        let mut length = 0;
+        loop {
+            line.clear();
+            if input.read_line(&mut line).ok()? == 0 {
+                break;
             }
-            offset += row.len();
+            let row = line.strip_suffix('\n').unwrap_or(&line);
+            let row = row.strip_suffix('\r').unwrap_or(row);
+            if row.starts_with('#') {
+                if !matched && let Some(value) = row.strip_prefix("# Source SHA-256: ") {
+                    if value != digest {
+                        return None;
+                    }
+                    matched = true;
+                }
+                continue;
+            }
+            if !matched {
+                return None;
+            }
+            let (left, rest) = row.split_once('\t')?;
+            let (right, count) = rest.split_once('\t')?;
+            let previous = (&keys[previous_key..], &rows[previous_word]);
+            if left.is_empty()
+                || right.is_empty()
+                || (left, right) <= previous
+                || count.parse::<u32>().ok()? == 0
+            {
+                return None;
+            }
+            if length == BLOCK_SIZE || previous.0 != left {
+                ends.push((
+                    u32::try_from(keys.len()).ok()?,
+                    u32::try_from(rows.len()).ok()?,
+                ));
+                previous_key = keys.len();
+                keys.push_str(left);
+                length = 0;
+            }
+            previous_word = rows.len()..rows.len() + right.len();
+            rows.push_str(rest);
+            rows.push('\n');
+            length += 1;
         }
-        if offsets.is_empty() {
+        if ends.is_empty() {
             return None;
         }
-        Some(Self { text, offsets })
+        ends.push((
+            u32::try_from(keys.len()).ok()?,
+            u32::try_from(rows.len()).ok()?,
+        ));
+        keys.shrink_to_fit();
+        rows.shrink_to_fit();
+        Some(Self {
+            left: keys,
+            rows,
+            ends: ends.into_boxed_slice(),
+        })
+    }
+
+    fn block(&self, index: usize) -> (&str, &str) {
+        let (a, b) = self.ends[index];
+        let (c, d) = self.ends[index + 1];
+        (
+            &self.left[a as usize..c as usize],
+            &self.rows[b as usize..d as usize],
+        )
     }
 
     pub(super) fn count(&self, left: &str, right: &str) -> u32 {
-        let row = |offset: u32| self.text[offset as usize..].split('\t');
-        let Ok(i) = self.offsets.binary_search_by(|&offset| {
-            let mut fields = row(offset);
-            (
-                fields.next().unwrap_or_default(),
-                fields.next().unwrap_or_default(),
-            )
-                .cmp(&(left, right))
-        }) else {
+        // Find the last block whose first pair is at most the query.
+        let mut low = 0;
+        let mut high = self.ends.len() - 1;
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let (key, rows) = self.block(mid);
+            if key < left
+                || (key == left
+                    && rows
+                        .split_once('\t')
+                        .is_some_and(|(first, _)| first <= right))
+            {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        let (key, rows) = self.block(low.saturating_sub(1));
+        if key != left {
             return 0;
-        };
-        self.text[self.offsets[i] as usize..]
-            .lines()
-            .next()
-            .and_then(|line| line.rsplit_once('\t'))
-            .and_then(|(_, count)| count.parse().ok())
-            .unwrap_or_default()
+        }
+        for row in rows.lines() {
+            if let Some((word, count)) = row.split_once('\t')
+                && word == right
+            {
+                return count.parse().unwrap_or_default();
+            }
+        }
+        0
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Pairs;
+
+    #[test]
+    fn repeated_left_words_span_blocks_without_crossing_into_the_next_group() {
+        use std::fmt::Write as _;
+        let mut text = format!(
+            "# ferrolex-pairs-v1 en\n# Source SHA-256: {}\n",
+            "a".repeat(64)
+        );
+        let freq = text.replace("pairs", "frequency");
+        for i in 1..=19 {
+            writeln!(text, "a\tword{i:02}\t{i}").expect("write fixture");
+        }
+        text.push_str("an\tapple\t4294967295");
+        let pairs = Pairs::load(text.as_bytes(), &freq, "en").expect("valid blocks");
+        for i in 1..=19 {
+            assert_eq!(pairs.count("a", &format!("word{i:02}")), i);
+        }
+        assert_eq!(pairs.count("an", "apple"), u32::MAX);
+        for (left, right) in [
+            ("", "word01"),
+            ("a", "apple"),
+            ("a", "word08z"),
+            ("a", "word20"),
+            ("an", "word19"),
+            ("z", "apple"),
+        ] {
+            assert_eq!(pairs.count(left, right), 0);
+        }
+    }
 
     #[test]
     fn pairs_require_the_same_snapshot_and_sorted_unique_entries() {
@@ -77,14 +179,14 @@ mod tests {
         );
         let freq = header.replace("pairs", "frequency");
         let text = format!("{header}ein\tbaum\t4\r\nim\thaus\t7\nüber\tuns\t10");
-        let pairs = Pairs::load(text.clone(), &freq, "de").expect("matching table");
+        let pairs = Pairs::load(text.as_bytes(), &freq, "de").expect("matching table");
         assert_eq!(pairs.count("ein", "baum"), 4);
         assert_eq!(pairs.count("im", "haus"), 7);
         assert_eq!(pairs.count("über", "uns"), 10);
         assert_eq!(pairs.count("haus", "im"), 0);
-        assert!(Pairs::load(text.clone(), &freq, "en").is_none());
-        assert!(Pairs::load(text.clone(), &freq.replace('a', "b"), "de").is_none());
-        assert!(Pairs::load(text, "", "de").is_none());
+        assert!(Pairs::load(text.as_bytes(), &freq, "en").is_none());
+        assert!(Pairs::load(text.as_bytes(), &freq.replace('a', "b"), "de").is_none());
+        assert!(Pairs::load(text.as_bytes(), "", "de").is_none());
         for rows in [
             "",
             "broken",
@@ -93,7 +195,7 @@ mod tests {
             "a\tb\t1\na\tb\t2",
             "b\tc\t1\na\tb\t2",
         ] {
-            assert!(Pairs::load(format!("{header}{rows}"), &freq, "de").is_none());
+            assert!(Pairs::load(format!("{header}{rows}").as_bytes(), &freq, "de").is_none());
         }
     }
 }

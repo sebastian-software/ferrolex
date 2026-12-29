@@ -7,10 +7,10 @@ mod search;
 
 use crate as engine;
 use crate::HunspellDictionary;
-use common::distance;
 use ferrolex_suggest::{LearnedRanker, error_model};
 use std::collections::HashMap;
 use std::path::Path;
+use std::thread::{Builder, Scope};
 use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -20,11 +20,11 @@ struct Data {
     aff: String,
     dic: String,
     frequencies: String,
-    model: LearnedRanker,
-    pairs: Option<pairs::Pairs>,
 }
 
 struct Indexes<'a> {
+    model: LearnedRanker,
+    pairs: Option<pairs::Pairs>,
     counts: HashMap<&'a str, u64>,
     expansion: Option<Expansion<'a>>,
 }
@@ -72,7 +72,7 @@ impl HunspellDictionary {
         else {
             return self;
         };
-        let read = |kind: &str| {
+        let file_for = |kind: &str| {
             let file = path.with_file_name(format!("{}.{kind}.tsv", &locale[..2]));
             let metadata = file.symlink_metadata().ok()?;
             let limit = if kind == "pairs" {
@@ -83,17 +83,25 @@ impl HunspellDictionary {
             if !metadata.is_file() || metadata.len() > limit {
                 return None;
             }
-            std::fs::read_to_string(file).ok()
+            Some(file)
         };
+        let read = |kind| std::fs::read_to_string(file_for(kind)?).ok();
         let Some(weights) = read("errors-v2").or_else(|| read("errors")) else {
             return self;
         };
         let Some(freq) = read("freq") else {
             return self;
         };
-        self.ranking = Ranking::load(locale, aff, dic, &freq, &weights, read("pairs"))
-            .ok()
-            .map(Box::new);
+        self.ranking = Ranking::load(
+            locale,
+            aff,
+            dic,
+            &freq,
+            &weights,
+            file_for("pairs").as_deref(),
+        )
+        .ok()
+        .map(Box::new);
         self
     }
 
@@ -104,9 +112,29 @@ impl HunspellDictionary {
     }
 }
 
+// Keep the same initialization path on platforms without thread support.
+// Only borrow immutable inputs so a failed spawn can retry inline.
+fn background<'scope, T: Send + 'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    enabled: bool,
+    build: impl FnOnce() -> T + Copy + Send + 'scope,
+) -> impl FnOnce() -> T {
+    let worker = if enabled {
+        Builder::new().spawn_scoped(scope, build).ok()
+    } else {
+        None
+    };
+    move || match worker {
+        Some(handle) => handle
+            .join()
+            .unwrap_or_else(|e| std::panic::resume_unwind(e)),
+        None => build(),
+    }
+}
+
 impl Ranking {
     pub(super) fn uses_context(&self) -> bool {
-        self.borrow_owner().pairs.is_some()
+        self.borrow_dependent().pairs.is_some()
     }
 
     fn load(
@@ -115,7 +143,7 @@ impl Ranking {
         dic: &[u8],
         freq: &str,
         weights: &str,
-        pairs: Option<String>,
+        pair_path: Option<&Path>,
     ) -> Result<Self> {
         let (language, region) = locale.split_once('_').unwrap_or((locale, "XX"));
         if language.len() != 2
@@ -143,7 +171,6 @@ impl Ranking {
         {
             return Err("wrong language".into());
         }
-        let pairs = pairs.and_then(|text| pairs::Pairs::load(text, freq, language));
         let model = LearnedRanker::from_tsv(weights).ok_or("invalid weights")?;
         let data = Data {
             locale: locale.to_owned(),
@@ -158,26 +185,16 @@ impl Ranking {
                 String::new()
             },
             frequencies: freq.to_owned(),
-            model: if pairs.is_some() {
-                model.with_tatoeba_context()
-            } else {
-                model
-            },
-            pairs,
         };
         Self::try_new(data, |data| {
-            // The affix index and root list share only immutable inputs.
-            // Fall back to the caller thread when workers are unavailable.
             std::thread::scope(|scope| {
-                let build_forms =
-                    || affix::Affixes::new(&data.aff, &data.dic).map_err(|e| e.to_string());
-                let worker = if data.dic.len() >= 256 * 1024 {
-                    std::thread::Builder::new()
-                        .spawn_scoped(scope, build_forms)
-                        .ok()
-                } else {
-                    None
-                };
+                let pairs = background(scope, pair_path.is_some(), || {
+                    let file = std::fs::File::open(pair_path?).ok()?;
+                    pairs::Pairs::load(std::io::BufReader::new(file), freq, language)
+                });
+                let forms = background(scope, data.dic.len() >= 256 * 1024, || {
+                    affix::Affixes::new(&data.aff, &data.dic).map_err(|e| e.to_string())
+                });
                 let mut counts =
                     HashMap::with_capacity(data.frequencies.lines().count().min(100_000));
                 for row in data.frequencies.lines().filter(|s| !s.starts_with('#')) {
@@ -190,27 +207,27 @@ impl Ranking {
                 if counts.is_empty() {
                     return Err("empty frequency table".into());
                 }
-                if !expand {
-                    return Ok(Indexes {
-                        counts,
-                        expansion: None,
-                    });
-                }
-                let roots = search::Index::new(&data.aff, &data.dic)?;
-                let multiple = multi::Multi::new(&roots, counts.keys().copied());
-                let forms = match worker {
-                    Some(handle) => handle
-                        .join()
-                        .unwrap_or_else(|e| std::panic::resume_unwind(e))?,
-                    None => build_forms()?,
-                };
-                Ok(Indexes {
-                    counts,
-                    expansion: Some(Expansion {
+                let expansion = if expand {
+                    let roots = search::Index::new(&data.aff, &data.dic)?;
+                    let multiple = multi::Multi::new(&roots, counts.keys().copied());
+                    Some(Expansion {
                         roots,
-                        forms,
                         multiple,
-                    }),
+                        forms: forms()?,
+                    })
+                } else {
+                    None
+                };
+                let pairs = pairs();
+                Ok(Indexes {
+                    model: if pairs.is_some() {
+                        model.with_tatoeba_context()
+                    } else {
+                        model
+                    },
+                    pairs,
+                    counts,
+                    expansion,
                 })
             })
         })
@@ -240,8 +257,8 @@ impl Ranking {
         }
         let rerank = |words: &mut [String]| {
             let frequency = |key: &str| indexes.counts.get(key).copied().unwrap_or(1);
-            if let Some(pairs) = &data.pairs {
-                data.model.rerank_with_context(
+            if let Some(pairs) = &indexes.pairs {
+                indexes.model.rerank_with_context(
                     typo,
                     words,
                     frequency,
@@ -250,7 +267,7 @@ impl Ranking {
                     |left, right| pairs.count(left, right),
                 );
             } else {
-                data.model.rerank(typo, words, frequency);
+                indexes.model.rerank(typo, words, frequency);
             }
         };
         let Some(expansion) = &indexes.expansion else {
@@ -313,10 +330,15 @@ mod tests {
         let freq = format!("# ferrolex-frequency-v1 it\n{source}\ncat\t5\ncut\t6\n");
         let pairs = format!("# ferrolex-pairs-v1 it\n{source}\na\tcat\t5\n");
         let model = MODEL.replace("\ten", "\tit");
-        let mut dictionary = import(AFF, DIC).unwrap();
-        dictionary.ranking = Some(Box::new(
-            super::Ranking::load("it_IT", AFF, DIC, &freq, &model, Some(pairs)).unwrap(),
-        ));
+        let dir = std::env::temp_dir().join(format!("ferrolex-it-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("it.freq.tsv"), freq).unwrap();
+        std::fs::write(dir.join("it.pairs.tsv"), pairs).unwrap();
+        std::fs::write(dir.join("it.errors.tsv"), model).unwrap();
+        let dictionary = import(AFF, DIC)
+            .unwrap()
+            .with_bundle(&dir.join("it_IT.aff"), AFF, DIC);
+        std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(dictionary.suggest_within("cet", None).words[0], "cut");
         let result = dictionary.suggest_with_context("cet", Some("a"), None, None);
         assert_eq!(result.words[0], "cat");

@@ -36,8 +36,14 @@ uses [calibrated context scores](#calibrating-tatoeba-counts) for queries
 with neighboring words. The pair file must be a regular file of at most
 8 MiB with sorted, unique pairs. Its language and source SHA-256 header
 must match the frequency table. A missing or invalid pair file leaves
-single-word ranking available. Loading a valid table retains its UTF-8 data
-and a four-byte offset per pair.
+single-word ranking available. The loader streams pairs into sorted blocks of
+up to eight entries. Each block stores the first word once. A lookup
+uses binary search to select a block and scans only that block.
+
+Pair indexing runs alongside dictionary indexing when a worker can start.
+Otherwise it runs on the calling thread. Root and inflection searches
+use one bit per input prefix to check up to three edits, including adjacent
+swaps. The matcher falls back to full alignment for inputs over 31 characters.
 
 `ferrolex analyze --suggest` supplies adjacent words in prose on the same
 line, separated by spaces or tabs. It skips context for identifier segments.
@@ -489,6 +495,33 @@ directories to compare modes in fresh processes.
 | en_US | 35.7 → 46.8 | 18.3 → 23.6 | 1.05 → 1.49 |
 | de_DE | 179.7 → 260.5 | 70.4 → 97.0 | 2.29 → 3.38 |
 | de_AT | 173.2 → 262.3 | 72.2 → 104.7 | 4.21 → 5.81 |
+
+### Bundle loading and bounded search
+
+We compared the release build at `75abc00` with parallel pair indexing,
+compact pair blocks and bit-parallel candidate checks. Both builds used
+the same v2 bundles with pair counts on an Apple M1 Ultra. The table shows
+the earlier value first.
+
+| Locale | Load (ms) | Live heap (MiB) | Peak RSS (MiB) | Median query (ms) | p95 query (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| en_US | 61.7 → 44.6 | 20.55 → 17.28 | 24.4 → 24.4 | 1.91 → 1.52 | 3.90 → 3.04 |
+| de_DE | 206.6 → 193.3 | 51.30 → 49.55 | 67.4 → 64.8 | 7.56 → 5.91 | 20.50 → 20.16 |
+| de_AT | 210.7 → 195.9 | 51.53 → 49.79 | 69.1 → 67.1 | 7.49 → 6.04 | 20.57 → 19.99 |
+
+Load time includes import and ranking tables after reading the affix and
+dictionary bytes. Load and peak RSS are medians of seven fresh processes
+per build after warm-up, alternating build order. The live heap counts
+outstanding Rust allocations after loading, excluding the input buffers.
+Reading the pair file line by line avoids retaining the whole source while
+building the compact index.
+
+Query times are medians of four runs of 150 contextual typos per locale
+with no timeout. English uses EWT and JFLEG cases. Both German locales use
+the same Falko and Wikipedia inputs. The slowest German queries improved
+less than the median. All 450 contextual and 1,080 single-word suggestion
+lists matched in full, including order. With a time limit, faster searches
+can reach additional candidates before the deadline.
 
 ### Learning from observed spelling errors
 
