@@ -37,10 +37,27 @@ struct Form {
     rule: u16,
 }
 
+// Append in fixed blocks so growing common lengths never copies
+// an entire bucket or leaves a half-empty allocation behind.
+#[derive(Default)]
+struct Forms {
+    blocks: Vec<Vec<Form>>,
+}
+
+impl Forms {
+    fn push(&mut self, form: Form) {
+        const BLOCK: usize = 1024;
+        if self.blocks.last().is_none_or(|b| b.len() == BLOCK) {
+            self.blocks.push(Vec::with_capacity(BLOCK));
+        }
+        self.blocks.last_mut().expect("nonempty bucket").push(form);
+    }
+}
+
 pub(super) struct Affixes<'a> {
     dic: &'a str,
     rules: Vec<Rule<'a>>,
-    by_length: Vec<Vec<Form>>,
+    by_length: Vec<Forms>,
     restricted: HashSet<String>,
 }
 
@@ -53,7 +70,7 @@ impl<'a> Affixes<'a> {
         let mut result = Self {
             dic,
             rules: Vec::new(),
-            by_length: (0..=MAX_FORM).map(|_| Vec::new()).collect(),
+            by_length: (0..=MAX_FORM).map(|_| Forms::default()).collect(),
             restricted: HashSet::new(),
         };
         let mut blocked = Vec::new();
@@ -92,6 +109,19 @@ impl<'a> Affixes<'a> {
                 result.rules.push(rule);
             }
         }
+        // Strip and add are constant per rule. XOR removes a stripped
+        // character just as it adds one, independent of prefix/suffix order.
+        let deltas: Vec<_> = result
+            .rules
+            .iter()
+            .map(|rule| {
+                (
+                    rule.strip.chars().count(),
+                    rule.add.chars().count(),
+                    parity(rule.strip.chars().chain(rule.add.chars())),
+                )
+            })
+            .collect();
         u32::try_from(dic.len())?;
         // Bound the cross product of flags and rules for custom dictionaries.
         let mut remaining = 8_000_000_usize;
@@ -111,6 +141,8 @@ impl<'a> Affixes<'a> {
                 continue;
             }
             let start = u32::try_from(stem.as_ptr() as usize - dic.as_ptr() as usize)?;
+            let stem_len = stem.chars().count();
+            let stem_bits = parity(stem.chars());
             for flag in flags.chars() {
                 let Some(ids) = groups.get(&flag) else {
                     continue;
@@ -119,13 +151,14 @@ impl<'a> Affixes<'a> {
                     .checked_sub(ids.len())
                     .ok_or("too many affix expansions")?;
                 for &rule in ids {
-                    let Some((left, right)) = result.rules[usize::from(rule)].apply(stem) else {
+                    if result.rules[usize::from(rule)].apply(stem).is_none() {
                         continue;
-                    };
-                    let len = left.chars().count() + right.chars().count();
+                    }
+                    let (strip, add, bits) = deltas[usize::from(rule)];
+                    let len = stem_len - strip + add;
                     if len <= MAX_FORM {
                         result.by_length[len].push(Form {
-                            parity: parity(left.chars().chain(right.chars())),
+                            parity: stem_bits ^ bits,
                             start,
                             bytes: u16::try_from(stem.len())?,
                             rule,
@@ -148,7 +181,7 @@ impl<'a> Affixes<'a> {
         for n in input.len() - 2..=input.len() + 2 {
             // Every required insertion/deletion consumes one edit and changes one bit.
             let limit = 4 - n.abs_diff(input.len());
-            for form in &self.by_length[n] {
+            for form in self.by_length[n].blocks.iter().flatten() {
                 if (bits ^ form.parity).count_ones() as usize > limit {
                     continue;
                 }

@@ -15,7 +15,7 @@ pub(super) struct Index<'a> {
     // Bucket offsets into a flat array of prefix IDs. Hash collisions
     // only add candidates to the final distance check.
     offsets: Vec<u32>,
-    entries: Vec<u32>,
+    entries: Vec<[u8; 3]>,
 }
 
 // For two edits, both prefixes can reach a common subsequence by dropping
@@ -27,22 +27,28 @@ fn signatures(word: &str, mask: usize, mut visit: impl FnMut(usize)) {
         chars[n] = u32::from(ch);
         n += 1;
     }
-    // A full prefix needs just the two-deletion keys. Shorter prefixes
-    // also need the zero- and one-deletion variants up to that length.
-    for i in 0..=n {
-        for j in i..=n {
-            let removed = usize::from(i < n) + usize::from(i != j && j < n);
-            if n - removed > PREFIX - 2 {
-                continue;
-            }
-            let mut key = 1u32;
-            for (k, &ch) in chars[..n].iter().enumerate() {
-                if k != i && k != j {
-                    key = key.wrapping_mul(16_777_619) ^ ch;
+    // Cache the hash before each deletion. Deleting any one character
+    // in a run of equal letters gives the same subsequence.
+    let hash = |key: u32, ch| key.wrapping_mul(16_777_619) ^ ch;
+    let mut emit = |key: u32| visit((key ^ (key >> 16)) as usize & mask);
+    let mut prefix = 1;
+    for i in 0..n {
+        if i == 0 || chars[i] != chars[i - 1] {
+            let mut middle = prefix;
+            for j in i + 1..n {
+                if j == i + 1 || chars[j] != chars[j - 1] {
+                    emit(chars[j + 1..n].iter().copied().fold(middle, hash));
                 }
+                middle = hash(middle, chars[j]);
             }
-            visit((key ^ (key >> 16)) as usize & mask);
+            if n < PREFIX {
+                emit(middle);
+            }
         }
+        prefix = hash(prefix, chars[i]);
+    }
+    if n <= PREFIX - 2 {
+        emit(prefix);
     }
 }
 
@@ -126,12 +132,17 @@ impl<'a> Index<'a> {
             size += *offset;
             *offset = size;
         }
-        index.entries = vec![0; size as usize];
+        // Each prefix generates up to 21 postings. A 16 MiB dictionary
+        // cannot contain more than 2^24 distinct nonempty prefixes.
+        if index.starts.len() > 1 << 24 {
+            return Err("too many prefix IDs".into());
+        }
+        index.entries = vec![[0; 3]; size as usize];
         for (id, &start) in index.starts.iter().enumerate() {
-            let id = u32::try_from(id)?;
+            let [a, b, c, _] = u32::try_from(id)?.to_le_bytes();
             signatures(index.roots[start as usize], mask, |bucket| {
                 index.offsets[bucket] -= 1;
-                index.entries[index.offsets[bucket] as usize] = id;
+                index.entries[index.offsets[bucket] as usize] = [a, b, c];
             });
         }
         index.starts.push(u32::try_from(index.roots.len())?);
@@ -143,7 +154,11 @@ impl<'a> Index<'a> {
         let mut ids = Vec::new();
         signatures(typo, self.offsets.len() - 2, |bucket| {
             let range = self.offsets[bucket] as usize..self.offsets[bucket + 1] as usize;
-            ids.extend_from_slice(&self.entries[range]);
+            ids.extend(
+                self.entries[range]
+                    .iter()
+                    .map(|&[a, b, c]| u32::from_le_bytes([a, b, c, 0])),
+            );
         });
         ids.sort_unstable();
         ids.dedup();
@@ -260,6 +275,37 @@ mod tests {
         let mut words = vec!["plants".to_owned()];
         index.add_forms(&dictionary, "en_US", "plnts", &mut words);
         assert_eq!(words, ["plants"]);
+    }
+
+    #[test]
+    fn signatures_match_all_deletions_including_repeated_letters() {
+        for len in 0..=PREFIX {
+            for pattern in 0..1 << len {
+                let word: String = (0..len)
+                    .map(|i| if pattern & (1 << i) == 0 { 'a' } else { 'ü' })
+                    .collect();
+                let mut expected = HashSet::new();
+                for removed in 0_usize..1 << len {
+                    if removed.count_ones() > 2 || len - removed.count_ones() as usize > PREFIX - 2
+                    {
+                        continue;
+                    }
+                    let key = word
+                        .chars()
+                        .enumerate()
+                        .filter(|(i, _)| removed & (1 << i) == 0)
+                        .fold(1_u32, |hash, (_, ch)| {
+                            hash.wrapping_mul(16_777_619) ^ u32::from(ch)
+                        });
+                    expected.insert((key ^ (key >> 16)) as usize);
+                }
+                let mut actual = HashSet::new();
+                signatures(&word, usize::MAX, |key| {
+                    actual.insert(key);
+                });
+                assert_eq!(actual, expected, "{word}");
+            }
+        }
     }
 
     #[test]

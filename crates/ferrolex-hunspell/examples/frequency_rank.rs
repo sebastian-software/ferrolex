@@ -258,7 +258,10 @@ impl Data<'_> {
         let extra = if matches!(mode, "expanded" | "geometry") {
             Some((
                 affix::Affixes::new(aff, dic)?,
-                multi::Multi::new(index.as_ref().ok_or("missing index")?, counts),
+                multi::Multi::new(
+                    index.as_ref().ok_or("missing index")?,
+                    counts.keys().map(String::as_str),
+                ),
             ))
         } else {
             None
@@ -400,7 +403,7 @@ fn evaluate_locales(
             Some((
                 index,
                 affix::Affixes::new(&aff, &dic)?,
-                multi::Multi::new(index, &counts),
+                multi::Multi::new(index, counts.keys().map(String::as_str)),
             ))
         } else {
             None
