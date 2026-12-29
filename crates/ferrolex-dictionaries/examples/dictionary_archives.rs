@@ -42,6 +42,8 @@ const SPDX_REVISION: &str = "31ba1a50e5397e00a304dbadc76531740e89ee48";
 
 /// Files next to the license notice that name authors, terms, or the origin.
 const MORE_NOTICES: &[(&str, &[&str])] = &[
+    ("lt_LT", &["lt_LT/AUTHORS", "lt_LT/README"]),
+    ("lv_LV", &["lv_LV/license.txt"]),
     ("pt_PT", &["pt_PT/README_pt_PT.txt"]),
     ("ar", &["ar/AUTHORS.txt", "ar/README_ar.txt"]),
     ("id_ID", &["id/README-dict.adoc"]),
@@ -52,6 +54,8 @@ const MORE_NOTICES: &[(&str, &[&str])] = &[
 
 /// Projects that maintain a dictionary, or the one it is based on, outside of the collection.
 const PROJECTS: &[(&str, &str)] = &[
+    ("hr_HR", "https://github.com/krunose/hr-hunspell"),
+    ("lt_LT", "https://github.com/ispell-lt/ispell-lt"),
     ("uk_UA", "https://github.com/brown-uk/dict_uk"),
     ("hi_IN", "https://github.com/Shreeshrii/hindi-hunspell"),
     ("fa_IR", "https://github.com/b00f/lilak"),

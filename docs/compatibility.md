@@ -19,6 +19,7 @@ misspellings.
 | Dictionary | Words | Different | Only ferrolex accepts | Only Hunspell accepts | Same first suggestion |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `ar` | 10,185 | 0.00% | 0 | 0 | 73% |
+| `bg_BG` | 11,988 | 0.00% | 0 | 0 | 95% |
 | `bn_BD` | 9,815 | 0.02% | 0 | 2 | 92% |
 | `cs_CZ` | 13,221 | 0.02% | 3 | 0 | 90% |
 | `da_DK` | 10,237 | 0.14% | 12 | 2 | 59% |
@@ -32,11 +33,14 @@ misspellings.
 | `fa_IR` | 7,085 | 0.00% | 0 | 0 | 86% |
 | `fr_FR` | 13,142 | 0.72% | 0 | 95 | 88% |
 | `hi_IN` | 9,393 | 0.00% | 0 | 0 | 95% |
+| `hr_HR` | 13,270 | 0.00% | 0 | 0 | 86% |
 | `hu_HU` | 9,879 | 2.55% | 214 | 38 | 74% |
 | `id_ID` | 10,195 | 0.04% | 3 | 1 | 88% |
 | `it_IT` | 11,706 | 0.05% | 0 | 6 | 91% |
 | `ko_KR` | 6,667 | 0.00% | 0 | 0 | 91% |
 | `lb_LU` | 11,260 | 0.05% | 0 | 6 | 91% |
+| `lt_LT` | 13,305 | 0.00% | 0 | 0 | 92% |
+| `lv_LV` | 13,231 | 0.00% | 0 | 0 | 91% |
 | `nb_NO` | 9,543 | 0.03% | 3 | 0 | 90% |
 | `nl_NL` | 10,215 | 0.38% | 36 | 3 | 86% |
 | `nn_NO` | 9,564 | 0.00% | 0 | 0 | 94% |
@@ -46,6 +50,7 @@ misspellings.
 | `ro_RO` | 11,910 | 0.01% | 0 | 1 | 92% |
 | `ru_RU` | 12,840 | 0.00% | 0 | 0 | 94% |
 | `sk_SK` | 11,734 | 0.00% | 0 | 0 | 93% |
+| `sl_SI` | 11,685 | 0.03% | 4 | 0 | 89% |
 | `sv_SE` | 9,570 | 0.00% | 0 | 0 | 94% |
 | `tr_TR` | 12,546 | 0.00% | 0 | 0 | 92% |
 | `uk_UA` | 12,684 | 0.00% | 0 | 0 | 95% |
@@ -53,12 +58,14 @@ misspellings.
 
 *Different* is the share of words that only one of the two accepts. *Same first
 suggestion* refers to 300 misspelled words for each language, except for those on which
-Lucene spends more than five seconds. For Danish, Lucene completed 96 of the
+Lucene spends more than five seconds. For Bulgarian, Lucene completed 259 of 300
+searches. For Danish, Lucene completed 96 of the
 300 searches. All 96 suggestion lists matched ferrolex in full, including the order.
 The 59% in the table compares the first suggestion with Hunspell. For a test
 against intended corrections, see [suggestion quality](suggestions.md#quality).
 
-We measured the 18 ferrolex-words v0.2.0 dictionaries on 2026-12-29, Danish on
+We measured the 18 ferrolex-words v0.2.0 dictionaries and the Bulgarian, Croatian,
+Latvian, Lithuanian and Slovenian dictionaries on 2026-12-29, Danish on
 2026-12-28, and the rest on 2026-12-25. We used Hunspell at commit
 [`5c3bd546`](https://github.com/hunspell/hunspell/commit/5c3bd54650936e0546b843f0d99be7fe8033a3a8)
 and the script `reference/hunspell/compare.sh`. The numbers describe this sample. Words

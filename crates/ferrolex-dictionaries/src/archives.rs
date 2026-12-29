@@ -9,6 +9,12 @@ pub(crate) const AR: DictionaryArchive = DictionaryArchive {
     bytes: 1_564_482,
 };
 
+pub(crate) const BG_BG: DictionaryArchive = DictionaryArchive {
+    locale: "bg_BG",
+    sha256: "990d4e272852cca720c91e729d516a11dce1e94b52f186be29b210a35079b849",
+    bytes: 310_502,
+};
+
 pub(crate) const BN_BD: DictionaryArchive = DictionaryArchive {
     locale: "bn_BD",
     sha256: "b28638372bed1714b7830847f29beac01fca3edde8f02ebec47252f00e73e4e1",
@@ -39,6 +45,12 @@ pub(crate) const HI_IN: DictionaryArchive = DictionaryArchive {
     bytes: 1_296_567,
 };
 
+pub(crate) const HR_HR: DictionaryArchive = DictionaryArchive {
+    locale: "hr_HR",
+    sha256: "0dc108ffc0e2503af7a38acf2d62db6f1458e907307e302cf1ecd8b6f1d7e48b",
+    bytes: 248_822,
+};
+
 pub(crate) const HU_HU: DictionaryArchive = DictionaryArchive {
     locale: "hu_HU",
     sha256: "807212a6f7c83ead68d1f381c0027dd09ca9865fd0e1caf43010482386108662",
@@ -57,6 +69,18 @@ pub(crate) const KO_KR: DictionaryArchive = DictionaryArchive {
     bytes: 867_945,
 };
 
+pub(crate) const LT_LT: DictionaryArchive = DictionaryArchive {
+    locale: "lt_LT",
+    sha256: "5cd2869ba3a774ba34f33cb36069a1455b8db8f984576394f7aac88faf2e4809",
+    bytes: 331_007,
+};
+
+pub(crate) const LV_LV: DictionaryArchive = DictionaryArchive {
+    locale: "lv_LV",
+    sha256: "cfc0cf5d2df0d3ea4f7afe25160ebc343a7be4baf4a200c72bc20ff7bb0d1d92",
+    bytes: 373_601,
+};
+
 pub(crate) const PT_PT: DictionaryArchive = DictionaryArchive {
     locale: "pt_PT",
     sha256: "85c236e62493fa6560b4c3bad3b84830a0149e090d6a1dfd930f59920bd5a91b",
@@ -73,6 +97,12 @@ pub(crate) const RU_RU: DictionaryArchive = DictionaryArchive {
     locale: "ru_RU",
     sha256: "1d39d941bec73514bcd59c16dfa6459a18c7f7bd8f0fa4a550e20043143fd3b4",
     bytes: 603_501,
+};
+
+pub(crate) const SL_SI: DictionaryArchive = DictionaryArchive {
+    locale: "sl_SI",
+    sha256: "83bba5c1aa655ae03f6a94ffd3525c6d97e8d1dacc2eb894ed490a5ca06459a5",
+    bytes: 1_189_498,
 };
 
 pub(crate) const UK_UA: DictionaryArchive = DictionaryArchive {

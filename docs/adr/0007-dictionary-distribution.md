@@ -26,7 +26,7 @@ The catalog offers one dictionary per locale. This keeps the locale sufficient t
 select a dictionary in the CLI and the Rust API. [ferrolex-words v0.2.0](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.2.0)
 supplies 18 dictionaries. This includes Czech and Turkish, previously taken
 from LibreOffice, and adds Luxembourgish, Norwegian Bokmål and Nynorsk,
-Slovak, and Swedish. The remaining 14 locales use LibreOffice.
+Slovak, and Swedish. The remaining 19 locales use LibreOffice.
 
 We offer every dictionary of the catalog as a ZIP archive on our own server,
 `assets.ferrolex.dev`. People can download it by hand, and the command-line tool downloads
