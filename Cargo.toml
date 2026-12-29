@@ -48,6 +48,7 @@ members = [
 default-members = [".", "crates/*"]
 
 [workspace.dependencies]
+self_cell = "1.3"
 app-tracking = { version = "0.15.0", features = ["clap"] }
 clap = { version = "4.6.10", features = ["derive"] }
 criterion = "0.8.2"

@@ -1,0 +1,245 @@
+//! Optional ranking for the reviewed UTF-8 dictionary bundles.
+mod affix;
+mod common;
+mod multi;
+mod search;
+
+use crate as engine;
+use crate::HunspellDictionary;
+use common::distance;
+use ferrolex_suggest::{LearnedRanker, error_model};
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+type Counts = HashMap<String, u64>;
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+struct Data {
+    locale: String,
+    aff: String,
+    dic: String,
+    counts: Counts,
+    model: LearnedRanker,
+}
+
+struct Indexes<'a> {
+    roots: search::Index<'a>,
+    forms: affix::Affixes<'a>,
+    multiple: multi::Multi<'a>,
+}
+
+self_cell::self_cell!(
+    pub(crate) struct Ranking {
+        owner: Data,
+        #[covariant]
+        dependent: Indexes,
+    }
+);
+
+impl HunspellDictionary {
+    /// Activates expanded search and learned ranking for a matching dictionary bundle.
+    /// Supply the original UTF-8 affix and dictionary contents and the two TSV files.
+    /// Missing, malformed or unsupported data keeps ordinary suggestions.
+    #[must_use]
+    pub fn with_ranking(
+        mut self,
+        locale: &str,
+        aff: &[u8],
+        dic: &[u8],
+        frequencies: &str,
+        weights: &str,
+    ) -> Self {
+        self.ranking = Ranking::load(locale, aff, dic, frequencies, weights)
+            .ok()
+            .map(Box::new);
+        self
+    }
+
+    /// Looks for language frequency and error files next to a bundled affix file.
+    /// Use the same affix and dictionary bytes as for import.
+    #[must_use]
+    pub fn with_bundle(self, path: &Path, aff: &[u8], dic: &[u8]) -> Self {
+        let Some(locale @ ("de_DE" | "de_AT" | "en_US")) =
+            path.file_stem().and_then(|s| s.to_str())
+        else {
+            return self;
+        };
+        let read = |kind: &str| {
+            let file = path.with_file_name(format!("{}.{kind}.tsv", &locale[..2]));
+            let metadata = file.symlink_metadata().ok()?;
+            if !metadata.is_file() || metadata.len() > 4_194_304 {
+                return None;
+            }
+            std::fs::read_to_string(file).ok()
+        };
+        let Some(weights) = read("errors") else {
+            return self;
+        };
+        let Some(freq) = read("freq") else {
+            return self;
+        };
+        self.with_ranking(locale, aff, dic, &freq, &weights)
+    }
+
+    /// Whether this dictionary uses the expanded search and language model.
+    #[must_use]
+    pub fn has_ranking(&self) -> bool {
+        self.extended_suggestions && self.ranking.is_some()
+    }
+}
+
+impl Ranking {
+    fn load(locale: &str, aff: &[u8], dic: &[u8], freq: &str, weights: &str) -> Result<Self> {
+        let language = match locale {
+            "en_US" => "en",
+            "de_DE" | "de_AT" => "de",
+            _ => return Err("unsupported ranking locale".into()),
+        };
+        if aff.len() > 4_194_304
+            || dic.len() > 16_777_216
+            || freq.len() > 4_194_304
+            || weights.len() > 4_194_304
+        {
+            return Err("unsupported bundle size".into());
+        }
+        let mut lines = freq.lines();
+        if lines.next() != Some(format!("# ferrolex-frequency-v1 {language}").as_str())
+            || weights.lines().next() != Some(format!("ferrolex-errors-v1\t{language}").as_str())
+        {
+            return Err("wrong language".into());
+        }
+        let mut counts = Counts::new();
+        for row in lines.filter(|s| !s.starts_with('#')) {
+            let (word, n) = row.split_once('\t').ok_or("missing count")?;
+            let count = n.parse()?;
+            if count < 2 || word.is_empty() || counts.insert(word.to_owned(), count).is_some() {
+                return Err("invalid frequency".into());
+            }
+        }
+        if counts.is_empty() {
+            return Err("empty frequency table".into());
+        }
+        let data = Data {
+            locale: locale.to_owned(),
+            aff: std::str::from_utf8(aff)?.to_owned(),
+            dic: std::str::from_utf8(dic)?.to_owned(),
+            counts,
+            model: LearnedRanker::from_tsv(weights).ok_or("invalid weights")?,
+        };
+        Self::try_new(data, |data| {
+            let roots = search::Index::new(&data.aff, &data.dic)?;
+            let forms = affix::Affixes::new(&data.aff, &data.dic)?;
+            let multiple = multi::Multi::new(&roots, &data.counts);
+            Ok(Indexes {
+                roots,
+                forms,
+                multiple,
+            })
+        })
+    }
+
+    pub(super) fn apply(
+        &self,
+        dictionary: &HunspellDictionary,
+        typo: &str,
+        words: &mut Vec<String>,
+        started: Instant,
+        limit: Option<Duration>,
+    ) -> bool {
+        if !(2..=24).contains(&typo.chars().count())
+            || !typo.chars().all(char::is_alphabetic)
+            || dictionary.contains(typo)
+        {
+            return true;
+        }
+        let expired = || limit.is_some_and(|budget| started.elapsed() >= budget);
+        let data = self.borrow_owner();
+        let indexes = self.borrow_dependent();
+        let original = words.len();
+        if expired() {
+            return false;
+        }
+        common::expand(&indexes.roots, dictionary, typo, words);
+        if expired() {
+            return false;
+        }
+        indexes
+            .roots
+            .add_forms(dictionary, &data.locale, typo, words);
+        if expired() {
+            return false;
+        }
+        indexes
+            .multiple
+            .add(&indexes.roots, dictionary, typo, words);
+        if expired() {
+            return false;
+        }
+        indexes.forms.add(dictionary, typo, words);
+        if expired() {
+            return false;
+        }
+        let mut scored: Vec<_> = words
+            .drain(..)
+            .enumerate()
+            .map(|(position, word)| {
+                let key = word.replace('’', "'").to_lowercase();
+                let count = data.counts.get(&key);
+                let order = if position < original { position } else { 2 };
+                let score = error_model::cost(&data.locale, typo, &word)
+                    + common::prior(typo, &word, order, count.is_some())
+                    + 12
+                    - count.copied().unwrap_or(1).ilog2().min(12) as usize;
+                (score, word)
+            })
+            .collect();
+        scored.sort_by_key(|pair| pair.0);
+        words.extend(scored.into_iter().map(|(_, word)| word));
+        data.model.rerank(typo, words, |key| {
+            data.counts.get(key).copied().unwrap_or(1)
+        });
+        !expired()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::import;
+
+    const AFF: &[u8] = b"SET UTF-8\nNOSUGGEST !\n";
+    const DIC: &[u8] = b"3\ncat\ncut\ncot/!\n";
+    const FREQ: &str = "# ferrolex-frequency-v1 en\ncat\t5\ncut\t100\ncot\t500\n";
+    const MODEL: &str = "ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0";
+
+    #[test]
+    fn bundle_ranks_without_changing_acceptance_or_compatibility() {
+        let plain = import(AFF, DIC)
+            .expect("fixture")
+            .with_extended_suggestions(false);
+        let ranked = import(AFF, DIC)
+            .expect("fixture")
+            .with_ranking("en_US", AFF, DIC, FREQ, MODEL);
+        assert!(ranked.has_ranking());
+        assert!(!ranked.contains("cet"));
+        let suggestions = ranked.suggest_within("cet", None);
+        assert_eq!(suggestions.words, ["cut", "cat"]);
+        let compatible = ranked.with_extended_suggestions(false);
+        assert!(!compatible.has_ranking());
+        assert_eq!(compatible.suggest("cet"), plain.suggest("cet"));
+    }
+
+    #[test]
+    fn wrong_language_or_malformed_tables_keep_plain_search() {
+        for (freq, model) in [
+            (FREQ, "broken"),
+            ("", MODEL),
+            ("# ferrolex-frequency-v1 de\ncat\t3", MODEL),
+        ] {
+            let ranked = import(AFF, DIC)
+                .expect("fixture")
+                .with_ranking("en_US", AFF, DIC, freq, model);
+            assert!(!ranked.has_ranking());
+        }
+    }
+}

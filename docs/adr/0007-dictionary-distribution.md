@@ -58,6 +58,12 @@ that it works. If cached files differ from the catalog, only an explicit
 `dictionary install --replace` may overwrite them. Both new files must pass
 verification before either is written.
 
+New archives may include a frequency table, error weights and a ranking
+notice. The CLI extracts these from the verified ZIP alongside the dictionary.
+The catalog checks the dictionary pair on cache hits. Optional local ranking
+files are trusted like other user-supplied files and do not trigger downloads.
+Their individual licenses and credits travel with the data.
+
 The library crates and the Node.js package cannot download anything. An application would
 otherwise contact a server without the consent that the command-line tool asks for. The Rust
 library has the same cache with the same checks, but the caller has to provide the files. The

@@ -417,3 +417,22 @@ fn names(directory: &Path) -> Vec<String> {
         .collect();
     names.into_iter().collect()
 }
+
+#[test]
+fn ranking_files_follow_cache_conflict_policy() {
+    let dir = TempDir::new().unwrap();
+    let cache = DictionaryCache::new(dir.path());
+    let installed = cache.store(dictionary(), b"aff", b"dic").unwrap();
+    let store =
+        |weights: &[u8], replace| installed.store_ranking(b"freq", weights, b"notice", replace);
+    store(b"model", false).unwrap();
+    store(b"model", false).unwrap();
+    let path = installed.aff_path().with_file_name("en.errors.tsv");
+    assert!(matches!(
+        store(b"new", false),
+        Err(CacheError::Conflict { .. })
+    ));
+    assert_eq!(fs::read(&path).unwrap(), b"model");
+    store(b"new", true).unwrap();
+    assert_eq!(fs::read(path).unwrap(), b"new");
+}

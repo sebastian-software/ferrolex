@@ -118,12 +118,18 @@ fn fetch_catalog_dictionary(
     }
     let archive = download_archive(dictionary, &download.cache).map_err(CliError::Download)?;
     let files = unpack(&archive, dictionary).map_err(CliError::Unpack)?;
-    if replace {
+    let installed = if replace {
         cache.replace(dictionary, &files.aff, &files.dic)
     } else {
         cache.store(dictionary, &files.aff, &files.dic)
     }
-    .map_err(CliError::Cache)
+    .map_err(CliError::Cache)?;
+    if let Some(data) = files.ranking {
+        installed
+            .store_ranking(&data.frequencies, &data.weights, &data.notice, replace)
+            .map_err(CliError::Cache)?;
+    }
+    Ok(installed)
 }
 
 /// Downloads the archive if the user wants online services.

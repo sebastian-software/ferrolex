@@ -17,9 +17,59 @@ assert_eq!(suggestions.words, ["ferrolex"]);
 # Ok::<(), ferrolex::WordListError>(())
 ```
 
-`suggest` does not check whether the word is already correct.
+## Dictionary bundles with learned ranking
+
+The CLI and Node.js load ranking data automatically when a supported
+affix file has both language tables beside it. Keep the credits in
+`RANKING.md` with these files.
+
+| Dictionary | Frequencies | Weights |
+| --- | --- | --- |
+| en_US | en.freq.tsv | en.errors.tsv |
+| de_DE, de_AT | de.freq.tsv | de.errors.tsv |
+
+An import from bytes has no file location. In Rust, use the same bytes
+to attach the bundle, or pass both tables directly to `with_ranking`.
+
+```rust
+use ferrolex::import;
+use std::{fs, path::Path};
+
+let path = Path::new("de_DE.aff");
+let aff = fs::read(path)?;
+let dic = fs::read(path.with_extension("dic"))?;
+let dictionary = import(&aff, &dic)?.with_bundle(path, &aff, &dic);
+if dictionary.has_ranking() {
+    println!("{:?}", dictionary.suggest("Vorschalg").words);
+}
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+With a valid bundle, extended suggestions search for roots, inflections,
+compounds and multiple edits for misspelled alphabetic inputs of 2–24
+characters. The model reranks the first ten candidates after frequency
+and edit scoring. Search checks its time budget between stages. The
+additional indexes take time and memory at import (see the [measurements
+below](#wider-search-and-keyboard-distance)). Other inputs, missing tables,
+invalid models and unsupported dictionary formats use ordinary suggestions.
+`with_extended_suggestions(false)` bypasses both expansion and ranking.
+
+The pinned v0.3.0 archives predate these tables. To test newer archives,
+unpack each ZIP into its own locale directory under `target/bundles`.
+No model data is included in the Rust or Node packages.
+
+```sh
+FERROLEX_BUNDLES="$PWD/target/bundles" cargo test --release -p ferrolex-hunspell --test bundles -- --ignored --nocapture
+```
+
+On the 1,080 synthetic cases, the three local bundles from
+[ferrolex-words #31](https://github.com/sebastian-software/ferrolex-words/pull/31)
+put 335 English, 321 German and 319 Austrian German corrections first.
+The test uses no timeout. The 975 combined hits match the offline replay.
 
 ## Hunspell dictionaries
+
+Use `contains` to check spelling before requesting suggestions.
 
 The search tries these in order:
 
@@ -248,8 +298,7 @@ We fixed the scoring rules before evaluating the two reserved samples.
 
 The `both` experiment gained 59 first-place hits and lost nine against
 frequency alone. On the separate 150-case sample it went from 138 to 140
-first-place hits, with three gains and one loss. None of these changes affect
-the library, CLI, Node binding or Lucene compatibility mode.
+first-place hits, with three gains and one loss. These results describe the original offline experiments.
 
 - **Model.** An ordinary edit costs eight points. Horizontal keyboard neighbors
   cost six on QWERTY or QWERTZ. Swaps and repeated letters cost four. Lower
@@ -376,7 +425,7 @@ FERROLEX_ERROR_BREAKDOWN=1 cargo run --release -p ferrolex-hunspell --example fr
 
 We used the observed errors above to investigate missing candidates. These
 are follow-up measurements on known samples, not a fresh blind evaluation.
-The library and bindings do not use these experimental indexes.
+The bundled search now uses the combined indexes described here.
 
 | Corpus | Mode | First | Top three | Anywhere |
 | --- | --- | ---: | ---: | ---: |
@@ -501,7 +550,7 @@ An empty field represents an insertion or omission.
 result limit. To reorder an existing list, call `model.rerank` directly.
 Both paths keep ties stable and skip reranking if the input or a shortlisted
 word exceeds 64 characters. The search time budget excludes reranking.
-The default API and Lucene suggestion order are unchanged.
+Raw imports without ranking data and Lucene mode retain their original order.
 
 On the 1,080 synthetic cases with no search timeout, the regular Rust
 search returned 782 intended words first. Reranking those lists gave 893

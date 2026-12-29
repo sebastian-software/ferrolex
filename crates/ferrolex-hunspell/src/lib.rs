@@ -60,6 +60,7 @@ mod pattern;
 mod priority_queue;
 #[cfg(test)]
 mod random_tests;
+mod ranking;
 mod rep_entry;
 mod stemmer;
 mod suggester;
@@ -120,6 +121,7 @@ pub fn import_with_options(
         dictionary: loading::load(affix, &[dictionary], options)?,
         suggester_cache: SuggesterCache::default(),
         extended_suggestions: true,
+        ranking: None,
     })
 }
 
@@ -128,6 +130,7 @@ pub struct HunspellDictionary {
     dictionary: Dictionary,
     suggester_cache: SuggesterCache,
     extended_suggestions: bool,
+    ranking: Option<Box<ranking::Ranking>>,
 }
 
 impl HunspellDictionary {
@@ -164,11 +167,18 @@ impl HunspellDictionary {
     /// has found so far. Without a limit, a few words can take seconds.
     #[must_use]
     pub fn suggest_within(&self, word: &str, time_limit: Option<Duration>) -> Suggestions {
+        let started = std::time::Instant::now();
         let mut suggester = Suggester::new(&self.dictionary).with_cache(&self.suggester_cache);
         if self.extended_suggestions {
             suggester = suggester.proceeding_past_rep();
         }
-        let output = suggester.suggest(&to_chars(word), time_limit);
+        let mut output = suggester.suggest(&to_chars(word), time_limit);
+        if self.extended_suggestions
+            && !output.is_stopped
+            && let Some(ranking) = &self.ranking
+        {
+            output.is_stopped = !ranking.apply(self, word, &mut output.words, started, time_limit);
+        }
         let completeness = if output.is_stopped {
             Completeness::TimeLimitReached
         } else {

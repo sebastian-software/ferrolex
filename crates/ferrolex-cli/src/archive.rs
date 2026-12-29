@@ -11,12 +11,36 @@ use rawzip::{CompressionMethod, ZipArchive};
 pub(crate) struct DictionaryFiles {
     pub(crate) aff: Vec<u8>,
     pub(crate) dic: Vec<u8>,
+    pub(crate) ranking: Option<RankingFiles>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct RankingFiles {
+    pub(crate) weights: Vec<u8>,
+    pub(crate) frequencies: Vec<u8>,
+    pub(crate) notice: Vec<u8>,
 }
 
 /// Unpacks the affix file and the dictionary file.
 pub(crate) fn unpack(archive: &[u8], dictionary: CatalogDictionary) -> io::Result<DictionaryFiles> {
     let read = |file_name: &str| read_file(archive, file_name, MAX_FILE_BYTES);
+    let ranking = match dictionary.locale() {
+        locale @ ("de_AT" | "de_DE" | "en_US") => {
+            let code = &locale[..2];
+            match read(&format!("{code}.errors.tsv")) {
+                Ok(weights) => Some(RankingFiles {
+                    weights,
+                    frequencies: read(&format!("{code}.freq.tsv"))?,
+                    notice: read("RANKING.md")?,
+                }),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            }
+        }
+        _ => None,
+    };
     Ok(DictionaryFiles {
+        ranking,
         aff: read(dictionary.aff_file_name())?,
         dic: read(dictionary.dic_file_name())?,
     })
@@ -85,6 +109,28 @@ mod tests {
 
     fn german() -> CatalogDictionary {
         find_locale("de_DE").expect("the catalog has the dictionary")
+    }
+
+    #[test]
+    fn ranking_requires_both_tables_and_credits() {
+        let files: [(&str, &[u8]); 5] = [
+            ("de_DE.aff", b"SET UTF-8"),
+            ("de_DE.dic", b"1\nWort"),
+            ("de.errors.tsv", b"weights"),
+            ("de.freq.tsv", b"counts"),
+            ("RANKING.md", b"credits"),
+        ];
+        assert!(
+            unpack(&archive(&files[..2]), german())
+                .unwrap()
+                .ranking
+                .is_none()
+        );
+        unpack(&archive(&files[..4]), german()).unwrap_err();
+        let data = unpack(&archive(&files), german()).unwrap().ranking.unwrap();
+        assert_eq!(data.weights, b"weights");
+        assert_eq!(data.frequencies, b"counts");
+        assert_eq!(data.notice, b"credits");
     }
 
     #[test]

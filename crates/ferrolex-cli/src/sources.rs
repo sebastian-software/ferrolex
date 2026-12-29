@@ -91,15 +91,17 @@ pub(crate) fn import_hunspell_files(
     let read = |path: &Path| fs::read(path).map_err(CliError::read(path));
     let affix = read(aff_path)?;
     let words = read(dic_path)?;
-    import_with_options(&affix, &words, options).map_err(|source| {
-        let tolerant = ImportOptions::tolerant();
-        CliError::Hunspell {
-            path: aff_path.to_path_buf(),
-            source,
-            is_tolerable: options != tolerant
-                && import_with_options(&affix, &words, tolerant).is_ok(),
-        }
-    })
+    import_with_options(&affix, &words, options)
+        .map(|dictionary| dictionary.with_bundle(aff_path, &affix, &words))
+        .map_err(|source| {
+            let tolerant = ImportOptions::tolerant();
+            CliError::Hunspell {
+                path: aff_path.to_path_buf(),
+                source,
+                is_tolerable: options != tolerant
+                    && import_with_options(&affix, &words, tolerant).is_ok(),
+            }
+        })
 }
 
 pub(crate) fn read_compiled_artifact(path: &Path) -> Result<Vec<u8>, CliError> {
