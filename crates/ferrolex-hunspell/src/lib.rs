@@ -131,7 +131,7 @@ pub struct HunspellDictionary {
 }
 
 impl HunspellDictionary {
-    /// Continues after a successful `REP` replacement. Gives lower priority to
+    /// Continues after a successful `REP` replacement. Usually gives lower priority to
     /// compound-only candidates and, for title-case input, lowercase candidates.
     /// Within each group, favors
     /// adjacent swaps, doubled-letter edits, and original-case dictionary replacements.

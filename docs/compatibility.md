@@ -96,9 +96,10 @@ languages.
 
 - By default the search continues after a successful `REP` replacement.
   Use `dictionary.with_extended_suggestions(false)` in Rust for Lucene's behavior.
-- Extended suggestions put candidates accepted only as compounds last. A word with
+- Extended suggestions usually put candidates accepted only as compounds last. A word with
   its own entry or a valid affix derivation counts as standalone. For title-case
   input, lowercase candidates share the lower priority of compound-only words.
+  [Nearby compounds](suggestions.md#hunspell-dictionaries) can outrank distant alternatives.
 
 - Within each group, extended suggestions favor adjacent swaps and doubled-letter
   errors alongside `REP` and `MAP` matches in the original case.
