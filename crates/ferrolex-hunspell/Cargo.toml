@@ -24,6 +24,10 @@ rustc-hash.workspace = true
 criterion.workspace = true
 proptest.workspace = true
 
+[[example]]
+name = "frequency_rank"
+test = true
+
 [[bench]]
 name = "hunspell"
 harness = false

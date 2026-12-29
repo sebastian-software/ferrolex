@@ -152,6 +152,42 @@ FERROLEX_LUCENE_ORDER=1 reference/measure.sh target/compatibility/results/catalo
 - **Node.js**: a call of `check` takes about half a microsecond for English words, so
   there is no need to pass several words at once.
 
+## Experimental search
+
+On an Apple M1 Ultra, we measured the 360 synthetic blind cases per locale
+with ferrolex-words v0.2.0 and the [frequency tables](suggestions.md#blind-evaluation-of-frequency-ranking).
+These inputs differ from the generated timing sample above. Each row averages
+two fresh release processes, with the mode order reversed on the second pass.
+Setup includes loading the dictionary and any tables and building the optional
+index. We warmed the suggestion cache with one query before timing. The p95
+column averages the two runs' 95th percentiles. RSS includes the whole process.
+
+| Locale | Mode | Setup (ms) | Mean (ms) | p95 (ms) | Peak RSS (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| en_US | default | 12 | 0.99 | 1.40 | 9.4 |
+| en_US | roots | 61 | 1.50 | 2.35 | 23.2 |
+| en_US | forms | 60 | 1.58 | 2.51 | 21.1 |
+| de_DE | default | 100 | 2.90 | 6.97 | 51.5 |
+| de_DE | roots | 251 | 3.87 | 8.80 | 88.4 |
+| de_DE | forms | 277 | 4.77 | 12.98 | 89.7 |
+| de_AT | default | 100 | 5.04 | 11.32 | 57.0 |
+| de_AT | roots | 243 | 6.22 | 13.49 | 88.0 |
+| de_AT | forms | 242 | 7.14 | 16.87 | 85.5 |
+
+The default runs without a deadline for this comparison. The `roots` mode adds
+the frequency table, error model and two-edit index. Roots sharing the same
+seven-character prefix now share one set of deletion keys. The `forms` mode
+also checks inflected words and compounds on demand. This mostly affects
+slower queries. Small RSS differences between the two experiments vary by run.
+
+To repeat on macOS or Linux, start in the workspace root with the three
+dictionaries and the frequency tables already downloaded.
+
+```sh
+cargo build --release -p ferrolex-hunspell --example frequency_rank
+python3 scripts/measure-suggestion-search.py target/dictionaries ../ferrolex-words/frequencies
+```
+
 ## Benchmarks
 
 ```sh
