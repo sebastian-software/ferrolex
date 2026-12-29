@@ -12,6 +12,7 @@ use ferrolex::{
 };
 
 const MISSPELLINGS: &str = include_str!("data/misspellings.tsv");
+const BLIND: &str = include_str!("data/misspellings-blind.tsv");
 const INDEPENDENT: &str = include_str!("data/misspellings-independent.tsv");
 const HOLDOUT: &str = include_str!("data/misspellings-holdout.tsv");
 
@@ -22,6 +23,7 @@ fn every_misspelling_has_one_target_in_a_measured_locale() {
         .lines()
         .chain(HOLDOUT.lines())
         .chain(INDEPENDENT.lines())
+        .chain(BLIND.lines())
         .filter(|line| !line.starts_with('#'))
     {
         let fields: Vec<_> = line.split('\t').collect();
@@ -47,13 +49,15 @@ fn independent_cases_share_neither_typos_nor_targets_with_tuning_data() {
                 .into_iter()
                 .flat_map(move |data| misspellings(data, locale))
         })
-        .flat_map(|(typo, target)| [typo, target])
+        .flat_map(|(typo, target)| [typo.to_lowercase(), target.to_lowercase()])
         .collect();
     for locale in locales {
-        assert_eq!(misspellings(INDEPENDENT, locale).count(), 50);
-        for (typo, target) in misspellings(INDEPENDENT, locale) {
-            for word in [typo, target] {
-                assert!(seen.insert(word), "reused word: {word}");
+        for (data, size) in [(INDEPENDENT, 50), (BLIND, 360)] {
+            assert_eq!(misspellings(data, locale).count(), size);
+            for (typo, target) in misspellings(data, locale) {
+                for word in [typo, target] {
+                    assert!(seen.insert(word.to_lowercase()), "reused word: {word}");
+                }
             }
         }
     }
@@ -225,6 +229,7 @@ fn the_documented_suggestion_quality_is_the_measured_one() {
                 locale,
                 dictionary,
             ));
+            rows.push(measure(BLIND, &format!("Blind {name}"), locale, dictionary));
             rows.push(measure(
                 INDEPENDENT,
                 &format!("Independent {name}"),
