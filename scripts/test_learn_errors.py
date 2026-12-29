@@ -1,6 +1,8 @@
 import unittest
+from tempfile import TemporaryDirectory
+from pathlib import Path
 
-from learn_errors import Case, edits, evaluate, features, fit, fold, train
+from learn_errors import Case, edits, evaluate, features, fit, fold, read, scores, train
 from augment_errors import mutate
 
 
@@ -11,6 +13,17 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(context["suffix"], 1 / 3)
         self.assertEqual(context["vowels"], 1)
         self.assertEqual(features("tur", "Tuch", 0, 5, 8)[2]["vowels"], 0)
+
+    def test_repeated_key_prior_only_affects_german_v2_inference(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "cases.tsv"
+            path.write_text("".join(
+                f"{locale}\ttüür\tTür\tTor\t5\t4\tTür\t5\t4\n"
+                for locale in ("en_US", "de_DE", "de_AT")), encoding="utf-8")
+            for locale, (case,) in read(path).items():
+                self.assertEqual(scores(case, {}, 2), [0, 0 if locale == "en_US" else 1.5])
+                self.assertEqual(scores(case, {}, 2, training=True), [0, 0])
+                self.assertEqual(scores(case, {}, 1), [0, 0])
 
     def test_augmentation_is_confined_to_training_targets(self):
         def sample(target):

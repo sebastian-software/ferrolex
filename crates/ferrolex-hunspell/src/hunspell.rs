@@ -79,8 +79,8 @@ pub(crate) struct Hunspell<'d> {
     pub(crate) dictionary: &'d Dictionary,
     pub(crate) stemmer: Stemmer<'d>,
     pub(crate) time_limit: Option<&'d TimeLimit>,
-    /// Set when suggestions are searched.
-    suggesting: Option<CompoundCache>,
+    suggesting: bool,
+    compound_cache: Option<CompoundCache>,
     /// The number of word breaks that are being tried.
     break_depth: Cell<usize>,
     /// How the parts of an accepted word were found, if that is of interest.
@@ -144,9 +144,17 @@ impl<'d> Hunspell<'d> {
             dictionary,
             stemmer: Stemmer::new(dictionary),
             time_limit: None,
-            suggesting: None,
+            suggesting: false,
+            compound_cache: None,
             break_depth: Cell::new(0),
             findings: None,
+        }
+    }
+
+    pub(crate) fn for_batch(dictionary: &'d Dictionary) -> Self {
+        Self {
+            compound_cache: Some(RefCell::default()),
+            ..Self::new(dictionary)
         }
     }
 
@@ -174,7 +182,8 @@ impl<'d> Hunspell<'d> {
             dictionary,
             stemmer: Stemmer::new(dictionary).with_time_limit(time_limit),
             time_limit: Some(time_limit),
-            suggesting: Some(RefCell::default()),
+            suggesting: true,
+            compound_cache: Some(RefCell::default()),
             break_depth: Cell::new(0),
             findings: None,
         }
@@ -388,7 +397,7 @@ impl<'d> Hunspell<'d> {
         original_case: Option<WordCase>,
         context: WordContext,
     ) -> Checked<Option<Root>> {
-        if let Some(cache) = &self.suggesting
+        if let Some(cache) = &self.compound_cache
             && context == WordContext::CompoundBegin
             && original_case.is_none()
         {
@@ -447,7 +456,7 @@ impl<'d> Hunspell<'d> {
     }
 
     fn accepts_stem(&self, flag_set: FlagSetId) -> bool {
-        self.suggesting.is_none()
+        !self.suggesting
             || !self
                 .dictionary
                 .has_flag(flag_set, self.dictionary.directives.no_suggest)

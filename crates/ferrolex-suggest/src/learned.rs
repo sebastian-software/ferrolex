@@ -223,6 +223,15 @@ impl LearnedRanker {
                 scores[i] += prefix * ratio(left);
                 scores[i] += suffix * ratio(right);
                 scores[i] += vowel * f64::from(vowels);
+                // A single repeated keystroke, including at the end of the word.
+                if self.locale == "de_DE"
+                    && input.len() == candidate.len() + 1
+                    && left > 0
+                    && input[left] == input[left - 1]
+                    && input[left + 1..] == candidate[left..]
+                {
+                    scores[i] += 1.5;
+                }
             }
         }
         // Stable insertion sort on the bounded shortlist.
@@ -300,6 +309,28 @@ mod tests {
             let mut words = ["nur".into(), "Tuch".into(), "Tür".into()];
             model.rerank("tur", &mut words, |_| 1);
             assert_eq!(words[0], expected);
+        }
+    }
+
+    #[test]
+    fn only_german_v2_favors_undoing_a_single_repeated_keystroke() {
+        for (language, expected) in [("de", "Tür"), ("en", "Tor")] {
+            let model = LearnedRanker::from_tsv(&format!(
+                "ferrolex-errors-v2\t{language}\n0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0"
+            ))
+            .expect("v2");
+            for typo in ["TTür", "tüür", "Türr", "Tüürs", "Tüxr"] {
+                let mut words = ["Tor".into(), "Tür".into()];
+                model.rerank(typo, &mut words, |_| 1);
+                assert_eq!(
+                    words[0],
+                    if matches!(typo, "Tüürs" | "Tüxr") {
+                        "Tor"
+                    } else {
+                        expected
+                    }
+                );
+            }
         }
     }
 

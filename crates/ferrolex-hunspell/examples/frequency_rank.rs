@@ -25,6 +25,10 @@ use std::{env, fs};
 type Counts = HashMap<String, u64>;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> bool {
+    |word| dictionary.contains(word)
+}
+
 fn load(path: &Path, language: &str) -> Result<Counts> {
     let data = fs::read_to_string(path.join(format!("{language}.freq.tsv")))?;
     let mut lines = data.lines();

@@ -8,8 +8,9 @@ mod search;
 use crate as engine;
 use crate::HunspellDictionary;
 use ferrolex_suggest::{LearnedRanker, error_model};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::thread::{Builder, Scope};
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,36 @@ struct Data {
     frequencies: String,
 }
 
+// Keep only complete, context-independent shortlists. Bound both the number
+// of retained typos and the size of unusually prolific dictionary responses.
+#[derive(Default)]
+struct Candidates {
+    entries: HashMap<String, Arc<[String]>>,
+    order: VecDeque<String>,
+}
+
+impl Candidates {
+    const CAPACITY: usize = 1024;
+
+    fn insert(&mut self, typo: &str, words: &[String]) {
+        if words.len() > 512
+            || words.iter().map(String::len).sum::<usize>() > 8192
+            || self.entries.contains_key(typo)
+        {
+            return;
+        }
+        if self.order.len() == Self::CAPACITY
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.entries.remove(&oldest);
+        }
+        self.order.push_back(typo.to_owned());
+        self.entries.insert(typo.to_owned(), Arc::from(words));
+    }
+}
+
 struct Indexes<'a> {
+    candidates: Mutex<Candidates>,
     model: LearnedRanker,
     pairs: Option<pairs::Pairs>,
     counts: HashMap<&'a str, u64>,
@@ -127,6 +157,18 @@ fn background<'scope, T: Send + 'scope>(
     }
 }
 
+// Related edits often share compound prefixes. Scope their stem cache to one
+// expansion and retain ordinary spelling rules, including NOSUGGEST handling.
+fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> bool {
+    let checker = crate::hunspell::Hunspell::for_batch(&dictionary.dictionary);
+    let mut chars = Vec::new();
+    move |word| {
+        chars.clear();
+        chars.extend(word.chars());
+        checker.spell(&chars) == Ok(true)
+    }
+}
+
 impl Ranking {
     pub(super) fn uses_context(&self) -> bool {
         self.borrow_dependent().pairs.is_some()
@@ -201,6 +243,7 @@ impl Ranking {
                     } else {
                         model
                     },
+                    candidates: Mutex::default(),
                     pairs,
                     counts,
                     roots,
@@ -269,6 +312,36 @@ impl Ranking {
             .collect();
         scored.sort_by_key(|pair| pair.0);
         words.extend(scored.into_iter().map(|(_, word)| word));
+        if expired() {
+            return false;
+        }
+        if let Ok(mut cache) = indexes.candidates.try_lock() {
+            cache.insert(typo, words);
+        }
+        self.rerank(typo, words, neighbors);
+        !expired()
+    }
+
+    pub(super) fn cached(
+        &self,
+        typo: &str,
+        neighbors: (Option<&str>, Option<&str>),
+    ) -> Option<Vec<String>> {
+        let entries = self
+            .borrow_dependent()
+            .candidates
+            .try_lock()
+            .ok()?
+            .entries
+            .get(typo)
+            .cloned()?;
+        let mut words = entries.to_vec();
+        self.rerank(typo, &mut words, neighbors);
+        Some(words)
+    }
+
+    fn rerank(&self, typo: &str, words: &mut [String], neighbors: (Option<&str>, Option<&str>)) {
+        let indexes = self.borrow_dependent();
         let frequency = |key: &str| indexes.counts.get(key).copied().unwrap_or(1);
         if let Some(pairs) = &indexes.pairs {
             indexes.model.rerank_with_context(
@@ -282,7 +355,6 @@ impl Ranking {
         } else {
             indexes.model.rerank(typo, words, frequency);
         }
-        !expired()
     }
 }
 
@@ -310,6 +382,45 @@ mod tests {
         let compatible = ranked.with_extended_suggestions(false);
         assert!(!compatible.has_ranking());
         assert_eq!(compatible.suggest("cet"), plain.suggest("cet"));
+    }
+
+    #[test]
+    fn cache_bounds_responses_and_evicts_in_insertion_order() {
+        let mut cache = super::Candidates::default();
+        cache.insert("too many", &vec![String::new(); 513]);
+        cache.insert("too long", &["x".repeat(8193)]);
+        assert!(cache.entries.is_empty());
+        for i in 0..=super::Candidates::CAPACITY {
+            let key = i.to_string();
+            cache.insert(&key, &[]);
+            cache.insert(&key, &[]);
+        }
+        assert_eq!(cache.entries.len(), super::Candidates::CAPACITY);
+        assert!(!cache.entries.contains_key("0"));
+        assert!(cache.entries.contains_key("1"));
+    }
+
+    #[test]
+    fn cache_respects_case_and_deadlines_and_batch_checks_allow_nosuggest() {
+        use std::time::Duration;
+        let dictionary = import(AFF, DIC)
+            .expect("fixture")
+            .with_ranking("en_US", AFF, DIC, FREQ, MODEL);
+        assert!(super::batch_checker(&dictionary)("cot"));
+        let ranking = dictionary.ranking.as_ref().expect("ranked");
+        let expired = || dictionary.suggest_within("cet", Some(Duration::ZERO));
+        assert_eq!(
+            expired().completeness,
+            crate::Completeness::TimeLimitReached
+        );
+        assert!(ranking.cached("cet", (None, None)).is_none());
+        let first = dictionary.suggest_within("cet", None);
+        assert_eq!(ranking.cached("cet", (None, None)), Some(first.words));
+        assert!(ranking.cached("Cet", (None, None)).is_none());
+        assert_eq!(
+            expired().completeness,
+            crate::Completeness::TimeLimitReached
+        );
     }
 
     #[test]

@@ -523,6 +523,33 @@ less than the median. All 450 contextual and 1,080 single-word suggestion
 lists matched in full, including order. With a time limit, faster searches
 can reach additional candidates before the deadline.
 
+### Reusing candidates across contexts
+
+Ranked dictionaries retain up to 1,024 exact, case-sensitive misspellings
+and their complete candidate lists in memory. The oldest entry leaves first.
+Dropping the dictionary releases the cache. Lists over 512 candidates or
+8 KiB of word bytes bypass it. The cache stores no neighbors. Each request
+scores the candidates again with the current context. While checking related
+edits for a new typo, the engine also reuses compound prefix checks within
+that request. Plain imports and Lucene mode bypass both optimizations.
+
+We replayed the same 150 contextual inputs per locale as above, then
+repeated them without neighbors in the same process. Each cell shows
+the median of three release runs, alternating build order, with no timeout.
+The baseline is the implementation merged in #398. The repeat pass
+measures reuse within the cache capacity. Real workloads depend on how
+often the same typo recurs.
+
+| Locale | First pass median (ms) | First pass p95 (ms) | Repeat median (µs) | Added live heap (KiB) |
+| --- | ---: | ---: | ---: | ---: |
+| en_US | 1.53 → 1.53 | 3.07 → 2.91 | 1,508 → 28 | 252 |
+| de_DE | 6.03 → 6.07 | 19.99 → 18.82 | 6,026 → 36 | 108 |
+| de_AT | 6.12 → 5.91 | 20.48 → 17.71 | 6,001 → 35 | 105 |
+
+Heap growth measures outstanding Rust allocations after the first pass
+relative to a warmed dictionary in a separate run. It excludes allocator
+overhead. All 1,530 lists retained the same candidates.
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.
@@ -617,6 +644,18 @@ cargo run --release -p ferrolex-suggest --example replay -- \
   target/models-v2 target/misspellings-blind.tsv.candidates > target/rust-v2.order
 cmp target/python-v2.order target/rust-v2.order
 ```
+
+### Repeated keystrokes in German
+
+German v2 adds 1.5 to a candidate's score if removing one adjacent
+duplicate character from the lowercase input yields that candidate.
+This is a fixed inference adjustment. Training and model files stay unchanged.
+On 4,794 German contextual examples from Falko and Wikipedia, first-place
+hits rose from 3,975 to 3,986 while top-three hits fell from 4,458 to 4,457.
+We used these examples to compare weights, so this is a tuning result.
+On MERLIN, five-fold first-place hits rose from 787 to 790 out of 1,169.
+The two German bundles gained two first-place hits each on the 360-case
+synthetic lists. English ordering stayed unchanged.
 
 ### Widening the v2 shortlist
 
