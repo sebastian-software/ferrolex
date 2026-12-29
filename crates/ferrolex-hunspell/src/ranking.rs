@@ -56,6 +56,10 @@ struct Indexes<'a> {
     model: LearnedRanker,
     pairs: Option<pairs::Pairs>,
     counts: HashMap<&'a str, u64>,
+    expansion: Option<Expansion<'a>>,
+}
+
+struct Expansion<'a> {
     roots: search::Index<'a>,
     forms: affix::Affixes<'a>,
     multiple: multi::Multi<'a>,
@@ -70,7 +74,8 @@ self_cell::self_cell!(
 );
 
 impl HunspellDictionary {
-    /// Activates expanded search and learned ranking for a matching dictionary bundle.
+    /// Reranks suggestions with a matching language model. Only US English,
+    /// German and Austrian German also use the expanded candidate index.
     /// Supply the original UTF-8 affix and dictionary contents and the two TSV files.
     /// Missing, malformed or unsupported data keeps ordinary suggestions.
     #[must_use]
@@ -92,7 +97,7 @@ impl HunspellDictionary {
     /// Use the same affix and dictionary bytes as for import.
     #[must_use]
     pub fn with_bundle(mut self, path: &Path, aff: &[u8], dic: &[u8]) -> Self {
-        let Some(locale @ ("de_DE" | "de_AT" | "en_US")) =
+        let Some(locale @ ("de_DE" | "de_AT" | "en_US" | "it_IT" | "cs_CZ")) =
             path.file_stem().and_then(|s| s.to_str())
         else {
             return self;
@@ -130,7 +135,7 @@ impl HunspellDictionary {
         self
     }
 
-    /// Whether this dictionary uses the expanded search and language model.
+    /// Whether this dictionary uses a language model to rank suggestions.
     #[must_use]
     pub fn has_ranking(&self) -> bool {
         self.extended_suggestions && self.ranking.is_some()
@@ -182,13 +187,16 @@ impl Ranking {
         weights: &str,
         pair_path: Option<&Path>,
     ) -> Result<Self> {
-        let language = match locale {
-            "en_US" => "en",
-            "de_DE" | "de_AT" => "de",
-            _ => return Err("unsupported ranking locale".into()),
-        };
-        if aff.len() > 4_194_304
-            || dic.len() > 16_777_216
+        let (language, region) = locale.split_once('_').unwrap_or((locale, "XX"));
+        if language.len() != 2
+            || !language.bytes().all(|b| b.is_ascii_lowercase())
+            || region.len() != 2
+            || !region.bytes().all(|b| b.is_ascii_uppercase())
+        {
+            return Err("unsupported ranking locale".into());
+        }
+        let expand = matches!(locale, "en_US" | "de_DE" | "de_AT");
+        if (expand && (aff.len() > 4_194_304 || dic.len() > 16_777_216))
             || freq.len() > 4_194_304
             || weights.len() > 4_194_304
         {
@@ -208,8 +216,16 @@ impl Ranking {
         let model = LearnedRanker::from_tsv(weights).ok_or("invalid weights")?;
         let data = Data {
             locale: locale.to_owned(),
-            aff: std::str::from_utf8(aff)?.to_owned(),
-            dic: std::str::from_utf8(dic)?.to_owned(),
+            aff: if expand {
+                std::str::from_utf8(aff)?.to_owned()
+            } else {
+                String::new()
+            },
+            dic: if expand {
+                std::str::from_utf8(dic)?.to_owned()
+            } else {
+                String::new()
+            },
             frequencies: freq.to_owned(),
         };
         Self::try_new(data, |data| {
@@ -233,9 +249,17 @@ impl Ranking {
                 if counts.is_empty() {
                     return Err("empty frequency table".into());
                 }
-                let roots = search::Index::new(&data.aff, &data.dic)?;
-                let multiple = multi::Multi::new(&roots, counts.keys().copied());
-                let forms = forms()?;
+                let expansion = if expand {
+                    let roots = search::Index::new(&data.aff, &data.dic)?;
+                    let multiple = multi::Multi::new(&roots, counts.keys().copied());
+                    Some(Expansion {
+                        roots,
+                        multiple,
+                        forms: forms()?,
+                    })
+                } else {
+                    None
+                };
                 let pairs = pairs();
                 Ok(Indexes {
                     model: if pairs.is_some() {
@@ -246,9 +270,7 @@ impl Ranking {
                     candidates: Mutex::default(),
                     pairs,
                     counts,
-                    roots,
-                    forms,
-                    multiple,
+                    expansion,
                 })
             })
         })
@@ -276,42 +298,44 @@ impl Ranking {
         if expired() {
             return false;
         }
-        common::expand(&indexes.roots, dictionary, typo, words);
-        if expired() {
-            return false;
+        if let Some(expansion) = &indexes.expansion {
+            common::expand(&expansion.roots, dictionary, typo, words);
+            if expired() {
+                return false;
+            }
+            expansion
+                .roots
+                .add_forms(dictionary, &data.locale, typo, words);
+            if expired() {
+                return false;
+            }
+            expansion
+                .multiple
+                .add(&expansion.roots, dictionary, typo, words);
+            if expired() {
+                return false;
+            }
+            expansion.forms.add(dictionary, typo, words);
+            if expired() {
+                return false;
+            }
+            let mut scored: Vec<_> = words
+                .drain(..)
+                .enumerate()
+                .map(|(position, word)| {
+                    let key = word.replace('’', "'").to_lowercase();
+                    let count = indexes.counts.get(key.as_str());
+                    let order = if position < original { position } else { 2 };
+                    let score = error_model::cost(&data.locale, typo, &word)
+                        + common::prior(typo, &word, order, count.is_some())
+                        + 12
+                        - count.copied().unwrap_or(1).ilog2().min(12) as usize;
+                    (score, word)
+                })
+                .collect();
+            scored.sort_by_key(|pair| pair.0);
+            words.extend(scored.into_iter().map(|(_, word)| word));
         }
-        indexes
-            .roots
-            .add_forms(dictionary, &data.locale, typo, words);
-        if expired() {
-            return false;
-        }
-        indexes
-            .multiple
-            .add(&indexes.roots, dictionary, typo, words);
-        if expired() {
-            return false;
-        }
-        indexes.forms.add(dictionary, typo, words);
-        if expired() {
-            return false;
-        }
-        let mut scored: Vec<_> = words
-            .drain(..)
-            .enumerate()
-            .map(|(position, word)| {
-                let key = word.replace('’', "'").to_lowercase();
-                let count = indexes.counts.get(key.as_str());
-                let order = if position < original { position } else { 2 };
-                let score = error_model::cost(&data.locale, typo, &word)
-                    + common::prior(typo, &word, order, count.is_some())
-                    + 12
-                    - count.copied().unwrap_or(1).ilog2().min(12) as usize;
-                (score, word)
-            })
-            .collect();
-        scored.sort_by_key(|pair| pair.0);
-        words.extend(scored.into_iter().map(|(_, word)| word));
         if expired() {
             return false;
         }
@@ -366,6 +390,49 @@ mod tests {
     const DIC: &[u8] = b"3\ncat\ncut\ncot/!\n";
     const FREQ: &str = "# ferrolex-frequency-v1 en\ncat\t5\ncut\t100\ncot\t500\n";
     const MODEL: &str = "ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0";
+
+    #[test]
+    fn context_also_ranks_without_an_expanded_index() {
+        let source = format!("# Source SHA-256: {}", "a".repeat(64));
+        let freq = format!("# ferrolex-frequency-v1 it\n{source}\ncat\t5\ncut\t6\n");
+        let pairs = format!("# ferrolex-pairs-v1 it\n{source}\na\tcat\t5\n");
+        let model = MODEL.replace("\ten", "\tit");
+        let dir = std::env::temp_dir().join(format!("ferrolex-it-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("it.freq.tsv"), freq).unwrap();
+        std::fs::write(dir.join("it.pairs.tsv"), pairs).unwrap();
+        std::fs::write(dir.join("it.errors.tsv"), model).unwrap();
+        let dictionary = import(AFF, DIC)
+            .unwrap()
+            .with_bundle(&dir.join("it_IT.aff"), AFF, DIC);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(dictionary.suggest_within("cet", None).words[0], "cut");
+        let result = dictionary.suggest_with_context("cet", Some("a"), None, None);
+        assert_eq!(result.words[0], "cat");
+        assert_eq!(dictionary.suggest_within("cet", None).words[0], "cut");
+    }
+
+    #[test]
+    fn multilingual_models_only_reorder_the_plain_candidates() {
+        for locale in ["it_IT", "cs_CZ", "fr_FR", "ar"] {
+            let code = &locale[..2];
+            let plain = import(AFF, DIC).unwrap();
+            let mut expected = plain.suggest_within("cet", None).words;
+            let ranked = plain.with_ranking(
+                locale,
+                AFF,
+                DIC,
+                &FREQ.replace(" en", &format!(" {code}")),
+                &MODEL.replace("\ten", &format!("\t{code}")),
+            );
+            assert!(ranked.has_ranking());
+            let mut actual = ranked.suggest_within("cet", None).words;
+            assert_eq!(actual[0], "cut");
+            actual.sort();
+            expected.sort();
+            assert_eq!(actual, expected);
+        }
+    }
 
     #[test]
     fn bundle_ranks_without_changing_acceptance_or_compatibility() {

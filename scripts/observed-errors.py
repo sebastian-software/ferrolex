@@ -22,11 +22,11 @@ def english(path):
                 yield row["Misspelling"], row["Correction"]
 
 
-def german(path):
+def merlin(path, language):
     verify(path, "9113f045f28c07420c09e39ae8e3f4cf02ad27f22c57640e7a421cefb4476b8b")
     with ZipFile(path) as archive:
         for name in archive.namelist():
-            if "/german/" not in name or not name.endswith(".exb"):
+            if f"/{language}/" not in name or not name.endswith(".exb"):
                 continue
             # Some v1.2 files contain a literal ampersand in an event.
             xml = archive.read(name).replace(b">&</event>", b">&amp;</event>")
@@ -87,7 +87,7 @@ def main():
     }
     output = Path("target/observed.tsv")
     samples = {}
-    for locale, rows in [("en_US", english(args.toefl)), ("de_DE", german(args.merlin))]:
+    for locale, rows in [("en_US", english(args.toefl)), ("de_DE", merlin(args.merlin, "german"))]:
         samples[locale] = extract(rows, excluded, args.dictionaries, locale)
     credits = (
         "# Adapted error pairs, CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/\n"

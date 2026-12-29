@@ -181,7 +181,7 @@ def main():
     parser.add_argument("observed")
     parser.add_argument("--test", help="evaluate on disjoint data instead of cross-validation")
     parser.add_argument("--reference", type=Path, help="write ordered test lists for Rust replay")
-    parser.add_argument("--export", type=Path, help="fit full English and German models")
+    parser.add_argument("--export", type=Path, help="fit full language models")
     parser.add_argument("--version", type=int, choices=(1, 2), default=1,
                         help="model for export and reference output")
     parser.add_argument("--augment", help="training-only candidate lists for v2")
@@ -193,8 +193,8 @@ def main():
     reference = {}
     if args.export:
         for locale, training in observed.items():
-            if locale not in ("en_US", "de_DE"):
-                parser.error("export expects en_US or de_DE training data")
+            if locale not in ("en_US", "de_DE", "it_IT", "cs_CZ"):
+                parser.error("unsupported training locale")
             export(args.export, locale[:2], fit(training, args.version, extra[locale]), args.version)
     print("locale mode cases top1 top3 wins_vs_expanded losses_vs_expanded")
     for locale, cases in (read(args.test) if args.test else observed).items():

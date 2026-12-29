@@ -22,11 +22,11 @@ impl Edit {
     }
 }
 
-/// A reusable English or German spelling model trained by `scripts/learn_errors.py`.
+/// A reusable language-specific spelling model trained by `scripts/learn_errors.py`.
 /// It only changes the order of suggestions when explicitly applied.
 #[derive(Debug)]
 pub struct LearnedRanker {
-    locale: &'static str,
+    locale: String,
     tatoeba_context: bool,
     weights: [f64; 10],
     context: Option<[f64; 3]>,
@@ -46,6 +46,7 @@ impl LearnedRanker {
         let locale = match language {
             "en" => "en_US",
             "de" => "de_DE",
+            code if code.len() == 2 && code.bytes().all(|b| b.is_ascii_lowercase()) => code,
             _ => return None,
         };
         let mut fields = lines.next()?.split('\t');
@@ -88,7 +89,7 @@ impl LearnedRanker {
             }
         }
         Some(Self {
-            locale,
+            locale: locale.to_owned(),
             tatoeba_context: false,
             weights,
             context,
@@ -99,9 +100,10 @@ impl LearnedRanker {
     /// Calibrates context scores for matching unigram and pair counts from
     /// `ferrolex-words`. Both callbacks must use the same language and snapshot.
     /// The caller still supplies the counts. Single-word scores are unchanged.
+    /// Languages without a calibration retain the raw pair score.
     #[must_use]
     pub fn with_tatoeba_context(mut self) -> Self {
-        self.tatoeba_context = true;
+        self.tatoeba_context = matches!(self.locale.as_str(), "de_DE" | "en_US" | "it" | "cs");
         self
     }
 
@@ -172,7 +174,7 @@ impl LearnedRanker {
             let lower = word.to_lowercase();
             let key = lower.replace('’', "'");
             let count = frequency(&key).max(1);
-            let cost = error_model::cost(self.locale, typo, word);
+            let cost = error_model::cost(&self.locale, typo, word);
             let w = &self.weights;
             #[expect(
                 clippy::cast_precision_loss,
@@ -336,7 +338,12 @@ mod tests {
 
     #[test]
     fn corpus_weights_depend_on_language_and_candidate_frequency() {
-        for (language, scale, expected) in [("en", 100, 0.25), ("de", 10, 0.75)] {
+        for (language, scale, expected) in [
+            ("en", 100, 0.25),
+            ("de", 10, 0.75),
+            ("it", 10, 0.75),
+            ("cs", 10, 0.75),
+        ] {
             let model = LearnedRanker::from_tsv(&MODEL.replace("de", language)).expect("model");
             assert!((model.pair_score(3, scale) - 1.5).abs() < f64::EPSILON);
             let model = model.with_tatoeba_context();
