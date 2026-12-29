@@ -31,17 +31,44 @@ Rust binary took 1.35, 8.70 and 9.43 ms. The differences are too small to draw
 a conclusion about individual searches, especially those with a successful
 `REP` replacement.
 
-### Where to look for SIMD gains
+### Screening cached dictionary entries in batches
 
 In a five-second macOS sample of the German benchmark, affix removal and word
 lookup accounted for 667 and 573 of 3,449 leaf samples. The cached entry scan
 accounted for 553 and the two trigram scoring paths for 513 combined. These
 are sample counts from one run, not portable estimates.
 
-The ARM64 release binary already uses NEON `cnt` and `addv` for bit counts.
-A useful experiment would screen several cached character sets at once
-before scoring individual roots. Check that the filter never drops a viable
-candidate and measure the full search, including the cost of preparing batches.
+The prototype batches the upper bounds used to skip unpromising entries.
+For a query of up to 16 characters, a 4 KiB table maps each byte of a candidate's
+character set to query positions. Combining those masks gives the same bound as
+the scalar search. LLVM can vectorize the bit counting across candidates.
+Longer queries and incomplete batches use the scalar calculation. Candidates are
+still visited in dictionary order and the threshold is updated after each one.
+
+We compared release binaries from `b5fe1be` and the prototype on an Apple M1 Ultra
+using Rust 1.98.1. Each binary ran twice in baseline, prototype, prototype,
+baseline order. Each run warmed up before timing the same 300 searches per locale
+with no deadline. The table shows the mean time per search, including table setup.
+
+| Dictionary | Baseline (ms) | Prototype (ms) | Time saved |
+| --- | ---: | ---: | ---: |
+| `en_US` | 1.293 | 1.145 | 11.4% |
+| `de_DE` | 8.457 | 7.790 | 7.9% |
+| `de_AT` | 9.349 | 8.219 | 12.1% |
+
+This measures batching and the table together. It does not isolate the effect of
+SIMD. The ARM64 build emitted NEON instructions. We cross-compiled for x86-64
+with AVX2 enabled and checked the assembly, but did not time it on x86 hardware.
+To repeat the comparison, build the example at both revisions, save the two
+executables separately and run each with the same arguments:
+
+```sh
+cargo build --release -p ferrolex-hunspell --example measure_speed
+target/release/examples/measure_speed target/compatibility/results/catalog en_US de_DE de_AT
+```
+
+On an AVX2-capable x86-64 host, set `RUSTFLAGS="-C target-feature=+avx2"` for
+both builds to test the 16-entry batches. Other builds use eight entries.
 
 ## Catalog comparison in Lucene mode
 

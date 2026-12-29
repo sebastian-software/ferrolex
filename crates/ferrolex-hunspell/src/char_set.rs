@@ -25,6 +25,10 @@ impl CharSet {
         other.0 & !self.0 == 0
     }
 
+    pub(crate) fn bytes(self) -> [u8; 8] {
+        self.0.to_le_bytes()
+    }
+
     /// The bits that both sets have.
     pub(crate) fn shared_bits(self, other: Self) -> impl Iterator<Item = usize> {
         let mut rest = self.0 & other.0;

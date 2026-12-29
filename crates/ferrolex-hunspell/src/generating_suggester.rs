@@ -193,10 +193,9 @@ impl<'s> GeneratingSuggester<'s> {
         let min_length = word.len().saturating_sub(MAX_ROOT_LENGTH_DIFF).max(1);
         let max_length = word.len() + MAX_ROOT_LENGTH_DIFF;
         if let Some(cache) = self.entry_cache {
-            cache.process_words(dictionary, min_length, max_length, |entry| {
+            cache.process_words(dictionary, &scorer, min_length, max_length, |entry| {
                 self.speller.spend(1)?;
-                let limit = scorer.limit(entry.char_set)
-                    - longer_worse_penalty(word.len(), entry.root.len());
+                let limit = entry.limit - longer_worse_penalty(word.len(), entry.root.len());
                 if best.worst().is_some_and(|worst| worst.score > limit)
                     || ignore_title_case && entry.has_title_case
                 {

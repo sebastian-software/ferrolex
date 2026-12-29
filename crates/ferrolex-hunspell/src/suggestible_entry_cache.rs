@@ -27,6 +27,7 @@ use crate::chars::is_upper;
 use crate::dictionary::Dictionary;
 use crate::generating_suggester::MAX_ROOT_LENGTH_DIFF;
 use crate::suggester::MAX_WORD_LENGTH;
+use crate::trigram_scorer::{LANES, TrigramScorer};
 use crate::word_case::WordCase;
 use crate::word_storage::Forms;
 
@@ -62,7 +63,7 @@ struct EntryData {
 /// An entry of the [`SuggestibleEntryCache`].
 pub(crate) struct CachedEntry<'c> {
     pub(crate) root: &'c [char],
-    pub(crate) char_set: CharSet,
+    pub(crate) limit: i32,
     pub(crate) has_title_case: bool,
     pub(crate) is_lower_case: bool,
     pub(crate) forms: Forms<'c>,
@@ -101,6 +102,7 @@ impl SuggestibleEntryCache {
     pub(crate) fn process_words<'c, E>(
         &'c self,
         dictionary: &'c Dictionary,
+        scorer: &TrigramScorer<'_>,
         min_length: usize,
         max_length: usize,
         mut processor: impl FnMut(CachedEntry<'c>) -> Result<(), E>,
@@ -112,10 +114,15 @@ impl SuggestibleEntryCache {
         {
             let roots = section.roots.chunks_exact(length);
             let entries = section.entries.iter();
-            for ((entry, root), &char_set) in entries.zip(roots).zip(&section.char_sets) {
+            let (blocks, tail) = section.char_sets.as_chunks::<LANES>();
+            let limits = blocks
+                .iter()
+                .flat_map(|block| scorer.limits(block))
+                .chain(tail.iter().map(|&set| scorer.limit(set)));
+            for ((entry, root), limit) in entries.zip(roots).zip(limits) {
                 processor(CachedEntry {
                     root,
-                    char_set,
+                    limit,
                     has_title_case: entry.has_title_case,
                     is_lower_case: entry.is_lower_case,
                     forms: dictionary
