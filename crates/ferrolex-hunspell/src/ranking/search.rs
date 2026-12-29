@@ -1,7 +1,7 @@
 //! Candidate expansion for the three UTF-8 benchmark dictionaries only.
 //! Their flags occupy one character. Never treat corpus tokens as dictionary entries.
 use super::engine::{AcceptedPiece, Explanation, HunspellDictionary};
-use super::{Result, distance};
+use super::{Result, common::Matcher};
 use std::collections::HashSet;
 
 const PREFIX: usize = 7;
@@ -151,6 +151,7 @@ impl<'a> Index<'a> {
 
     pub(super) fn nearby(&self, typo: &str) -> Vec<&str> {
         let input: Vec<_> = typo.chars().collect();
+        let matcher = Matcher::new(&input);
         let mut ids = Vec::new();
         signatures(typo, self.offsets.len() - 2, |bucket| {
             let range = self.offsets[bucket] as usize..self.offsets[bucket + 1] as usize;
@@ -168,10 +169,7 @@ impl<'a> Index<'a> {
                 self.starts[i] as usize..self.starts[i + 1] as usize
             })
             .map(|id| self.roots[id])
-            .filter(|w| {
-                let chars: Vec<_> = w.chars().collect();
-                input.len().abs_diff(chars.len()) <= 2 && distance(&input, &chars) <= 2
-            })
+            .filter(|w| matcher.bounded::<2>(w) <= 2)
             .collect()
     }
 
@@ -200,11 +198,10 @@ impl<'a> Index<'a> {
         words: &mut Vec<String>,
     ) {
         let mut chars: Vec<_> = typo.chars().collect();
+        let matcher = Matcher::new(&chars);
         if !(5..=16).contains(&chars.len())
             || !chars.iter().all(|c| c.is_alphabetic())
-            || words
-                .iter()
-                .any(|w| distance(&chars, &w.chars().collect::<Vec<_>>()) <= 1)
+            || words.iter().any(|w| matcher.bounded::<1>(w) <= 1)
         {
             return;
         }
@@ -257,6 +254,7 @@ impl<'a> Index<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::common::distance;
     use super::*;
 
     #[test]
