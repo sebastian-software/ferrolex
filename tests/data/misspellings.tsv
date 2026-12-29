@@ -1,16 +1,25 @@
 # Typical misspellings and the intended words, for tests/suggestion_quality.rs.
 # They were written for ferrolex and do not come from another collection.
+de_AT	Bakhendl	Backhendl
+de_AT	Burgre	Burger
+de_AT	Emojii	Emoji
+de_AT	Hastag	Hashtag
+de_AT	Paradesier	Paradeiser
+de_AT	Walbox	Wallbox
 de_DE	Addresse	Adresse
 de_DE	aggresiv	aggressiv
 de_DE	Akkustik	Akustik
 de_DE	Algorythmus	Algorithmus
 de_DE	Apperat	Apparat
+de_DE	aufjedenfall	auf jeden Fall
 de_DE	Billiard	Billard
 de_DE	bischen	bisschen
 de_DE	Dillettant	Dilettant
 de_DE	Dokumentazion	Dokumentation
+de_DE	E-Mial	E-Mail
 de_DE	Einverständniss	Einverständnis
 de_DE	endgültich	endgültig
+de_DE	ensteht	entsteht
 de_DE	Entgeld	Entgelt
 de_DE	entgültig	endgültig
 de_DE	erfoglreich	erfolgreich
@@ -18,7 +27,10 @@ de_DE	Fahrad	Fahrrad
 de_DE	Fussball	Fußball
 de_DE	Gallerie	Galerie
 de_DE	garnicht	gar nicht
+de_DE	Gebaude	Gebäude
+de_DE	geferlich	gefährlich
 de_DE	Gelantine	Gelatine
+de_DE	Gramatik	Grammatik
 de_DE	Grammattik	Grammatik
 de_DE	Hinderniss	Hindernis
 de_DE	immernoch	immer noch
@@ -27,8 +39,10 @@ de_DE	intressant	interessant
 de_DE	Kommision	Kommission
 de_DE	Kommitee	Komitee
 de_DE	lezte	letzte
+de_DE	Lizens	Lizenz
 de_DE	Maschiene	Maschine
 de_DE	Matraze	Matratze
+de_DE	mußte	musste
 de_DE	nähmlich	nämlich
 de_DE	Orginal	Original
 de_DE	Packet	Paket
@@ -37,17 +51,24 @@ de_DE	projekt	Projekt
 de_DE	Reperatur	Reparatur
 de_DE	Rhytmus	Rhythmus
 de_DE	Rückrad	Rückgrat
+de_DE	Schiffahrt	Schifffahrt
 de_DE	schließlcih	schließlich
 de_DE	Schreibtsich	Schreibtisch
 de_DE	seperat	separat
 de_DE	Standart	Standard
 de_DE	Strasse	Straße
+de_DE	Taststur	Tastatur
 de_DE	Terasse	Terrasse
 de_DE	tolerrant	tolerant
+de_DE	tollerant	tolerant
+de_DE	ubrigens	übrigens
 de_DE	Verwaltnug	Verwaltung
 de_DE	vieleicht	vielleicht
 de_DE	vorraus	voraus
+de_DE	Vorschlsg	Vorschlag
+de_DE	wichtich	wichtig
 de_DE	wiederspiegeln	widerspiegeln
+de_DE	wußte	wusste
 de_DE	ziehmlich	ziemlich
 de_DE	zusamen	zusammen
 en_US	accomodate	accommodate
@@ -62,14 +83,19 @@ en_US	becuase	because
 en_US	begining	beginning
 en_US	beleive	believe
 en_US	cemetary	cemetery
+en_US	childen	children
 en_US	comittee	committee
 en_US	concious	conscious
 en_US	definately	definitely
+en_US	didnt	didn't
 en_US	dissapear	disappear
+en_US	doesnt	doesn't
 en_US	embarass	embarrass
 en_US	enviroment	environment
+en_US	examole	example
 en_US	existance	existence
 en_US	familar	familiar
+en_US	Febuary	February
 en_US	finaly	finally
 en_US	fonetic	phonetic
 en_US	foriegn	foreign
@@ -81,9 +107,12 @@ en_US	harrass	harass
 en_US	immediatly	immediately
 en_US	independant	independent
 en_US	intresting	interesting
+en_US	january	January
+en_US	keyboarf	keyboard
 en_US	knowlege	knowledge
 en_US	libary	library
 en_US	lisence	license
+en_US	Londno	London
 en_US	maintainance	maintenance
 en_US	mispell	misspell
 en_US	neccessary	necessary
@@ -93,10 +122,17 @@ en_US	paralell	parallel
 en_US	posession	possession
 en_US	recieve	receive
 en_US	recomend	recommend
+en_US	runing	running
 en_US	rythm	rhythm
 en_US	seperate	separate
 en_US	succesful	successful
+en_US	suprise	surprise
+en_US	tomatos	tomatoes
 en_US	tommorow	tomorrow
+en_US	tounge	tongue
 en_US	truely	truly
 en_US	untill	until
+en_US	well-knwon	well-known
+en_US	Wendesday	Wednesday
 en_US	wierd	weird
+en_US	wouldnt	wouldn't

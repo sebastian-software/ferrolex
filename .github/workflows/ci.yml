@@ -239,7 +239,7 @@ jobs:
         if: steps.changes.outputs.relevant == 'true'
         env:
           FERROLEX_LUCENE_SAMPLE: 300 60
-        run: scripts/check-hunspell-compatibility.sh "$RUNNER_TEMP/compatibility" en_US de_DE hu_HU ar
+        run: scripts/check-hunspell-compatibility.sh "$RUNNER_TEMP/compatibility" en_US de_DE de_AT hu_HU ar
 
   compatibility-scorecard:
     name: Full Lucene comparison

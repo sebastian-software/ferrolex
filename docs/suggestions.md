@@ -79,26 +79,31 @@ plain set of words, or from `as_suggestion_source`, if it has its own suggestion
 
 ## Quality
 
-A test asks for suggestions for 50 typical misspellings in English and 50 in German, such
-as `recieve` or `entgültig`, and looks for the intended word. In this many cases, it is
-there:
+The test checks 65 US English and 65 German misspellings, including missing
+apostrophes, missing umlauts, and typing errors on neighboring keys. It also tracks
+six Austrian German examples from [issue #359](https://github.com/sebastian-software/ferrolex/issues/359)
+separately. We chose those six because the engine missed the intended words, so
+their scores do not estimate overall accuracy for Austrian German.
 
 | Source | Misspellings | First | Among the first three | Anywhere |
 | --- | ---: | ---: | ---: | ---: |
-| English dictionary | 50 | 43 | 48 | 49 |
-| German dictionary | 50 | 39 | 44 | 48 |
-| English word list | 50 | 41 | 48 | 50 |
+| English dictionary | 65 | 54 | 62 | 64 |
+| German dictionary | 65 | 49 | 56 | 60 |
+| Austrian German dictionary | 6 | 0 | 0 | 0 |
+| English word list | 65 | 52 | 62 | 64 |
 
-The dictionaries are `en_US` and `de_DE` from the [catalog](dictionary-fetching.md). The
-word list has the entries of the English dictionary, without their inflected forms, and
-the intended words.
+The dictionaries are `en_US`, `de_DE`, and `de_AT` from the [catalog](dictionary-fetching.md).
+The English word list contains the dictionary entries without their flags and all
+intended corrections, including `a lot` as a single entry. Each typo counts once,
+even when two different mistakes have the same correction. The test checks that
+the dictionary rejects each typo and accepts each word in the intended correction.
 
 The misspellings are in `tests/data/misspellings.tsv`. New ones have to be your own; do not
 copy them from other collections. The test fails if the table above is wrong, and prints
 the correct rows and every misspelling whose intended word is not first:
 
 ```sh
-scripts/fetch-dictionaries.sh target/dictionaries en_US de_DE
+scripts/fetch-dictionaries.sh target/dictionaries en_US de_DE de_AT
 FERROLEX_DICTIONARIES="$PWD/target/dictionaries" \
   cargo test --release --test suggestion_quality -- --ignored --nocapture
 ```

@@ -39,7 +39,7 @@ changing code or durable repository artifacts.
   `node scripts/readme-family.mjs --check`. See
   [CONTRIBUTING.md](CONTRIBUTING.md#readme-family-block).
 - After changes to the Hunspell engine, compare it with Lucene:
-  `just parity en_US de_DE hu_HU ar` (needs Java 25 and network access). See
+  `just parity en_US de_DE de_AT hu_HU ar` (needs Java 25 and network access). See
   [compatibility-testing.md](docs/compatibility-testing.md).
 - Published dictionaries and Hunspell's test suite are downloaded for tests and
   must never be committed.

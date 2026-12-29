@@ -7,7 +7,7 @@ this repository. The complete comparison needs Java and downloads.
 ## Running the comparison
 
 ```sh
-just parity en_US de_DE hu_HU ar
+just parity en_US de_DE de_AT hu_HU ar
 ```
 
 This needs Java 25, Python 3, Git, and network access. Without locales, all dictionaries
@@ -20,7 +20,7 @@ command runs `scripts/check-hunspell-compatibility.sh`, which
 3. lets Lucene write down what it does with them (`reference/lucene/run.sh`),
 4. runs the tests of `ferrolex-hunspell` with the results, and
 5. measures the [quality of the suggestions](suggestions.md#quality) if the dictionaries
-   `en_US` and `de_DE` are there.
+   `en_US`, `de_DE`, and `de_AT` are there.
 
 A difference fails the test and is printed with the dictionary, the word, and both
 answers.
