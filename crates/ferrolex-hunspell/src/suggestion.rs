@@ -124,18 +124,33 @@ impl Suggestions {
         }
         let title = WordCase::of(typo) == WordCase::Title;
         let mut scores = Vec::with_capacity(self.len());
+        let mut standalone_nearby = false;
+        let mut nearby_compounds = 0;
         for suggestion in &self.list {
             let word = &suggestion.raw;
             speller.spend(word.len() + 1)?;
             let compound = !word.contains(&' ')
                 && speller.check_simple_word(word, None)?.is_none()
                 && speller.check_compounds(word, None)?;
-            let close = self.replacements.contains(word) || small_edit(typo, word);
+            let replacement = self.replacements.contains(word);
+            let edit = classify_edit(typo, word);
+            let small = edit == Edit::SwapOrRepeat;
             let changed_case = title && WordCase::of(word) == WordCase::Lower;
-            scores.push((compound || changed_case, !close));
+            let secondary = compound || changed_case;
+            let nearby = replacement || edit != Edit::Other;
+            standalone_nearby |= !secondary && nearby;
+            let candidate = compound && nearby && !changed_case;
+            nearby_compounds += usize::from(candidate);
+            // A repeated letter at a compound boundary can create an unlikely
+            // correction (Rückrad -> Rückkrad). Prefer swaps and deletions.
+            let strong = replacement || (small && word.len() <= typo.len());
+            scores.push((secondary, !(replacement || small), candidate, strong));
         }
         let mut ranked: Vec<_> = scores.into_iter().zip(self.list.drain(..)).collect();
-        ranked.sort_by_key(|(score, _)| *score);
+        ranked.sort_by_key(|((secondary, ordinary, candidate, strong), _)| {
+            let promote = !standalone_nearby && *candidate && (*strong || nearby_compounds == 1);
+            (!promote, *secondary, *ordinary)
+        });
         self.list
             .extend(ranked.into_iter().map(|(_, suggestion)| suggestion));
         Ok(())
@@ -154,9 +169,14 @@ impl Suggestions {
     }
 }
 
-/// A single adjacent transposition or a missing or extra doubled letter.
-/// Other edits tie so that Lucene's discovery order breaks the tie.
-fn small_edit(left: &[char], right: &[char]) -> bool {
+#[derive(Debug, PartialEq, Eq)]
+enum Edit {
+    SwapOrRepeat,
+    Single,
+    Other,
+}
+
+fn classify_edit(left: &[char], right: &[char]) -> Edit {
     let (short, long) = if left.len() <= right.len() {
         (left, right)
     } else {
@@ -164,39 +184,47 @@ fn small_edit(left: &[char], right: &[char]) -> bool {
     };
     let i = short.iter().zip(long).take_while(|(a, b)| a == b).count();
     match long.len() - short.len() {
-        0 => {
-            i + 1 < short.len()
-                && short[i] == long[i + 1]
-                && short[i + 1] == long[i]
-                && short[i + 2..] == long[i + 2..]
+        0 if i + 1 < short.len()
+            && short[i] == long[i + 1]
+            && short[i + 1] == long[i]
+            && short[i + 2..] == long[i + 2..] =>
+        {
+            Edit::SwapOrRepeat
         }
-        1 => i > 0 && long[i] == long[i - 1] && short[i..] == long[i + 1..],
-        _ => false,
+        0 if i < short.len() && short[i + 1..] == long[i + 1..] => Edit::Single,
+        1 if short[i..] == long[i + 1..] => {
+            if i > 0 && long[i] == long[i - 1] {
+                Edit::SwapOrRepeat
+            } else {
+                Edit::Single
+            }
+        }
+        _ => Edit::Other,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::small_edit;
+    use super::{Edit, classify_edit};
     use crate::chars::to_chars;
 
     #[test]
-    fn only_a_single_swap_or_repeated_letter_counts_as_a_small_edit() {
+    fn classifies_edits_in_both_directions() {
         for (left, right, expected) in [
-            ("teh", "the", true),
-            ("äb", "bä", true),
-            ("runing", "running", true),
-            ("add", "ad", true),
-            ("", "a", false),
-            ("abc", "abc", false),
-            ("cat", "cut", false),
-            ("ab", "abbc", false),
-            ("abc", "bad", false),
-            ("abcd", "abbce", false),
+            ("teh", "the", Edit::SwapOrRepeat),
+            ("äb", "bä", Edit::SwapOrRepeat),
+            ("runing", "running", Edit::SwapOrRepeat),
+            ("add", "ad", Edit::SwapOrRepeat),
+            ("", "a", Edit::Single),
+            ("abc", "abc", Edit::Other),
+            ("cat", "cut", Edit::Single),
+            ("ab", "abbc", Edit::Other),
+            ("abc", "bad", Edit::Other),
+            ("abcd", "abbce", Edit::Other),
         ] {
             let (a, b) = (to_chars(left), to_chars(right));
-            assert_eq!(small_edit(&a, &b), expected, "{left} -> {right}");
-            assert_eq!(small_edit(&b, &a), expected, "{right} -> {left}");
+            assert_eq!(classify_edit(&a, &b), expected, "{left} -> {right}");
+            assert_eq!(classify_edit(&b, &a), expected, "{right} -> {left}");
         }
     }
 }

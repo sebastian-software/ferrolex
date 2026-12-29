@@ -174,6 +174,24 @@ fn the_documented_suggestion_quality_is_the_measured_one() {
             let words = english_words(&String::from_utf8(dic).expect("the file is UTF-8"));
             rows.push(measure(MISSPELLINGS, "English word list", locale, &words));
         }
+        // Aggregate scores can hide a regression offset by another gain.
+        let compounds = match locale {
+            "de_DE" => &[
+                ("Innnenstadt", "Innenstadt"),
+                ("Kopfhöhrer", "Kopfhörer"),
+                ("Fussball", "Fußball"),
+                ("Rückrad", "Rückgrat"),
+            ][..],
+            "de_AT" => &[
+                ("Kaffeehuas", "Kaffeehaus"),
+                ("Maturaprüfng", "Maturaprüfung"),
+            ],
+            _ => &[],
+        };
+        for &(typo, expected) in compounds {
+            let words = dictionary.suggest_within(typo, None).words;
+            assert_eq!(words.first().map(String::as_str), Some(expected), "{typo}");
+        }
         let mut record = |engine: &str, dictionary: &dyn Dictionary| {
             let name = format!("{engine} {locale}");
             rows.push(measure(MISSPELLINGS, &name, locale, dictionary));

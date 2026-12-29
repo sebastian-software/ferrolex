@@ -26,8 +26,8 @@ improvements never mix.
 
 Rust, the CLI, and Node use extended suggestions by default. The search continues after
 a successful `REP` replacement to recover candidates that early termination hides.
-It ranks words accepted only as compounds below standalone words because
-productive compounding admits many unlikely corrections. For title-case input,
+It usually ranks words accepted only as compounds below standalone words because
+productive compounding admits many unlikely corrections. A nearby compound can outrank distant alternatives when no standalone word is a dictionary replacement or one edit away. For title-case input,
 lowercase candidates share the lower priority to avoid promoting verb forms
 over capitalized nouns such as `Vorschlag`. Within each group,
 favor a single swap or doubled-letter edit alongside original-case dictionary

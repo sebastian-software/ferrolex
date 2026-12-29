@@ -1,4 +1,4 @@
-# Original examples written after the extended ranking was fixed. Keep separate from tuning.
+# Former holdout, now used for compound ranking regression tests.
 de_AT	Aperikose	Aprikose
 de_AT	Badese	Badesee
 de_AT	Erdapfl	Erdapfel

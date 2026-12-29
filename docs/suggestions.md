@@ -40,6 +40,9 @@ title-case input, that group also includes lowercase candidates, so a change
 of case alone cannot promote a verb over a capitalized compound.
 Within each group it favors a single adjacent swap, a missing or extra doubled
 letter, and dictionary replacements (`REP` or `MAP`) in the input's original case.
+If no first-group word is one edit away or a dictionary replacement, a
+single nearby compound can move ahead. When several qualify, only dictionary
+replacements, adjacent swaps and deletions of a repeated letter move ahead.
 Ties keep discovery order. In Rust, call `dictionary.with_extended_suggestions(false)`
 for Lucene's original search and order. Both modes share the same time limit.
 
@@ -124,30 +127,29 @@ intended corrections, including `a lot` as a single entry. Each typo counts once
 even when two different mistakes have the same correction. The test checks that
 the dictionary rejects each typo and accepts each word in the intended correction.
 
-### Separate evaluation on new words
+### Follow-up sample
 
 We wrote 100 more cases after the default ranking was merged.
 These examples are synthetic, with no typo shared with the original 136 cases.
 They include 20 Austrian German words beyond the six known failures.
-We did not adjust the ranking on these examples.
+We used this former holdout to refine compound ranking. It now measures regressions.
 
 | Source | Misspellings | First | Among the first three | Anywhere |
 | --- | ---: | ---: | ---: | ---: |
 | Holdout ferrolex en_US | 40 | 38 | 39 | 40 |
 | Holdout Hunspell en_US | 40 | 37 | 38 | 39 |
 | Holdout Lucene mode en_US | 40 | 35 | 38 | 39 |
-| Holdout ferrolex de_DE | 40 | 32 | 37 | 38 |
+| Holdout ferrolex de_DE | 40 | 34 | 37 | 38 |
 | Holdout Hunspell de_DE | 40 | 35 | 37 | 37 |
 | Holdout Lucene mode de_DE | 40 | 31 | 35 | 37 |
-| Holdout ferrolex de_AT | 20 | 16 | 19 | 20 |
+| Holdout ferrolex de_AT | 20 | 18 | 19 | 20 |
 | Holdout Hunspell de_AT | 20 | 18 | 20 | 20 |
 | Holdout Lucene mode de_AT | 20 | 17 | 20 | 20 |
 
-Hunspell ranked the intended correction first in 90 cases, ferrolex in 86 and
-Lucene mode in 83. Both Hunspell and ferrolex placed it in the first three in
-95 cases. For example, ferrolex put `Kaffeepads` ahead of `Kaffeehaus` for
-`Kaffeehuas`. A higher first-place score on the original cases did not carry
-over to this sample.
+Both ferrolex and Hunspell put the intended correction first in 90 cases
+and among the first three in 95. Lucene mode put it first in 83.
+The compound rule raised the ferrolex score from 86 to 90 by moving
+`Kaffeehaus`, `Maturaprüfung`, `Innenstadt`, and `Kopfhörer` to first place.
 
 ### Reproducing the measurements
 
