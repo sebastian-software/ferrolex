@@ -27,7 +27,13 @@ pub(crate) fn unpack(archive: &[u8], dictionary: CatalogDictionary) -> io::Resul
     let ranking = match dictionary.locale() {
         locale @ ("de_AT" | "de_DE" | "en_US") => {
             let code = &locale[..2];
-            match read(&format!("{code}.errors.tsv")) {
+            let weights = match read(&format!("{code}.errors-v2.tsv")) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    read(&format!("{code}.errors.tsv"))
+                }
+                other => other,
+            };
+            match weights {
                 Ok(weights) => Some(RankingFiles {
                     weights,
                     frequencies: read(&format!("{code}.freq.tsv"))?,
@@ -131,6 +137,10 @@ mod tests {
         assert_eq!(data.weights, b"weights");
         assert_eq!(data.frequencies, b"counts");
         assert_eq!(data.notice, b"credits");
+        let mut both = files.to_vec();
+        both.push(("de.errors-v2.tsv", b"context"));
+        let selected = unpack(&archive(&both), german()).unwrap().ranking.unwrap();
+        assert_eq!(selected.weights, b"context");
     }
 
     #[test]

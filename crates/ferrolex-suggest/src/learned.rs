@@ -26,6 +26,7 @@ impl Edit {
 pub struct LearnedRanker {
     locale: &'static str,
     weights: [f64; 10],
+    context: Option<[f64; 3]>,
     edits: HashMap<Edit, f64>,
 }
 
@@ -38,9 +39,10 @@ impl LearnedRanker {
     #[must_use]
     pub fn from_tsv(data: &str) -> Option<Self> {
         let mut lines = data.lines();
-        let locale = match lines.next()? {
-            "ferrolex-errors-v1\ten" => "en_US",
-            "ferrolex-errors-v1\tde" => "de_DE",
+        let (version, language) = lines.next()?.split_once('\t')?;
+        let locale = match language {
+            "en" => "en_US",
+            "de" => "de_DE",
             _ => return None,
         };
         let mut fields = lines.next()?.split('\t');
@@ -48,6 +50,15 @@ impl LearnedRanker {
         for value in &mut weights {
             *value = weight(fields.next()?)?;
         }
+        let context = match version {
+            "ferrolex-errors-v1" => None,
+            "ferrolex-errors-v2" => Some([
+                weight(fields.next()?)?,
+                weight(fields.next()?)?,
+                weight(fields.next()?)?,
+            ]),
+            _ => return None,
+        };
         if fields.next().is_some() {
             return None;
         }
@@ -76,6 +87,7 @@ impl LearnedRanker {
         Some(Self {
             locale,
             weights,
+            context,
             edits,
         })
     }
@@ -111,9 +123,39 @@ impl LearnedRanker {
                 + w[4] * f64::from(word.chars().next_back() != typo.chars().next_back())
                 + w[5] * f64::from(count == 1);
             scores[i] = base;
-            align(&lower.chars().collect::<Vec<_>>(), &input, |edit| {
+            let candidate: Vec<_> = lower.chars().collect();
+            let mut vowels = 0_u32;
+            align(&candidate, &input, |edit| {
+                if self.context.is_some()
+                    && let Edit::Replace(x, y) = edit
+                    && "aeiouyäöü".contains(x)
+                    && "aeiouyäöü".contains(y)
+                {
+                    vowels += 1;
+                }
                 scores[i] += w[edit.index()] + self.edits.get(&edit).copied().unwrap_or_default();
             });
+            if let Some([prefix, suffix, vowel]) = self.context {
+                let left = candidate
+                    .iter()
+                    .zip(&input)
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                let right = candidate
+                    .iter()
+                    .rev()
+                    .zip(input.iter().rev())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "both lengths are bounded before alignment"
+                )]
+                let ratio = |n: usize| n as f64 / input.len().max(1) as f64;
+                scores[i] += prefix * ratio(left);
+                scores[i] += suffix * ratio(right);
+                scores[i] += vowel * f64::from(vowels);
+            }
         }
         // Stable insertion sort on a shortlist of at most ten owned strings.
         for i in 1..n {
@@ -180,6 +222,18 @@ mod tests {
     use super::*;
 
     const MODEL: &str = "ferrolex-errors-v1\tde\n0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n";
+
+    #[test]
+    fn context_weights_use_case_insensitive_edges_and_aligned_vowels() {
+        let header = "ferrolex-errors-v2\tde\n0\t0\t0\t0\t0\t0\t0\t0\t0\t0";
+        assert!(LearnedRanker::from_tsv(header).is_none());
+        for (extra, expected) in [("1\t0\t0", "Tuch"), ("0\t1\t0", "nur"), ("0\t0\t1", "Tür")] {
+            let model = LearnedRanker::from_tsv(&format!("{header}\t{extra}")).expect("v2");
+            let mut words = ["nur".into(), "Tuch".into(), "Tür".into()];
+            model.rerank("tur", &mut words, |_| 1);
+            assert_eq!(words[0], expected);
+        }
+    }
 
     #[test]
     fn rejects_invalid_weights_and_edits() {

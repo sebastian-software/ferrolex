@@ -73,7 +73,7 @@ impl HunspellDictionary {
             }
             std::fs::read_to_string(file).ok()
         };
-        let Some(weights) = read("errors") else {
+        let Some(weights) = read("errors-v2").or_else(|| read("errors")) else {
             return self;
         };
         let Some(freq) = read("freq") else {
@@ -105,7 +105,12 @@ impl Ranking {
         }
         let mut lines = freq.lines();
         if lines.next() != Some(format!("# ferrolex-frequency-v1 {language}").as_str())
-            || weights.lines().next() != Some(format!("ferrolex-errors-v1\t{language}").as_str())
+            || weights
+                .lines()
+                .next()
+                .and_then(|line| line.split_once('\t'))
+                .map(|(_, code)| code)
+                != Some(language)
         {
             return Err("wrong language".into());
         }

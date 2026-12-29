@@ -1,9 +1,30 @@
 import unittest
 
-from learn_errors import Case, edits, evaluate, features, fold, train
+from learn_errors import Case, edits, evaluate, features, fit, fold, train
+from augment_errors import mutate
 
 
 class LearningTests(unittest.TestCase):
+    def test_context_is_case_insensitive_and_counts_only_vowel_replacements(self):
+        context = features("tur", "Tür", 0, 5, 4)[2]
+        self.assertEqual(context["prefix"], 1 / 3)
+        self.assertEqual(context["suffix"], 1 / 3)
+        self.assertEqual(context["vowels"], 1)
+        self.assertEqual(features("tur", "Tuch", 0, 5, 8)[2]["vowels"], 0)
+
+    def test_augmentation_is_confined_to_training_targets(self):
+        def sample(target):
+            return Case("cet", target, 0, [
+                features("cet", word, i, 5, 8) for i, word in enumerate((target, "cut"))
+            ])
+
+        training = [sample("cat")]
+        self.assertEqual(fit(training, 2, [sample("cot")]), fit(training, 2, []))
+        self.assertNotEqual(fit(training, 2, [sample("CAT")]), fit(training, 2, []))
+        for word in ("text", "sample", "testing"):
+            lengths = [len(mutate("en_US", word, second)) for second in (False, True)]
+            self.assertEqual(lengths.count(len(word)), 1)
+
     def test_alignment_direction(self):
         for word, typo, change in [
             ("hat", "ht", ("omit", "a", "")),

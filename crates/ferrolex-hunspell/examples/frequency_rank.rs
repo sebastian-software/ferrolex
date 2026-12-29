@@ -413,6 +413,9 @@ fn evaluate_locales(
             .map(|_| Breakdown::default());
         let mut totals: [Metrics; 11] = Default::default();
         for (_, typo, target) in cases.iter().filter(|(l, _, _)| l == locale) {
+            if export && env::var_os("FERROLEX_AUGMENT").is_some() && dictionary.contains(typo) {
+                continue;
+            }
             let mut list = suggestions(&dictionary, typo, target)?;
             let place = |items: &[String]| items.iter().position(|w| w == target);
             let original_len = list.len();

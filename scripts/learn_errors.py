@@ -46,6 +46,10 @@ def edits(word, typo):
         i, j = i - x, j - y
 
 
+def shared_start(a, b):
+    return next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+
+
 def features(typo, word, position, count, cost):
     base = dict(rank=1 / (1 + position), frequency=log2(count) / 8,
                 distance=cost / 8, initial=int(word[0] != typo[0]),
@@ -54,7 +58,14 @@ def features(typo, word, position, count, cost):
     for change in edits(word, typo):
         errors[change[0]] += 1
         errors[change] += 1
-    return base, {**base, **errors}
+    original = {**base, **errors}
+    a, b = word.lower(), typo.lower()
+    vowels = "aeiouyäöü"
+    substitutions = sum(n for k, n in errors.items() if isinstance(k, tuple)
+                        and k[0] == "replace" and k[1] in vowels and k[2] in vowels)
+    return base, original, dict(original, prefix=shared_start(a, b) / len(b),
+                                suffix=shared_start(a[::-1], b[::-1]) / len(b),
+                                vowels=substitutions)
 
 
 def read(path):
@@ -81,6 +92,7 @@ def train(cases, mode):
     # Maximize the conditional probability of the target within each list.
     usable = [c for c in cases if c.correct >= 0 and len(c.candidates) > 1]
     weights = defaultdict(float)
+    squares = defaultdict(float)
     rng = Random(359)
     for epoch in range(8):
         rng.shuffle(usable)
@@ -89,10 +101,19 @@ def train(cases, mode):
             peak = max(logits)
             masses = [exp(x - peak) for x in logits]
             total = sum(masses)
+            gradient = defaultdict(float)
             for i, pair in enumerate(case.candidates):
-                step = 0.1 / (epoch + 1)**0.5 * ((i == case.correct) - masses[i] / total)
+                residual = (i == case.correct) - masses[i] / total
                 for k, v in pair[mode].items():
-                    weights[k] += step * v
+                    if mode == 2:
+                        gradient[k] += residual * v
+                    else:
+                        weights[k] += 0.1 / (epoch + 1)**0.5 * residual * v
+            # AdaGrad uses one update per feature and shortlist. A rare
+            # confusion keeps a larger step than a frequent rank signal.
+            for k, g in gradient.items():
+                squares[k] += g * g
+                weights[k] += 0.35 * g / (0.25 + squares[k])**0.5
     return weights
 
 
@@ -100,10 +121,23 @@ def fold(target):
     return int.from_bytes(sha256(target.casefold().encode()).digest(), "big") % 5
 
 
-def evaluate(training, test):
+def fit(training, mode, extra):
+    if mode != 2:
+        return train(training, mode)
+    targets = {c.target.casefold() for c in training}
+    additions = [c for c in extra if c.target.casefold() in targets]
+    # Average the logits of both models. The shared linear features let us
+    # export one table, so inference still needs just one alignment.
+    baseline = train(training, 1)
+    contextual = train(training + additions, mode)
+    return {k: (baseline.get(k, 0) + contextual.get(k, 0)) / 2
+            for k in baseline.keys() | contextual.keys()}
+
+
+def evaluate(training, test, extra=()):
     totals = Counter()
-    for mode in (0, 1):
-        weights = train(training, mode)
+    for mode in (0, 1, 2):
+        weights = fit(training, mode, extra)
         for case in test:
             values = scores(case, weights, mode)
             order = sorted(range(len(values)), key=values.__getitem__, reverse=True)
@@ -115,12 +149,15 @@ def evaluate(training, test):
     return totals
 
 
-def export(directory, language, weights):
+def export(directory, language, weights, version):
     directory.mkdir(parents=True, exist_ok=True)
     names = ("rank", "frequency", "distance", "initial", "ending", "unseen",
              "swap", "replace", "omit", "insert")
-    with (directory / f"{language}.errors.tsv").open("w", encoding="utf-8") as out:
-        print("ferrolex-errors-v1", language, sep="\t", file=out)
+    if version == 2:
+        names += ("prefix", "suffix", "vowels")
+    kind = "errors" if version == 1 else "errors-v2"
+    with (directory / f"{language}.{kind}.tsv").open("w", encoding="utf-8") as out:
+        print(f"ferrolex-errors-v{version}", language, sep="\t", file=out)
         print(*(weights.get(k, 0) for k in names), sep="\t", file=out)
         for key in sorted(k for k in weights if isinstance(k, tuple)):
             _, source, typed = key
@@ -133,36 +170,41 @@ def main():
     parser.add_argument("--test", help="evaluate on disjoint data instead of cross-validation")
     parser.add_argument("--reference", type=Path, help="write ordered test lists for Rust replay")
     parser.add_argument("--export", type=Path, help="fit full English and German models")
+    parser.add_argument("--version", type=int, choices=(1, 2), default=1,
+                        help="model for export and reference output")
+    parser.add_argument("--augment", help="training-only candidate lists for v2")
     args = parser.parse_args()
     if args.reference and not args.test:
         parser.error("--reference requires --test")
     observed = read(args.observed)
+    extra = read(args.augment) if args.augment else defaultdict(list)
     reference = {}
     if args.export:
         for locale, training in observed.items():
             if locale not in ("en_US", "de_DE"):
                 parser.error("export expects en_US or de_DE training data")
-            export(args.export, locale[:2], train(training, 1))
+            export(args.export, locale[:2], fit(training, args.version, extra[locale]), args.version)
     print("locale mode cases top1 top3 wins_vs_expanded losses_vs_expanded")
     for locale, cases in (read(args.test) if args.test else observed).items():
         if args.test:
-            training = observed["de_DE" if locale == "de_AT" else locale]
-            seen = {s.casefold() for c in training for s in (c.typo, c.target)}
+            language = "de_DE" if locale == "de_AT" else locale
+            training = observed[language]
+            seen = {s.casefold() for c in training + extra[language] for s in (c.typo, c.target)}
             if any(s.casefold() in seen for c in cases for s in (c.typo, c.target)):
                 raise ValueError("training and test words overlap")
-            totals = evaluate(training, cases)
+            totals = evaluate(training, cases, extra[language])
             if args.reference:
-                weights = train(training, 1)
-                reference[locale] = iter([scores(c, weights, 1) for c in cases])
+                weights = fit(training, args.version, extra[language])
+                reference[locale] = iter([scores(c, weights, args.version) for c in cases])
         else:
             totals = Counter()
             for group in range(5):
                 training = [c for c in cases if fold(c.target) != group]
                 test = [c for c in cases if fold(c.target) == group]
-                totals.update(evaluate(training, test))
+                totals.update(evaluate(training, test, extra[locale]))
         print(locale, "expanded", len(cases), sum(c.correct == 0 for c in cases),
               sum(0 <= c.correct < 3 for c in cases), 0, 0)
-        for mode, name in enumerate(("signals", "errors")):
+        for mode, name in enumerate(("signals", "errors", "errors-v2")):
             print(locale, name, len(cases),
                   *(totals[mode, key] for key in ("first", "three", "wins", "losses")))
 
