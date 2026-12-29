@@ -67,6 +67,14 @@ pub(crate) struct SuggesterCache {
 }
 
 impl SuggesterCache {
+    pub(crate) fn prepare(&self, dictionary: &Dictionary) {
+        self.entries.get_or_init(|| {
+            let mut entries = SuggestibleEntryCache::new(dictionary);
+            entries.index(dictionary);
+            entries
+        });
+    }
+
     /// The dictionary entries, stored as fast-to-iterate plain words.
     fn entries(&self, dictionary: &Dictionary) -> &SuggestibleEntryCache {
         self.entries

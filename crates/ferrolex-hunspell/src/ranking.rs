@@ -90,6 +90,9 @@ impl HunspellDictionary {
         self.ranking = Ranking::load(locale, aff, dic, frequencies, weights, None)
             .ok()
             .map(Box::new);
+        if self.has_ranking() {
+            self.suggester_cache.prepare(&self.dictionary);
+        }
         self
     }
 
@@ -132,6 +135,9 @@ impl HunspellDictionary {
         )
         .ok()
         .map(Box::new);
+        if self.has_ranking() {
+            self.suggester_cache.prepare(&self.dictionary);
+        }
         self
     }
 

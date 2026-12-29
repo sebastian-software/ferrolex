@@ -550,6 +550,30 @@ Heap growth measures outstanding Rust allocations after the first pass
 relative to a warmed dictionary in a separate run. It excludes allocator
 overhead. All 1,530 lists retained the same candidates.
 
+### Indexing character sequences for first requests
+
+When loading a ranked bundle, Ferrolex builds an inverted index of one-,
+two- and three-character sequences in case-folded roots. Each root occurs
+once per sequence. Each occurrence in the input contributes one point to
+every listed root. This gives the same score as scanning the roots. The
+original prefix bonus, tie order and affix expansion still apply. The engine
+scans small, oversized and unusually diverse sections as before.
+
+We repeated the 150-input first pass above against `46c5abd` using three
+alternating release runs per locale. The table shows medians across runs.
+The heap measurement covers live Rust allocations just after loading.
+It includes the entry cache that the baseline builds on demand.
+
+| Locale | Median (ms) | p95 (ms) | Load (ms) | Live heap (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| en_US | 1.49 → 1.04 | 2.71 → 2.21 | 44 → 58 | 17.3 → 25.9 |
+| de_DE | 5.92 → 4.48 | 17.79 → 15.70 | 188 → 273 | 49.6 → 87.3 |
+| de_AT | 5.65 → 4.39 | 16.69 → 15.36 | 185 → 271 | 49.8 → 88.7 |
+
+All 450 contextual and 1,080 single-word lists matched in full, including
+order, without a timeout. The extra setup favors long-lived dictionaries.
+Applications that load a dictionary for a single request can take longer overall.
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.
