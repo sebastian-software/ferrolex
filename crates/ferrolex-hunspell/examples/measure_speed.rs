@@ -2,7 +2,7 @@
 //!
 //! This is the counterpart of `MeasureSpeed.java` in `reference/lucene`. Both read
 //! the files that `reference/lucene/run.sh` has written, run in one thread, and
-//! count only the second round.
+//! count only the second round. Set `FERROLEX_LUCENE_ORDER=1` for Lucene order.
 //!
 //! ```sh
 //! cargo run --release -p ferrolex-hunspell --example measure_speed -- \
@@ -20,15 +20,18 @@ use ferrolex_hunspell::{ImportOptions, import_with_options};
 fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = env::args().skip(1);
     let directory = PathBuf::from(arguments.next().ok_or("the directory is missing")?);
+    let lucene_order = env::var("FERROLEX_LUCENE_ORDER").as_deref() == Ok("1");
     for name in arguments {
         let files = directory.join("dictionaries");
         let start = Instant::now();
         let affix = fs::read(files.join(format!("{name}.aff")))?;
         let words = fs::read(files.join(format!("{name}.dic")))?;
         // Lucene's program tolerates nothing either, except where this is needed.
-        let dictionary = import_with_options(&affix, &words, ImportOptions::default())
-            .or_else(|_| import_with_options(&affix, &words, ImportOptions::tolerant()))?
-            .with_extended_suggestions(false);
+        let mut dictionary = import_with_options(&affix, &words, ImportOptions::default())
+            .or_else(|_| import_with_options(&affix, &words, ImportOptions::tolerant()))?;
+        if lucene_order {
+            dictionary = dictionary.with_extended_suggestions(false);
+        }
         println!("{name} load: {:.1} ms", start.elapsed().as_secs_f64() * 1e3);
 
         let expected = directory.join("expected").join(&name);

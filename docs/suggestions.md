@@ -124,7 +124,35 @@ intended corrections, including `a lot` as a single entry. Each typo counts once
 even when two different mistakes have the same correction. The test checks that
 the dictionary rejects each typo and accepts each word in the intended correction.
 
-The misspellings are in `tests/data/misspellings.tsv`. New ones have to be your own; do not
+### Separate evaluation on new words
+
+We wrote 100 more cases after the default ranking was merged.
+These examples are synthetic, with no typo shared with the original 136 cases.
+They include 20 Austrian German words beyond the six known failures.
+We did not adjust the ranking on these examples.
+
+| Source | Misspellings | First | Among the first three | Anywhere |
+| --- | ---: | ---: | ---: | ---: |
+| Holdout ferrolex en_US | 40 | 38 | 39 | 40 |
+| Holdout Hunspell en_US | 40 | 37 | 38 | 39 |
+| Holdout Lucene mode en_US | 40 | 35 | 38 | 39 |
+| Holdout ferrolex de_DE | 40 | 32 | 37 | 38 |
+| Holdout Hunspell de_DE | 40 | 35 | 37 | 37 |
+| Holdout Lucene mode de_DE | 40 | 31 | 35 | 37 |
+| Holdout ferrolex de_AT | 20 | 16 | 19 | 20 |
+| Holdout Hunspell de_AT | 20 | 18 | 20 | 20 |
+| Holdout Lucene mode de_AT | 20 | 17 | 20 | 20 |
+
+Hunspell ranked the intended correction first in 90 cases, ferrolex in 86 and
+Lucene mode in 83. Both Hunspell and ferrolex placed it in the first three in
+95 cases. For example, ferrolex put `Kaffeepads` ahead of `Kaffeehaus` for
+`Kaffeehuas`. A higher first-place score on the original cases did not carry
+over to this sample.
+
+### Reproducing the measurements
+
+The original pairs are in `tests/data/misspellings.tsv` and the separate sample
+is in `tests/data/misspellings-holdout.tsv`. New ones have to be your own; do not
 copy them from other collections. The Rust test checks the ferrolex and word list rows and prints
 the correct rows and every misspelling whose intended word is not first:
 

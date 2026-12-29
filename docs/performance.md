@@ -1,6 +1,49 @@
 # Performance
 
-## Compared with Lucene and Hunspell
+## Default ranking
+
+On 2026-12-29 we measured the three dictionaries used in the
+[suggestion quality test](suggestions.md#quality) on an Apple M1 Ultra.
+The timing sample uses generated words from the compatibility suite, including
+300 suggestion searches per dictionary. It is separate from the quality cases.
+Each cell shows ferrolex / Apache Lucene / native Hunspell. Lower is better.
+
+| Dictionary | Check a word (µs) | Suggest (ms) | Load (ms) |
+| --- | ---: | ---: | ---: |
+| `en_US` | 0.66 / 3.06 / 1.97 | 1.4 / 4.2 / 7.3 | 13 / 211 / 10 |
+| `de_DE` | 5.37 / 13.01 / 20.64 | 9.2 / 35.1 / 65.1 | 102 / 445 / 64 |
+| `de_AT` | 4.96 / 12.28 / 17.82 | 9.1 / 35.8 / 74.1 | 99 / 367 / 66 |
+
+These are single runs with a warm-up, without the ferrolex suggestion deadline.
+Other work ran on the machine during parts of the benchmark. Treat the results
+as indicative. To repeat them after generating the compatibility data, run:
+
+```sh
+reference/measure.sh target/compatibility/results/catalog en_US de_DE de_AT
+```
+
+### Cost of the default ranking
+
+We ran the Rust benchmark four more times, in default, Lucene, Lucene, default
+order. Averaging the two runs per mode, the default took 1.33, 8.74 and 9.43 ms
+per suggestion search for `en_US`, `de_DE` and `de_AT`. Lucene mode in the same
+Rust binary took 1.35, 8.70 and 9.43 ms. The differences are too small to draw
+a conclusion about individual searches, especially those with a successful
+`REP` replacement.
+
+### Where to look for SIMD gains
+
+In a five-second macOS sample of the German benchmark, affix removal and word
+lookup accounted for 667 and 573 of 3,449 leaf samples. The cached entry scan
+accounted for 553 and the two trigram scoring paths for 513 combined. These
+are sample counts from one run, not portable estimates.
+
+The ARM64 release binary already uses NEON `cnt` and `addv` for bit counts.
+A useful experiment would screen several cached character sets at once
+before scoring individual roots. Check that the filter never drops a viable
+candidate and measure the full search, including the cost of preparing batches.
+
+## Catalog comparison in Lucene mode
 
 In Lucene mode, ferrolex checks words and finds suggestions faster than Apache Lucene and Hunspell for
 every dictionary of the [catalog](dictionary-fetching.md). In the median, it checks words
@@ -64,7 +107,7 @@ To repeat it, let Lucene write down its results first
 ([Compatibility testing](compatibility-testing.md#running-the-comparison)), then run:
 
 ```sh
-reference/measure.sh target/compatibility/results/catalog
+FERROLEX_LUCENE_ORDER=1 reference/measure.sh target/compatibility/results/catalog
 ```
 
 ## What to expect

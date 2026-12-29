@@ -9,14 +9,15 @@ source "$root/reference/hunspell/common.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-for locale in en_US de_DE de_AT; do
+score() {
+  local locale=$1 dataset=$2 prefix=$3
   awk -F '\t' -v locale="$locale" '$1 == locale { print $2 "\t" $3 }' \
-    "$root/tests/data/misspellings.tsv" > "$work/pairs"
+    "$root/tests/data/$dataset.tsv" > "$work/pairs"
   cut -f1 "$work/pairs" | "$hunspell_check" all \
     "$directory/$locale.aff" "$directory/$locale.dic" > "$work/results"
   test -s "$work/pairs"
   test "$(wc -l < "$work/results")" -eq "$(wc -l < "$work/pairs")"
-  paste "$work/pairs" "$work/results" | awk -F '\t' -v locale="$locale" '
+  paste "$work/pairs" "$work/results" | awk -F '\t' -v locale="$locale" -v prefix="$prefix" '
     {
       for (i = 3; i <= NF; i++) {
         if ($i != $2) continue
@@ -26,5 +27,10 @@ for locale in en_US de_DE de_AT; do
         break
       }
     }
-    END { printf "| Hunspell %s | %d | %d | %d | %d |\n", locale, NR, first, top, found }'
+    END { printf "| %sHunspell %s | %d | %d | %d | %d |\n", prefix, locale, NR, first, top, found }'
+}
+
+for locale in en_US de_DE de_AT; do
+  score "$locale" misspellings ""
+  score "$locale" misspellings-holdout "Holdout "
 done
