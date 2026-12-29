@@ -118,7 +118,6 @@ impl<'d> Suggester<'d> {
     }
 
     /// Continues with other modifications if a `REP` entry leads to a correct word.
-    #[cfg(test)]
     pub(crate) fn proceeding_past_rep(self) -> Self {
         Self {
             proceed_past_rep: true,

@@ -33,6 +33,11 @@ The search tries these in order:
 The order of the result is meaningful: the best suggestion comes first. The number of
 suggestions depends on the dictionary.
 
+Use `dictionary.with_extended_suggestions(true)` on a loaded `HunspellDictionary`
+to keep trying edits after a successful `REP` replacement. For example, swapping
+two letters in `Paradesier` finds `Paradeiser` even after a rule found `Paradesir`.
+The default follows Lucene. Both modes share the same time limit.
+
 ### Time limit
 
 Most searches take a few milliseconds. Some words in some languages take much longer,
@@ -91,6 +96,9 @@ their scores do not estimate overall accuracy for Austrian German.
 | German dictionary | 65 | 49 | 56 | 60 |
 | Austrian German dictionary | 6 | 0 | 0 | 0 |
 | English word list | 65 | 52 | 62 | 64 |
+| Extended English | 65 | 54 | 62 | 64 |
+| Extended German | 65 | 49 | 59 | 63 |
+| Extended Austrian German | 6 | 0 | 5 | 6 |
 
 The dictionaries are `en_US`, `de_DE`, and `de_AT` from the [catalog](dictionary-fetching.md).
 The English word list contains the dictionary entries without their flags and all
