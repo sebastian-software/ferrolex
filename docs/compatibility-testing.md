@@ -1,6 +1,6 @@
 # Compatibility testing
 
-The Hunspell engine is compared with Apache Lucene, from which it is ported, and with the
+With extended suggestions disabled, the Hunspell engine is compared with Apache Lucene, from which it is ported, and with the
 test suite of Hunspell. Normal tests cover Lucene's own test cases, which are part of
 this repository. The complete comparison needs Java and downloads.
 

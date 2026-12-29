@@ -33,16 +33,15 @@ The search tries these in order:
 The order of the result is meaningful: the best suggestion comes first. The number of
 suggestions depends on the dictionary.
 
-Use `dictionary.with_extended_suggestions(true)` on a loaded `HunspellDictionary`
-to keep trying edits after a successful `REP` replacement. For example, swapping
+Rust, the CLI, and Node keep trying edits by default after a successful `REP` replacement. For example, swapping
 two letters in `Paradesier` finds `Paradeiser` even after a rule found `Paradesir`.
 The extended search puts compound-only candidates in a second group. For
 title-case input, that group also includes lowercase candidates, so a change
 of case alone cannot promote a verb over a capitalized compound.
 Within each group it favors a single adjacent swap, a missing or extra doubled
 letter, and dictionary replacements (`REP` or `MAP`) in the input's original case.
-Ties keep discovery order. The default follows Lucene. Both modes share the same
-time limit.
+Ties keep discovery order. In Rust, call `dictionary.with_extended_suggestions(false)`
+for Lucene's original search and order. Both modes share the same time limit.
 
 ### Time limit
 
@@ -98,13 +97,26 @@ their scores do not estimate overall accuracy for Austrian German.
 
 | Source | Misspellings | First | Among the first three | Anywhere |
 | --- | ---: | ---: | ---: | ---: |
-| English dictionary | 65 | 54 | 62 | 64 |
-| German dictionary | 65 | 49 | 56 | 60 |
-| Austrian German dictionary | 6 | 0 | 0 | 0 |
+| ferrolex en_US | 65 | 59 | 63 | 64 |
+| Hunspell en_US | 65 | 56 | 62 | 64 |
+| Lucene mode en_US | 65 | 54 | 62 | 64 |
+| ferrolex de_DE | 65 | 56 | 62 | 63 |
+| Hunspell de_DE | 65 | 55 | 61 | 62 |
+| Lucene mode de_DE | 65 | 49 | 56 | 60 |
+| ferrolex de_AT | 6 | 6 | 6 | 6 |
+| Hunspell de_AT | 6 | 6 | 6 | 6 |
+| Lucene mode de_AT | 6 | 0 | 0 | 0 |
 | English word list | 65 | 52 | 62 | 64 |
-| Extended English | 65 | 59 | 63 | 64 |
-| Extended German | 65 | 56 | 62 | 63 |
-| Extended Austrian German | 6 | 6 | 6 | 6 |
+
+On these 136 cases, ferrolex put the intended correction first 121 times,
+native Hunspell 117 times, and ferrolex in Lucene mode 103 times. We used these
+cases to tune the ranking. The scores describe this sample only. Both ferrolex
+modes ran without a deadline. Native Hunspell used its own search limits.
+
+Only ferrolex put the intended correction first for `adress`, `aparent`, `finaly`,
+`runing`, `Rückrad`, and `Terasse` in the head-to-head comparison with Hunspell.
+Hunspell put `cemetery` first for `cemetary` where ferrolex preferred `cometary`.
+For `E-Mial`, Hunspell found `E-Mail` first and ferrolex only suggested `Mesial`.
 
 The dictionaries are `en_US`, `de_DE`, and `de_AT` from the [catalog](dictionary-fetching.md).
 The English word list contains the dictionary entries without their flags and all
@@ -113,7 +125,7 @@ even when two different mistakes have the same correction. The test checks that
 the dictionary rejects each typo and accepts each word in the intended correction.
 
 The misspellings are in `tests/data/misspellings.tsv`. New ones have to be your own; do not
-copy them from other collections. The test fails if the table above is wrong, and prints
+copy them from other collections. The Rust test checks the ferrolex and word list rows and prints
 the correct rows and every misspelling whose intended word is not first:
 
 ```sh
@@ -123,4 +135,9 @@ FERROLEX_DICTIONARIES="$PWD/target/dictionaries" \
 ```
 
 CI runs it together with the [comparison with Lucene](compatibility-testing.md), which
-checks that Hunspell dictionaries give the same suggestions as in Lucene.
+verifies the original suggestion order with extended ranking disabled.
+
+To measure the native Hunspell rows on the same files, run
+`reference/hunspell/quality.sh target/dictionaries`. This builds Hunspell at
+[5c3bd546](https://github.com/hunspell/hunspell/commit/5c3bd54650936e0546b843f0d99be7fe8033a3a8)
+with a C++17 compiler and scores the full suggestion lists against the intended words.

@@ -291,6 +291,7 @@ fn compare_dictionary(set: &str, files: &Path, results: &Path) -> Vec<Report> {
     let Ok(dictionary) = import_with_options(&affix, &words, options) else {
         return vec![status];
     };
+    let dictionary = dictionary.with_extended_suggestions(false);
     let mut reports = vec![status];
     for (kind, compare) in COMPARISONS {
         let mut report = Report::new(set, &name, kind);

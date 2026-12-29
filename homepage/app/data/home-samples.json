@@ -24,7 +24,7 @@
         {
           "complete": true,
           "correct": false,
-          "suggestions": ["spieling", "spelling", "spewing"],
+          "suggestions": ["spelling", "spieling", "spewing"],
           "word": "speling"
         },
         { "correct": true, "word": "in" },
@@ -38,7 +38,7 @@
         {
           "complete": true,
           "correct": false,
-          "suggestions": ["Zeitung", "Zeitig", "Zeitlang"],
+          "suggestions": ["Zeitung", "Zeitlang", "Zeitig"],
           "word": "Zeitng"
         },
         { "correct": true, "word": "liegt" },

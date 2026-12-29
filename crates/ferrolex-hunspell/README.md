@@ -5,8 +5,9 @@ Spell checking with Hunspell dictionaries in Rust. This crate is part of
 
 It loads an affix file (`.aff`) and a dictionary file (`.dic`), checks words, suggests
 corrections, and explains its decisions. The engine is a port of the Hunspell
-implementation in [Apache Lucene](https://lucene.apache.org/) 10.6.1 and gives the same
-results.
+implementation in [Apache Lucene](https://lucene.apache.org/) 10.6.1.
+It extends the suggestion search by default. Use
+`dictionary.with_extended_suggestions(false)` for Lucene's suggestion order.
 
 ```rust
 let dictionary = ferrolex_hunspell::import(

@@ -129,7 +129,9 @@ Other Hunspell dictionaries work as well, for example those that come with your 
 ## Compatibility
 
 Every change to the engine is compared with Lucene. For the dictionaries of the catalog,
-ferrolex accepts and rejects the same words and returns the same suggestions.
+ferrolex accepts and rejects the same words. By default it searches further and
+[ranks corrections](docs/suggestions.md#quality) differently. In Rust, use
+`dictionary.with_extended_suggestions(false)` for Lucene's suggestions.
 
 Compared with Hunspell itself, ferrolex judged at least 99% of the words in our samples the
 same in all languages except Hungarian (97%). It passes 169 of the 184 test dictionaries

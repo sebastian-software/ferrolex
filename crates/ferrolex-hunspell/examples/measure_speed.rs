@@ -27,7 +27,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let words = fs::read(files.join(format!("{name}.dic")))?;
         // Lucene's program tolerates nothing either, except where this is needed.
         let dictionary = import_with_options(&affix, &words, ImportOptions::default())
-            .or_else(|_| import_with_options(&affix, &words, ImportOptions::tolerant()))?;
+            .or_else(|_| import_with_options(&affix, &words, ImportOptions::tolerant()))?
+            .with_extended_suggestions(false);
         println!("{name} load: {:.1} ms", start.elapsed().as_secs_f64() * 1e3);
 
         let expected = directory.join("expected").join(&name);

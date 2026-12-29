@@ -2,12 +2,13 @@
 
 ## Compared with Lucene and Hunspell
 
-ferrolex checks words and finds suggestions faster than Apache Lucene and Hunspell for
+In Lucene mode, ferrolex checks words and finds suggestions faster than Apache Lucene and Hunspell for
 every dictionary of the [catalog](dictionary-fetching.md). In the median, it checks words
 3.5 times as fast as Lucene and 2.9 times as fast as Hunspell, and it finds suggestions 4.2
 and 7.7 times as fast. It also loads every dictionary faster than Lucene. Hunspell loads
 most of them faster than ferrolex.
 
+These timings exclude the additional search and ranking used by default.
 Each cell shows ferrolex / Lucene / Hunspell. Lower is better.
 
 | Dictionary | Check a word (µs) | Suggest (ms) | Load (ms) |

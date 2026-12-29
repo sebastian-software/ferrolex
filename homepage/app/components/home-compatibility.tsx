@@ -72,9 +72,9 @@ function Method() {
     <div className="flx-method">
       <h4>Against Lucene</h4>
       <p>
-        Both engines get the same dictionary and the same words. They have to agree on every verdict
-        and return the same suggestions in the same order. One difference fails the test. This runs
-        for every change to the engine, and for all dictionaries before a release.
+        We turn off extended ranking for this test. Both engines must agree on every verdict and
+        return the same suggestions in the same order. One difference fails the test. This runs for
+        every change to the engine, and for all dictionaries before a release.
       </p>
       <h4>Against Hunspell</h4>
       <p>
@@ -179,8 +179,8 @@ export function Compatibility() {
           <p>
             The engine of Ferrolex is a Rust port of the one in{" "}
             <a href="https://lucene.apache.org/">Apache Lucene</a>, which has read Hunspell
-            dictionaries for many years. For the same dictionary, both give the same answers and the
-            same suggestions. We test this with every change.
+            dictionaries for many years. We test spelling against Lucene with every change. By
+            default, Ferrolex searches further and ranks suggestions differently.
           </p>
           <p>
             Lucene and Hunspell are not identical, so we measure that difference, too. For{" "}
