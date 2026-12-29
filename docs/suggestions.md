@@ -591,6 +591,49 @@ To reproduce the wider evaluation, set `FERROLEX_WIDE_EXPORT=1` alongside
 Run the same trainer and replay commands above. Training still uses only
 the first 10 candidates in each list, so the model files stay unchanged.
 
+### Ranking with neighboring words
+
+If your application has counts of adjacent word pairs, pass the previous
+and next token to `suggest_ranked_with_context`. Use `None` at sentence
+boundaries. For example, a high count for "train station" can favor
+"train" over "rain" before "station".
+
+```rust
+# use ferrolex::{LearnedRanker, Suggester};
+# fn example(suggester: &Suggester<'_>, model: &LearnedRanker) {
+let suggestions = suggester.suggest_ranked_with_context(
+    "traiin", model, |_| 1, Some("the"), Some("station"),
+    |a, b| match (a, b) {
+        ("train", "station") => 32,
+        _ => 0,
+    },
+);
+# }
+```
+
+For an existing unranked list, use `LearnedRanker::rerank_with_context`.
+Both methods add 0.75 × log₂(1 + count) for each side before truncation.
+The callbacks receive lowercase keys with straight apostrophes. Missing
+pairs contribute zero. Use counts from a comparable corpus or document.
+The weight depends on count scale. Ferrolex ships no pair table and does
+not collect text. Existing single-word calls keep their original scores.
+
+On 1,169 MERLIN errors, the Python evaluation improved first choices from
+787 to 812 and top-three hits from 930 to 942. We chose the weight on
+this sample, so these are development results. The spelling model uses
+five folds grouped by target. For each typo and correction, we take the
+first annotated occurrence in sorted archive order and count adjacent
+alphabetic tokens in the original text of all other German documents.
+The TOEFL-Spell list lacks the surrounding text for an equivalent test.
+
+Run this after exporting the wider observed lists and training examples
+above with the same MERLIN archive used by `observed-errors.py`.
+
+```sh
+python3 scripts/evaluate_context.py target/merlin.zip \
+  target/observed.tsv.candidates target/augmented.candidates
+```
+
 ### Using the learned model in Rust
 
 Load a model once and supply a lookup into the matching language frequency

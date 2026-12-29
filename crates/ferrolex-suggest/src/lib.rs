@@ -113,12 +113,34 @@ impl<'dictionary> Suggester<'dictionary> {
         model: &LearnedRanker,
         frequency: impl Fn(&str) -> u64,
     ) -> Suggestions {
+        self.suggest_ranked_with_context(word, model, frequency, None, None, |_, _| 0)
+    }
+
+    /// Like [`Self::suggest_ranked`], with immediate neighbors and ordered pair
+    /// counts as described in [`LearnedRanker::rerank_with_context`].
+    #[must_use]
+    pub fn suggest_ranked_with_context(
+        &self,
+        word: &str,
+        model: &LearnedRanker,
+        frequency: impl Fn(&str) -> u64,
+        previous: Option<&str>,
+        next: Option<&str>,
+        pair_count: impl Fn(&str, &str) -> u32,
+    ) -> Suggestions {
         let mut search = *self;
         if matches!(self.options.max_results, Some(n) if n > 0 && n < model.shortlist_len()) {
             search.options.max_results = Some(model.shortlist_len());
         }
         let mut result = search.suggest(word);
-        model.rerank(word, &mut result.words, frequency);
+        model.rerank_with_context(
+            word,
+            &mut result.words,
+            frequency,
+            previous,
+            next,
+            pair_count,
+        );
         if let Some(limit) = self.options.max_results {
             result.words.truncate(limit);
         }
@@ -214,6 +236,29 @@ mod tests {
         let result = suggester.suggest_ranked("cot", &model, |w| if w == "cut" { 50 } else { 1 });
         assert_eq!(result.words, ["cut"]);
         assert_eq!(result.completeness, Completeness::TimeLimitReached);
+    }
+
+    #[test]
+    fn context_breaks_ties_before_truncation() {
+        let model = super::LearnedRanker::from_tsv(
+            "ferrolex-errors-v2\ten\n0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0",
+        )
+        .expect("model");
+        let source = Hunspell(&["cat", "cut"]);
+        let suggester = Suggester::new(&source, at_most(1));
+        assert_eq!(
+            suggester.suggest_ranked("cot", &model, |_| 1).words,
+            ["cat"]
+        );
+        let result = suggester.suggest_ranked_with_context(
+            "cot",
+            &model,
+            |_| 1,
+            Some("please"),
+            Some("here"),
+            |a, b| u32::from(matches!((a, b), ("please", "cut") | ("cut", "here"))),
+        );
+        assert_eq!(result.words, ["cut"]);
     }
 
     #[test]
