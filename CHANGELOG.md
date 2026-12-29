@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.7.0](https://github.com/sebastian-software/ferrolex/compare/ferrolex-v0.6.0...ferrolex-v0.7.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **dictionaries:** aff_url() and dic_url() return Option<String> because ferrolex-words publishes ZIPs only. German and French now use de_DE and fr_FR as file stems.
+
+### Features
+
+* **dictionaries:** add Baltic and South Slavic EU dictionaries ([#379](https://github.com/sebastian-software/ferrolex/issues/379)) ([767ca49](https://github.com/sebastian-software/ferrolex/commit/767ca49867c1cc74c55d46a8f0ada844ec926838))
+* **dictionaries:** add Danish and support verified dictionary updates ([#362](https://github.com/sebastian-software/ferrolex/issues/362)) ([90e5cab](https://github.com/sebastian-software/ferrolex/commit/90e5cabefcf269f154dd1c0932ddebe3b9f72519))
+* **dictionaries:** update the catalog to ferrolex-words v0.4.0 ([#389](https://github.com/sebastian-software/ferrolex/issues/389)) ([db5da87](https://github.com/sebastian-software/ferrolex/commit/db5da8763b25881f7a83a5c0913614d58db8d9fd))
+* **dictionaries:** use ferrolex-words for eleven locales ([#364](https://github.com/sebastian-software/ferrolex/issues/364)) ([af5c14e](https://github.com/sebastian-software/ferrolex/commit/af5c14e7e95d350d1a3390738d3aef542d33b14d))
+* **dictionaries:** use ferrolex-words v0.2.0 and add five locales ([#377](https://github.com/sebastian-software/ferrolex/issues/377)) ([df5bc0b](https://github.com/sebastian-software/ferrolex/commit/df5bc0b7e58d2dd43c29db88d7ffd4f6cb2ccbc9))
+* **dictionaries:** use ferrolex-words v0.3.0 across all 39 locales ([#382](https://github.com/sebastian-software/ferrolex/issues/382)) ([85be49a](https://github.com/sebastian-software/ferrolex/commit/85be49a17ab9bb5b16d07f86ae74abd86be8a4b2))
+* **hunspell:** enable extended ranking by default and compare native suggestions ([#370](https://github.com/sebastian-software/ferrolex/issues/370)) ([8a6e483](https://github.com/sebastian-software/ferrolex/commit/8a6e4838a14a2bef8f86cc21e4810528ff2a8f63)), closes [#359](https://github.com/sebastian-software/ferrolex/issues/359)
+* **hunspell:** favor adjacent swaps and doubled-letter corrections ([#369](https://github.com/sebastian-software/ferrolex/issues/369)) ([7aad03a](https://github.com/sebastian-software/ferrolex/commit/7aad03ab03e14b8f7c66d845c0b770c5ab391125))
+* **hunspell:** opt into searching beyond REP matches ([#366](https://github.com/sebastian-software/ferrolex/issues/366)) ([7ad50e7](https://github.com/sebastian-software/ferrolex/commit/7ad50e7d3a0de10dfbe6a0311d3589e8690b296c)), closes [#359](https://github.com/sebastian-software/ferrolex/issues/359)
+* **hunspell:** rank compound-only suggestions after standalone words ([#368](https://github.com/sebastian-software/ferrolex/issues/368)) ([8cbdc64](https://github.com/sebastian-software/ferrolex/commit/8cbdc6422927381d70afeb6fc08b61f06c888302)), closes [#359](https://github.com/sebastian-software/ferrolex/issues/359)
+* **suggestions:** enable expanded search and learned ranking for dictionary bundles ([#388](https://github.com/sebastian-software/ferrolex/issues/388)) ([ad0237f](https://github.com/sebastian-software/ferrolex/commit/ad0237f82a73b74740edba2dd1d0a113fae8afb4))
+* **suggest:** rerank spelling suggestions with learned error weights in Rust ([#387](https://github.com/sebastian-software/ferrolex/issues/387)) ([4aba57a](https://github.com/sebastian-software/ferrolex/commit/4aba57ae0b146ad0172b4ff542993c4710feb969))
+
+
+### Bug Fixes
+
+* handle surrogate flags in Lucene compression reports ([#361](https://github.com/sebastian-software/ferrolex/issues/361)) ([eb56a26](https://github.com/sebastian-software/ferrolex/commit/eb56a26507ffc71ec063ef6902cf54162749d31c))
+* **hunspell:** prefer nearby compounds over distant suggestions ([#373](https://github.com/sebastian-software/ferrolex/issues/373)) ([6fadfb6](https://github.com/sebastian-software/ferrolex/commit/6fadfb6a171264d61342e114e825e75d69d3ecf7))
+
+
+### Performance Improvements
+
+* **hunspell:** batch trigram bounds for short queries ([#372](https://github.com/sebastian-software/ferrolex/issues/372)) ([5b209bf](https://github.com/sebastian-software/ferrolex/commit/5b209bf7796e7648671207f14ba68721cd3934d9))
+* **hunspell:** prune impossible Finnish and Dutch suggestion candidates ([#386](https://github.com/sebastian-software/ferrolex/issues/386)) ([188a2a3](https://github.com/sebastian-software/ferrolex/commit/188a2a34e5a86dc77b5be420b43b6df7bc7a5c15))
+
 ## [0.6.0](https://github.com/sebastian-software/ferrolex/compare/ferrolex-v0.5.0...ferrolex-v0.6.0) (2026-12-27)
 
 
