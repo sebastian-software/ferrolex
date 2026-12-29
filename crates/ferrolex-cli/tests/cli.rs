@@ -881,3 +881,19 @@ fn refresh_checksum(bytes: &mut [u8]) {
     });
     bytes[16..24].copy_from_slice(&checksum.to_le_bytes());
 }
+
+#[test]
+fn ranking_files_beside_a_dictionary_enable_expansion() {
+    let project = Project::new(&[
+        ("en_US.aff", "SET UTF-8\n"),
+        ("en_US.dic", "2\ncat\ncut\n"),
+        ("en.freq.tsv", "# ferrolex-frequency-v1 en\ncut\t100\n"),
+        (
+            "en.errors.tsv",
+            "ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0",
+        ),
+    ]);
+    project
+        .run("suggest --hunspell en_US.aff cet")
+        .assert(0, "suggestion: cut\nsuggestion: cat\n");
+}

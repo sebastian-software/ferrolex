@@ -265,17 +265,21 @@ fn load_hunspell(
         fs::read(path)
             .map_err(|error| node_error(format!("could not read {}: {error}", path.display())))
     };
-    import_with_options(&read(aff_path)?, &read(dic_path)?, options).map_err(|error| {
-        let path = match error.file() {
-            SourceFile::Dictionary => dic_path,
-            _ => aff_path,
-        }
-        .display();
-        node_error(match error.line() {
-            Some(line) => format!("{path}:{line}: {}", error.message()),
-            None => format!("{path}: {}", error.message()),
+    let aff = read(aff_path)?;
+    let dic = read(dic_path)?;
+    import_with_options(&aff, &dic, options)
+        .map(|dictionary| dictionary.with_bundle(aff_path, &aff, &dic))
+        .map_err(|error| {
+            let path = match error.file() {
+                SourceFile::Dictionary => dic_path,
+                _ => aff_path,
+            }
+            .display();
+            node_error(match error.line() {
+                Some(line) => format!("{path}:{line}: {}", error.message()),
+                None => format!("{path}: {}", error.message()),
+            })
         })
-    })
 }
 
 fn node_error(error: impl std::fmt::Display) -> Error {
@@ -384,6 +388,30 @@ mod tests {
         suggest(None, Some(0.5)).unwrap();
         suggest(None, Some(-1.0)).expect_err("a limit is not negative");
         suggest(None, Some(f64::NAN)).expect_err("a limit is a number");
+    }
+
+    #[test]
+    fn ranking_data_is_discovered_next_to_the_affix_file() {
+        let files = Files::new("SET UTF-8\n", "2\ncat\ncut\n");
+        let path = |name| files.directory.join(name).to_string_lossy().into_owned();
+        fs::rename(path("test.aff"), path("en_US.aff")).unwrap();
+        fs::rename(path("test.dic"), path("en_US.dic")).unwrap();
+        fs::write(
+            path("en.freq.tsv"),
+            "# ferrolex-frequency-v1 en\ncut\t100\n",
+        )
+        .unwrap();
+        fs::write(
+            path("en.errors.tsv"),
+            "ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0",
+        )
+        .unwrap();
+        let checker =
+            SpellChecker::from_hunspell(path("en_US.aff"), path("en_US.dic"), None).unwrap();
+        assert_eq!(
+            checker.suggest("cet".to_owned(), None).unwrap().suggestions,
+            ["cut", "cat"]
+        );
     }
 
     #[test]

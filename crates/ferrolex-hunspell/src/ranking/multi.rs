@@ -1,6 +1,6 @@
 //! A length-banded fallback for general combinations of edits.
+use super::engine::HunspellDictionary;
 use super::{Counts, distance, search::Index};
-use ferrolex_hunspell::HunspellDictionary;
 
 const MAX_LEN: usize = 24;
 const RADIUS: usize = 3;
@@ -33,7 +33,7 @@ fn inventory(chars: impl Iterator<Item = char>) -> u128 {
 }
 
 impl<'a> Multi<'a> {
-    pub(super) fn new(index: &'a Index<'_>, counts: &'a Counts) -> Self {
+    pub(super) fn new(index: &Index<'a>, counts: &'a Counts) -> Self {
         let mut lengths: Vec<Vec<Entry<'a>>> = (0..=MAX_LEN + RADIUS).map(|_| Vec::new()).collect();
         let mut root_counts = vec![0; lengths.len()];
         for (text, corpus) in index
@@ -126,7 +126,7 @@ mod tests {
         let aff = "SET UTF-8\nNOSUGGEST !\nSFX S Y 1\nSFX S 0 s .\n";
         let dic = "3\nplanet/S\nplaner/!\nplanned\n";
         let dictionary =
-            ferrolex_hunspell::import(aff.as_bytes(), dic.as_bytes()).expect("fixture");
+            super::super::engine::import(aff.as_bytes(), dic.as_bytes()).expect("fixture");
         let index = Index::new(aff, dic).expect("fixture");
         let counts = Counts::from([
             ("planer".into(), 10),

@@ -152,6 +152,44 @@ pub struct InstalledDictionary {
 }
 
 impl InstalledDictionary {
+    /// Stores ranking data from the same verified release archive as this dictionary.
+    /// The caller verifies the archive digest before extracting its entries.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for conflicting files unless replacement is enabled,
+    /// or if a file cannot be written.
+    pub fn store_ranking(
+        &self,
+        frequencies: &[u8],
+        weights: &[u8],
+        notice: &[u8],
+        replace: bool,
+    ) -> Result<(), CacheError> {
+        let code = match self.aff_path.file_stem().and_then(|s| s.to_str()) {
+            Some("de_DE" | "de_AT") => "de",
+            Some("en_US") => "en",
+            _ => return Ok(()),
+        };
+        for (name, data) in [
+            ("RANKING.md".to_string(), notice),
+            (format!("{code}.freq.tsv"), frequencies),
+            (format!("{code}.errors.tsv"), weights),
+        ] {
+            let path = self.aff_path.with_file_name(name);
+            let digest = hex_sha256(data);
+            match is_cached(&path, &digest) {
+                Ok(true) => {}
+                Ok(false) => write_new(&path, data, &digest)?,
+                Err(CacheError::Conflict { .. }) if replace => {
+                    crate::cache_file::replace(&path, data)?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
     /// Returns the path of the affix file.
     #[must_use]
     pub fn aff_path(&self) -> &Path {

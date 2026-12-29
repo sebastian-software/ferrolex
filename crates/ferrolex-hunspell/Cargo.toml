@@ -18,10 +18,11 @@ all-features = true
 
 [dependencies]
 ferrolex-core.workspace = true
+ferrolex-suggest.workspace = true
 rustc-hash.workspace = true
+self_cell.workspace = true
 
 [dev-dependencies]
-ferrolex-suggest.workspace = true
 criterion.workspace = true
 proptest.workspace = true
 

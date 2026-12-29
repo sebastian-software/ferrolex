@@ -1,7 +1,7 @@
 //! Candidate expansion for the three UTF-8 benchmark dictionaries only.
 //! Their flags occupy one character. Never treat corpus tokens as dictionary entries.
+use super::engine::{AcceptedPiece, Explanation, HunspellDictionary};
 use super::{Result, distance};
-use ferrolex_hunspell::{AcceptedPiece, Explanation, HunspellDictionary};
 use std::collections::HashSet;
 
 const PREFIX: usize = 7;
@@ -249,7 +249,7 @@ mod tests {
         let aff = "SET UTF-8\nCOMPOUNDFLAG C\nNOSUGGEST !\nSFX S Y 1\nSFX S 0 s .\n";
         let dic = "4\nplant/S\nsun/C\nflower/C\nplanet/S!\n";
         let dictionary =
-            ferrolex_hunspell::import(aff.as_bytes(), dic.as_bytes()).expect("fixture");
+            super::super::engine::import(aff.as_bytes(), dic.as_bytes()).expect("fixture");
         let index = Index::new(aff, dic).expect("fixture");
         for (typo, target) in [("plnst", "plants"), ("suflowre", "sunflower")] {
             let mut words = Vec::new();

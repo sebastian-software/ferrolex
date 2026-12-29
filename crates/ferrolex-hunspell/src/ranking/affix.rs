@@ -1,7 +1,7 @@
 //! Single-affix expansion for the UTF-8 benchmark dictionaries. The index
 //! proposes spellings. Hunspell itself checks the conditions and derivation.
+use super::engine::{AcceptedPiece, Explanation, HunspellDictionary};
 use super::{Result, distance};
-use ferrolex_hunspell::{AcceptedPiece, Explanation, HunspellDictionary};
 use std::collections::{HashMap, HashSet};
 
 const MAX_INPUT: usize = 24;
@@ -93,6 +93,8 @@ impl<'a> Affixes<'a> {
             }
         }
         u32::try_from(dic.len())?;
+        // Bound the cross product of flags and rules for custom dictionaries.
+        let mut remaining = 8_000_000_usize;
         for entry in dic
             .lines()
             .skip(1)
@@ -113,6 +115,9 @@ impl<'a> Affixes<'a> {
                 let Some(ids) = groups.get(&flag) else {
                     continue;
                 };
+                remaining = remaining
+                    .checked_sub(ids.len())
+                    .ok_or("too many affix expansions")?;
                 for &rule in ids {
                     let Some((left, right)) = result.rules[usize::from(rule)].apply(stem) else {
                         continue;
@@ -188,7 +193,7 @@ mod tests {
         let aff = "SET UTF-8\nNOSUGGEST !\nSFX S Y 2\nSFX S y ies [^aeiou]y\nSFX S 0 s [^y]\nPFX R Y 1\nPFX R 0 re .\n";
         let dic = "6\nstory/S\nplay/S\nbad/S!\nlock/R\nTür/S\nblock/R!\n";
         let dictionary =
-            ferrolex_hunspell::import(aff.as_bytes(), dic.as_bytes()).expect("fixture");
+            super::super::engine::import(aff.as_bytes(), dic.as_bytes()).expect("fixture");
         let index = Affixes::new(aff, dic).expect("fixture");
         for (typo, expected) in [
             ("stareis", "stories"),

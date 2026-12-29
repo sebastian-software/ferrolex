@@ -37,6 +37,13 @@ up from 103, with no first-place losses on this sample. Recognition stays unchan
 CI selects `with_extended_suggestions(false)` to check parity with Lucene and
 measures both modes on the same [misspellings](../suggestions.md#quality).
 
+For supported bundles, a separate ranking module adds dictionary-validated
+candidates and applies the bundled language model after the Lucene search.
+This is the default in the CLI and Node when both tables are present.
+Rust byte imports need the tables or a bundle path from the caller.
+Disabling extended suggestions skips both stages. Recognition, explanations
+and stems do not use the tables.
+
 Words enter and leave the engine as UTF-8, while Lucene uses UTF-16. Inside, the
 engine counts Unicode scalar values, because Lucene's algorithms jump between
 character positions. Both give the same result for all characters Lucene
