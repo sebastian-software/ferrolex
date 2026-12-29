@@ -443,11 +443,16 @@ impl<'d> Stemmer<'d> {
             let stem = &word[length..];
             let stem_hash = WordHash::of(stem);
             let lookup = LastLookup::default();
+            let mut impossible_strip = None;
             for &prefix in group.affixes {
                 if Some(prefix) == affixes.outer_prefix {
                     continue;
                 }
-                let strip = dictionary.strip(dictionary.affix(prefix));
+                let rule = dictionary.affix(prefix);
+                if impossible_strip == Some(rule.strip) {
+                    continue;
+                }
+                let strip = dictionary.strip(rule);
                 let hash = WordHash::of(strip).followed_by_word(stem_hash, stem.len());
                 let stripped = StrippedWord {
                     word: Joined::with_hash(strip, stem, hash),
@@ -455,12 +460,60 @@ impl<'d> Stemmer<'d> {
                     kind: AffixKind::Prefix,
                     lookup: &lookup,
                 };
+                // Many Finnish prefix flags restore the same text. Rule compatibility
+                // cannot matter if neither that text nor a suffix removal yields a root.
+                if search.known_only
+                    && group.affixes.len() >= 8
+                    && !dictionary.directives.complex_prefixes
+                    && stripped.forms(dictionary).is_none()
+                    && !self.possible_suffix_root(stripped.word)?
+                {
+                    impossible_strip = Some(rule.strip);
+                    continue;
+                }
                 if self.accepts_affix(prefix, AffixKind::Prefix, stem, affixes, search.context)? {
                     self.apply_affix(&stripped, search, affixes, processor)?;
                 }
             }
         }
         ControlFlow::Continue(())
+    }
+
+    /// Conservative check before repeating the same suffix traversal for another flag.
+    fn possible_suffix_root(self, joined: Joined<'_>) -> ControlFlow<SearchEnd, bool> {
+        let dictionary = self.dictionary;
+        let mut hash = joined.hash();
+        let text = joined.to_word();
+        let trie = &dictionary.suffixes;
+        let mut node = AffixNode::ROOT;
+        for length in (0..=text.len()).rev() {
+            if length < text.len() {
+                let Some(next) = trie.next(node, text[length]) else {
+                    break;
+                };
+                node = next;
+                hash = hash.without_last(text[length]);
+            }
+            if let Some(group) = trie.group(node) {
+                self.spend(group.strips.len())?;
+                if group.has_second_stage
+                    || group.strips.iter().any(|&strip| {
+                        let tail = dictionary.strip_text(strip);
+                        dictionary
+                            .words
+                            .lookup(Joined::with_hash(
+                                &text[..length],
+                                tail,
+                                hash.followed_by(tail),
+                            ))
+                            .is_some()
+                    })
+                {
+                    return ControlFlow::Continue(true);
+                }
+            }
+        }
+        ControlFlow::Continue(false)
     }
 
     fn remove_suffix(

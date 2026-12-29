@@ -15,7 +15,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
     for &source in CATALOG {
         let locale = source.locale();
-        let dir = Path::new("target/catalog-quality");
+        if args.len() > 3 && !args[3..].iter().any(|arg| arg == locale) {
+            continue;
+        }
+        let dir = Path::new(&args[1]);
         let installed = DictionaryCache::new(&args[1])
             .find(source)?
             .ok_or("missing catalog files")?;
@@ -48,6 +51,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut any = [0; 2];
         for (&(typo, target), line) in pairs.iter().zip(native.lines()) {
             let result = suggester.suggest(typo);
+            if result.completeness == ferrolex::Completeness::TimeLimitReached {
+                eprintln!("{locale} timeout: {typo}");
+            }
             timeouts +=
                 usize::from(result.completeness == ferrolex::Completeness::TimeLimitReached);
             let places = [

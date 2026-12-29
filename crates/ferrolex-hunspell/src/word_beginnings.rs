@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::convert::Infallible;
+use std::ops::Bound::{Included, Unbounded};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -30,8 +31,8 @@ pub(crate) struct WordBeginnings {
     /// The same for the suffixes that can follow another one.
     outer_suffixes: HashFilter,
     max_suffix_length: usize,
-    /// The first characters of the entries that `COMPOUNDRULE` combines with others.
-    compound_starts: BTreeSet<char>,
+    /// The first five characters of the entries that `COMPOUNDRULE` combines with others.
+    compound_starts: BTreeSet<Vec<char>>,
 }
 
 impl WordBeginnings {
@@ -42,9 +43,7 @@ impl WordBeginnings {
         let directives = &dictionary.directives;
         if directives.complex_prefixes
             || (directives.have_compound_flags()
-                && (directives.map_table.is_empty()
-                    || directives.simplified_triple
-                    || !directives.check_compound_patterns.is_empty()))
+                && (directives.map_table.is_empty() || directives.simplified_triple))
         {
             return None;
         }
@@ -86,9 +85,24 @@ impl WordBeginnings {
         text: &[char],
         time_limit: Option<&TimeLimit>,
     ) -> Checked<bool> {
+        // A replacement may change both sides of a compound boundary.
+        // Fall back to the full check only when its first character occurs.
         if text
-            .first()
-            .is_some_and(|c| self.compound_starts.contains(c))
+            .iter()
+            .any(|c| dictionary.compound_replacement_starts.contains(c))
+        {
+            return Ok(true);
+        }
+        // A short entry may already end within the text, or the text
+        // may still be a prefix of a longer entry.
+        let prefix = &text[..text.len().min(5)];
+        if (!self.compound_starts.is_empty()
+            && ((1..prefix.len()).any(|n| self.compound_starts.contains(&prefix[..n]))
+                || self
+                    .compound_starts
+                    .range::<[char], _>((Included(prefix), Unbounded))
+                    .next()
+                    .is_some_and(|entry| entry.starts_with(prefix))))
             || self.might_be_stem(text, time_limit)?
         {
             return Ok(true);
@@ -163,8 +177,8 @@ impl WordBeginnings {
     }
 }
 
-/// The first characters of the entries with a flag that a compound rule uses.
-fn compound_starts(dictionary: &Dictionary) -> BTreeSet<char> {
+/// The first five characters of the entries with a flag that a compound rule uses.
+fn compound_starts(dictionary: &Dictionary) -> BTreeSet<Vec<char>> {
     let mut starts = BTreeSet::new();
     let Some(rules) = &dictionary.directives.compound_rules else {
         return starts;
@@ -186,7 +200,7 @@ fn compound_starts(dictionary: &Dictionary) -> BTreeSet<char> {
                 .iter()
                 .any(|form| forms_compounds(form.flag_set))
             {
-                starts.insert(entry.root[0]);
+                starts.insert(entry.root[..entry.root.len().min(5)].to_vec());
             }
             Ok::<_, Infallible>(())
         });
@@ -310,9 +324,24 @@ mod tests {
     }
 
     #[test]
+    fn repeated_prefixes_keep_distinct_strips_and_suffix_roots() {
+        use std::fmt::Write;
+        let mut affix = String::from("SFX S Y 1\nSFX S 0 s .\n");
+        for flag in 'A'..='G' {
+            writeln!(affix, "PFX {flag} Y 1\nPFX {flag} z re z").unwrap();
+        }
+        affix.push_str("PFX H Y 1\nPFX H b re b\n");
+        let (dictionary, _) = beginnings(&affix, "book/HS\n");
+        for word in ["reook", "reooks"] {
+            let text: Vec<char> = word.chars().collect();
+            assert!(Hunspell::new(&dictionary).check_word(&text).unwrap());
+        }
+    }
+
+    #[test]
     fn knows_the_compounds_of_rules() {
         let affix = "COMPOUNDMIN 1\nCOMPOUNDRULE 1\nCOMPOUNDRULE D*T\n";
-        let (dictionary, beginnings) = beginnings(affix, "1/D\n2/D\nth/T\nfoo/X\n");
+        let (dictionary, beginnings) = beginnings(affix, "1/D\n2/D\nabcdef/D\nth/T\nfoo/X\n");
         let beginnings = beginnings.unwrap();
         let might_start_with = |text: &str| {
             let text: Vec<char> = text.chars().collect();
@@ -321,6 +350,9 @@ mod tests {
                 .unwrap()
         };
         assert!(might_start_with("211t"));
+        assert!(might_start_with("abc"));
+        assert!(might_start_with("abcdefth"));
+        assert!(!might_start_with("ax"));
         assert!(might_start_with("fo"));
         assert!(!might_start_with("fth"));
     }
@@ -344,13 +376,22 @@ mod tests {
 
     #[test]
     fn skips_compound_filter_without_map_or_with_boundary_changes() {
-        for change in [
-            "SIMPLIFIEDTRIPLE",
-            "CHECKCOMPOUNDPATTERN 1\nCHECKCOMPOUNDPATTERN a b c",
-        ] {
-            let affix = format!("MAP 1\nMAP ab\nCOMPOUNDFLAG C\n{change}\n");
-            assert!(beginnings(&affix, "ab/C\n").1.is_none());
-        }
+        let affix = "MAP 1\nMAP ab\nCOMPOUNDFLAG C\nSIMPLIFIEDTRIPLE\n";
+        assert!(beginnings(affix, "ab/C\n").1.is_none());
+        let affix =
+            "MAP 1\nMAP ab\nCOMPOUNDFLAG C\nCHECKCOMPOUNDPATTERN 1\nCHECKCOMPOUNDPATTERN a b c\n";
+        let (dictionary, filter) = beginnings(affix, "ab/C\n");
+        let filter = filter.unwrap();
+        assert!(
+            filter
+                .might_start_with(&dictionary, &['c', 'z'], None)
+                .unwrap()
+        );
+        assert!(
+            !filter
+                .might_start_with(&dictionary, &['z', 'z'], None)
+                .unwrap()
+        );
         assert!(beginnings("COMPOUNDFLAG C\n", "ab/C\n").1.is_none());
     }
 }
