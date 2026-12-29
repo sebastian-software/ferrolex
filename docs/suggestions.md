@@ -227,8 +227,8 @@ The earlier independent sample and the blind sample are reserved for evaluation.
 
 ### Two-edit search and language-specific costs
 
-The same example prints five experimental modes alongside the default.
-All five use the same frequency counts. The last two columns of the output
+The same example prints six experimental modes alongside the default.
+All six use the same frequency counts. The last two columns of the output
 count first-place gains and losses against `frequency` on the same inputs.
 We fixed the scoring rules before evaluating the two reserved samples.
 
@@ -240,6 +240,7 @@ We fixed the scoring rules before evaluating the two reserved samples.
 | search | 891 | 971 | 1,012 | 76 |
 | both | 910 | 977 | 1,012 | 88 |
 | forms | 943 | 1,017 | 1,053 | 121 |
+| ranked | 963 | 1,027 | 1,053 | 124 |
 
 The `both` experiment gained 59 first-place hits and lost nine against
 frequency alone. On the separate 150-case sample it went from 138 to 140
@@ -278,6 +279,20 @@ The extra search found 154 of those 180 targets, up from 113. All 33 additional
 first-place hits came from this group. The separate 150-case sample stayed at
 140 first-place hits. These results do not estimate the effect on other kinds
 of double errors. See the [runtime and memory measurements](performance.md#experimental-search).
+
+### Ranking the expanded list
+
+The `ranked` mode scores the same candidates as `forms`. It caps the discovery
+order penalty at two points, adds three for changing the first character and
+two for changing the last, and adds one for a missing frequency count. We
+chose the weights on the 236 development cases. There, first-place hits
+rose from 216 to 224.
+
+In a paired comparison against `forms`, the new ranking gained 32 first-place
+hits and lost 12 across the 1,080 blind cases. The separate 150-case sample
+went from 140 to 145 first-place hits. These are synthetic inputs. Both
+samples have been evaluated repeatedly, so a fresh evaluation on real errors
+would be useful before changing the default.
 
 ### Reproducing the measurements
 
