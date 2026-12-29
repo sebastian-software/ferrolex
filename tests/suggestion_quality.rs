@@ -13,6 +13,23 @@ use ferrolex::{
 
 const MISSPELLINGS: &str = include_str!("data/misspellings.tsv");
 
+#[test]
+fn every_misspelling_has_one_target_in_a_measured_locale() {
+    let mut seen = std::collections::HashSet::new();
+    for line in MISSPELLINGS.lines().filter(|line| !line.starts_with('#')) {
+        let fields: Vec<_> = line.split('\t').collect();
+        let [locale, typo, target] = fields[..] else {
+            panic!("expected three fields in {line:?}");
+        };
+        assert!(matches!(locale, "en_US" | "de_DE" | "de_AT"), "{line}");
+        for field in [typo, target] {
+            assert!(!field.is_empty() && field.trim() == field, "{line}");
+        }
+        assert_ne!(typo, target, "{line}");
+        assert!(seen.insert((locale, typo)), "duplicate typo in {line}");
+    }
+}
+
 /// Pairs of a misspelled word and the intended one.
 fn misspellings(locale: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
     MISSPELLINGS
@@ -33,7 +50,16 @@ fn measure(name: &str, locale: &str, dictionary: &dyn Dictionary) -> String {
     let suggester = Suggester::new(dictionary, options);
     let (mut words, mut first, mut first_three, mut all) = (0, 0, 0, 0);
     for (misspelled, intended) in misspellings(locale) {
-        assert!(!dictionary.contains(misspelled), "{misspelled} is correct");
+        assert!(
+            !dictionary.contains(misspelled),
+            "{name}: {misspelled} is correct"
+        );
+        for word in intended.split_whitespace() {
+            assert!(
+                dictionary.contains(word),
+                "{name}: missing {word} in {intended}"
+            );
+        }
         let suggestions = suggester.suggest(misspelled).words;
         let place = suggestions.iter().position(|word| word == intended);
         words += 1;
@@ -74,11 +100,13 @@ fn the_documented_suggestion_quality_is_the_measured_one() {
         (dictionary, dic)
     };
     let (english, english_dic) = load("en_US");
+    let (austrian, _) = load("de_AT");
     let (german, _) = load("de_DE");
     let words = english_words(&String::from_utf8(english_dic).expect("the file is UTF-8"));
     let rows = [
         measure("English dictionary", "en_US", &english),
         measure("German dictionary", "de_DE", &german),
+        measure("Austrian German dictionary", "de_AT", &austrian),
         measure("English word list", "en_US", &words),
     ];
 

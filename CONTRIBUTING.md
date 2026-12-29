@@ -116,12 +116,12 @@ The engine in `crates/ferrolex-hunspell` must give the same results as Apache Lu
 10.6.1. Compare them after every change to it:
 
 ```sh
-just parity en_US de_DE hu_HU ar
+just parity en_US de_DE de_AT hu_HU ar
 ```
 
 This needs Java 25 and network access; see
 [Compatibility testing](docs/compatibility-testing.md). Without `just`, run
-`scripts/check-hunspell-compatibility.sh target/compatibility en_US de_DE hu_HU ar`.
+`scripts/check-hunspell-compatibility.sh target/compatibility en_US de_DE de_AT hu_HU ar`.
 
 An intentional difference from Lucene needs a separate change that explains it and
 updates [Compatibility](docs/compatibility.md).
