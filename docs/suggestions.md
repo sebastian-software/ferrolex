@@ -612,7 +612,7 @@ let suggestions = suggester.suggest_ranked_with_context(
 ```
 
 For an existing unranked list, use `LearnedRanker::rerank_with_context`.
-Both methods add 0.75 × log₂(1 + count) for each side before truncation.
+By default both methods add 0.75 × log₂(1 + count) for each side before truncation.
 The callbacks receive lowercase keys with straight apostrophes. Missing
 pairs contribute zero. Use counts from a comparable corpus or document.
 The weight depends on count scale. Ferrolex ships no pair table and does
@@ -633,6 +633,38 @@ above with the same MERLIN archive used by `observed-errors.py`.
 python3 scripts/evaluate_context.py target/merlin.zip \
   target/observed.tsv.candidates target/augmented.candidates
 ```
+
+### Calibrating Tatoeba counts
+
+When both callbacks use the matching `*.freq.tsv` and `*.pairs.tsv` tables
+from ferrolex-words, call `model.with_tatoeba_context()` when loading the
+model. This selects the calibration from the model language. Keep the
+default for counts from a small collection of similar documents.
+
+Common words appear in many pairs by chance. For each neighbor, the
+calibrated score adds `weight × log₂(1 + pairs × scale / (scale + frequency))`.
+English uses weight 0.25 and scale 100. German uses weight 0.75 and scale
+10. The scale is the candidate frequency that halves the effective pair
+count. Missing pairs add zero. Single-word calls are unchanged.
+
+First choices with the December 2026 Tatoeba tables from ferrolex-words
+commit `de8bfe9` are shown below. These samples informed parameter selection.
+
+| Sample | Cases | Single word | Raw pairs | Calibrated |
+| --- | ---: | ---: | ---: | ---: |
+| German MERLIN | 1,169 | 787 | 798 | 803 |
+| English Wikipedia edits | 121 | 110 | 106 | 110 |
+| German simulated typos | 1,200 | 1,060 | 1,020 | 1,061 |
+| English simulated typos | 1,200 | 1,023 | 969 | 1,030 |
+
+For MERLIN, append `--pairs ../ferrolex-words/frequencies/de.pairs.tsv`
+to the command above. Top-three hits rose from 930 with raw pairs to 940.
+The English spot check used single-token edits of at most two operations
+from WikiEdits-MultiGEC with unseen spellings and corrections. It shows
+no first-choice gain over single words. For the simulations, we applied
+one edit from `augment_errors.py` to dictionary words in corrected Wikipedia
+text, excluding training vocabulary and accepted inputs. German top-three
+hits were 1,160 versus 1,161 for single words. The simulated error distribution may differ from everyday writing.
 
 ### Using the learned model in Rust
 
