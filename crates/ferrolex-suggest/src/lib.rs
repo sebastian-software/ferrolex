@@ -16,6 +16,10 @@
 
 #![forbid(unsafe_code)]
 
+pub mod error_model;
+mod learned;
+pub use learned::LearnedRanker;
+
 mod similar_words;
 
 use std::collections::HashSet;
@@ -99,6 +103,28 @@ impl<'dictionary> Suggester<'dictionary> {
         }
     }
 
+    /// Reranks up to ten suggestions before applying the requested result limit.
+    /// The search time limit does not include reranking. See [`LearnedRanker::rerank`]
+    /// for the frequency callback and length bounds.
+    #[must_use]
+    pub fn suggest_ranked(
+        &self,
+        word: &str,
+        model: &LearnedRanker,
+        frequency: impl Fn(&str) -> u64,
+    ) -> Suggestions {
+        let mut search = *self;
+        if matches!(self.options.max_results, Some(1..=9)) {
+            search.options.max_results = Some(10);
+        }
+        let mut result = search.suggest(word);
+        model.rerank(word, &mut result.words, frequency);
+        if let Some(limit) = self.options.max_results {
+            result.words.truncate(limit);
+        }
+        result
+    }
+
     /// Finds suggestions for a misspelled word, the best one first.
     ///
     /// Words from word lists that are only one edit away come first, then the
@@ -175,6 +201,19 @@ mod tests {
                 completeness,
             )
         }
+    }
+
+    #[test]
+    fn ranking_precedes_truncation_and_preserves_completeness() {
+        let model =
+            super::LearnedRanker::from_tsv("ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0")
+                .expect("model");
+        let source = Hunspell(&["cat", "cut"]);
+        let suggester = Suggester::new(&source, at_most(1).with_time_limit(Duration::ZERO));
+        assert_eq!(suggester.suggest("cot").words, ["cat"]);
+        let result = suggester.suggest_ranked("cot", &model, |w| if w == "cut" { 50 } else { 1 });
+        assert_eq!(result.words, ["cut"]);
+        assert_eq!(result.completeness, Completeness::TimeLimitReached);
     }
 
     fn at_most(max_results: usize) -> SuggestOptions {

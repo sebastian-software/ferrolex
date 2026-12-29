@@ -3,8 +3,6 @@
 
 #[path = "frequency_rank/affix.rs"]
 mod affix;
-#[path = "frequency_rank/error_model.rs"]
-mod error_model;
 #[path = "frequency_rank/multi.rs"]
 mod multi;
 #[path = "frequency_rank/search.rs"]
@@ -14,6 +12,7 @@ use ferrolex_core::Completeness;
 use ferrolex_hunspell::{
     AcceptedPiece, Explanation, HunspellDictionary, ImportOptions, import_with_options,
 };
+use ferrolex_suggest::error_model;
 use std::collections::HashMap;
 use std::error::Error;
 use std::path::Path;

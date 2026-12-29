@@ -52,7 +52,7 @@ pub use ferrolex_hunspell::{
     AcceptedPiece, AffixKind, AppliedAffix, Derivation, Explanation, HunspellDictionary,
     ImportError, ImportOptions, Rejection, SourceFile, import, import_with_options,
 };
-pub use ferrolex_suggest::{SuggestOptions, Suggester};
+pub use ferrolex_suggest::{LearnedRanker, SuggestOptions, Suggester};
 
 use dictionaries::CatalogDictionary;
 

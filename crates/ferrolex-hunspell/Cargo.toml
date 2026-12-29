@@ -21,6 +21,7 @@ ferrolex-core.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
+ferrolex-suggest.workspace = true
 criterion.workspace = true
 proptest.workspace = true
 

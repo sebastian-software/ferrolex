@@ -3,6 +3,7 @@ import argparse
 from collections import Counter, defaultdict
 from hashlib import sha256
 from math import exp, log2
+from pathlib import Path
 from random import Random
 from typing import NamedTuple
 
@@ -114,12 +115,34 @@ def evaluate(training, test):
     return totals
 
 
+def export(directory, language, weights):
+    directory.mkdir(parents=True, exist_ok=True)
+    names = ("rank", "frequency", "distance", "initial", "ending", "unseen",
+             "swap", "replace", "omit", "insert")
+    with (directory / f"{language}.errors.tsv").open("w", encoding="utf-8") as out:
+        print("ferrolex-errors-v1", language, sep="\t", file=out)
+        print(*(weights.get(k, 0) for k in names), sep="\t", file=out)
+        for key in sorted(k for k in weights if isinstance(k, tuple)):
+            _, source, typed = key
+            print(source, typed, weights[key], sep="\t", file=out)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("observed")
     parser.add_argument("--test", help="evaluate on disjoint data instead of cross-validation")
+    parser.add_argument("--reference", type=Path, help="write ordered test lists for Rust replay")
+    parser.add_argument("--export", type=Path, help="fit full English and German models")
     args = parser.parse_args()
+    if args.reference and not args.test:
+        parser.error("--reference requires --test")
     observed = read(args.observed)
+    reference = {}
+    if args.export:
+        for locale, training in observed.items():
+            if locale not in ("en_US", "de_DE"):
+                parser.error("export expects en_US or de_DE training data")
+            export(args.export, locale[:2], train(training, 1))
     print("locale mode cases top1 top3 wins_vs_expanded losses_vs_expanded")
     for locale, cases in (read(args.test) if args.test else observed).items():
         if args.test:
@@ -128,6 +151,9 @@ def main():
             if any(s.casefold() in seen for c in cases for s in (c.typo, c.target)):
                 raise ValueError("training and test words overlap")
             totals = evaluate(training, cases)
+            if args.reference:
+                weights = train(training, 1)
+                reference[locale] = iter([scores(c, weights, 1) for c in cases])
         else:
             totals = Counter()
             for group in range(5):
@@ -139,6 +165,15 @@ def main():
         for mode, name in enumerate(("signals", "errors")):
             print(locale, name, len(cases),
                   *(totals[mode, key] for key in ("first", "three", "wins", "losses")))
+
+    if args.reference:
+        with open(args.test, encoding="utf-8") as rows, args.reference.open("w", encoding="utf-8") as out:
+            for line in rows:
+                locale, _, _, *items = line.rstrip("\n").split("\t")
+                values = next(reference[locale])
+                words = items[::3]
+                order = sorted(range(len(words)), key=values.__getitem__, reverse=True)
+                print(*(words[i] for i in order), sep="\t", file=out)
 
 
 if __name__ == "__main__":
