@@ -471,6 +471,59 @@ python3 scripts/learn_errors.py target/observed.tsv.candidates --test target/mis
 python3 scripts/test_learn_errors.py
 ```
 
+### Using the learned model in Rust
+
+Load a model once and supply a lookup into the matching language frequency
+table. The callback receives lowercase keys with straight apostrophes.
+Both German locales use the German model. The crate ships no corpus data,
+weights or frequency tables. Inference runs locally without Python.
+
+```rust
+use ferrolex::{LearnedRanker, Suggester};
+use std::collections::HashMap;
+
+fn first(suggester: &Suggester<'_>, model: &LearnedRanker,
+         counts: &HashMap<String, u64>, input: &str) -> Option<String> {
+    suggester.suggest_ranked(input, model, |key| {
+        counts.get(key).copied().unwrap_or(1)
+    }).words.into_iter().next()
+}
+```
+
+Pass the model text to `LearnedRanker::from_tsv`. The first line holds
+`ferrolex-errors-v1` and the language code separated by a tab. The second
+has ten weights for rank, frequency, distance, initial and final mismatches,
+unknown frequency, swap, replacement, omission and insertion. Subsequent
+rows hold the intended letters, typed letters and weight, separated by tabs.
+An empty field represents an insertion or omission.
+
+`suggest_ranked` considers up to ten candidates before applying the caller's
+result limit. To reorder an existing list, call `model.rerank` directly.
+Both paths keep ties stable and skip reranking if the input or a shortlisted
+word exceeds 64 characters. The search time budget excludes reranking.
+The default API and Lucene suggestion order are unchanged.
+
+On the 1,080 synthetic cases with no search timeout, the regular Rust
+search returned 782 intended words first. Reranking those lists gave 893
+(305 English, 292 German, 296 Austrian German). In one local release run,
+median additional ranking time ranged from 6 to 13 microseconds per input
+with frequencies already in memory. The experimental expanded search
+provided different lists and reached 975 with the same model. These results
+do not establish accuracy on unseen real-world errors.
+
+Run the following after exporting candidate lists above. This fits models
+on the observed samples only and compares every position on synthetic data.
+Keep these local artifacts with the credited source data.
+
+```sh
+python3 scripts/learn_errors.py target/observed.tsv.candidates \
+  --test target/misspellings-blind.tsv.candidates --export target/models \
+  --reference target/python.order
+cargo run --release -p ferrolex-suggest --example replay -- \
+  target/models target/misspellings-blind.tsv.candidates > target/rust.order
+cmp target/python.order target/rust.order
+```
+
 ### Reproducing the measurements
 
 The samples are in `tests/data/misspellings*.tsv`. New ones have to be your own; do not

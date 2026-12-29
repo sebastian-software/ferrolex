@@ -1,5 +1,4 @@
-//! Heuristic edit costs for the offline experiment. An ordinary edit costs
-//! eight points. The discounts are hypotheses, not fitted probabilities.
+//! Weighted edit costs used by the spelling ranker.
 
 const EDIT: usize = 8;
 
@@ -97,11 +96,14 @@ fn spelling(pair: &[char], single: char, german: bool) -> bool {
 
 /// Weighted optimal string alignment with three rolling rows. Swaps and
 /// spelling equivalents consume both letters together, without overlap.
-pub(super) fn cost(locale: &str, typo: &str, candidate: &str) -> usize {
+#[must_use]
+pub fn cost(locale: &str, typo: &str, candidate: &str) -> usize {
     weighted_cost(locale, typo, candidate, false)
 }
 
-pub(super) fn weighted_cost(locale: &str, typo: &str, candidate: &str, geometry: bool) -> usize {
+/// As [`cost`], optionally discounting diagonal keyboard neighbors.
+#[must_use]
+pub fn weighted_cost(locale: &str, typo: &str, candidate: &str, geometry: bool) -> usize {
     let german = matches!(locale, "de_DE" | "de_AT");
     let a: Vec<_> = typo.chars().collect();
     let b: Vec<_> = candidate.chars().collect();
