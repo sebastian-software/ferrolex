@@ -1,7 +1,9 @@
 # Dictionary quality across 39 locales
 
-On December 29, 2026, we tested the [v0.3.0 dictionaries](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.3.0)
-with [expanded regression pairs](https://github.com/sebastian-software/ferrolex-words/tree/29b5a89b06cd4d8e3ceb142d41aab3b125106873).
+On December 29, 2026, we tested the [v0.4.0 dictionaries](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.4.0)
+against the regression pairs from the same release. We reran the comparison
+for Dutch, Estonian and Swedish. The remaining 36 dictionary pairs and all
+test cases matched the previous comparison byte for byte.
 Of 1,827 targets, ferrolex ranked 1,693 first and native Hunspell ranked
 1,682 first. They returned 1,802 and 1,786 targets anywhere in the list,
 respectively. First place favored ferrolex in 11 locales and Hunspell in six,
@@ -68,7 +70,7 @@ cases where both engines picked the wrong word.
 | `uk_UA` | 14 | 13 | 13 | 14 | 14 | 0 |
 | `vi_VN` | 14 | 11 | 11 | 13 | 13 | 0 |
 
-To repeat the comparison, use ferrolex-words at `29b5a89` with
+To repeat the comparison, use ferrolex-words at `v0.4.0` with
 Node.js 24, Rust, Git and a C++17 compiler. The script downloads the pinned
 archives, checks their hashes and reads the local and inherited test pairs.
 
@@ -79,7 +81,7 @@ reference/hunspell/catalog-quality.sh ../ferrolex-words
 ## Source age and word recognition
 
 The year is the last known upstream word update reported in the
-[release inventory](https://github.com/sebastian-software/ferrolex-words/blob/v0.3.0/README.md).
+[release inventory](https://github.com/sebastian-software/ferrolex-words/blob/v0.4.0/README.md).
 It excludes our additions. Unknown means the date could not be established.
 
 On December 29 the original affix and dictionary files for all 28 LibreOffice
@@ -87,12 +89,12 @@ locales matched [the current tree](https://github.com/LibreOffice/dictionaries/t
 That includes an [Estonian source from 2004](https://github.com/LibreOffice/dictionaries/blob/79195b017e6d70151337856c59e7d13d311d6630/et_EE/README_et_EE.txt).
 The Finnish [0.2 release](https://github.com/fginter/hunspell-fi/releases/tag/0.2)
 dates from 2023. [Swedish SALDOM](https://spraakbanken.gu.se/resurser/saldom)
-dates from 2017. The [proposed Dutch refresh](https://github.com/sebastian-software/ferrolex-words/pull/29) uses
+dates from 2017. Dutch now uses
 [OpenTaal's later snapshot](https://github.com/OpenTaal/opentaal-hunspell/tree/ad0351b7c1a862f05d88131046a054f1cc84944a)
-under the same 2.20.23 version. The table still measures v0.3.0.
+from March 2023, still labeled 2.20.23.
 
 The last column compares the original with the packaged dictionary, using the
-[release's wordfreq sample and methodology](https://github.com/sebastian-software/ferrolex-words/blob/v0.3.0/reviews/quality-2026-12-29.md).
+[wordfreq sampling method](https://github.com/sebastian-software/ferrolex-words/blob/v0.4.0/reviews/quality-2026-12-29.md).
 A dash means no list was available. Review tokenization, names and inflection
 before treating misses as gaps, especially in Vietnamese, Korean and Indonesian.
 
@@ -124,7 +126,7 @@ before treating misses as gaps, especially in Vietnamese, Korean and Indonesian.
 | `lt_LT` | 2020 | 4931 → 4931 |
 | `lv_LV` | 2020 | 4913 → 4913 |
 | `nb_NO` | 2026 | 4873 → 4874 |
-| `nl_NL` | 2022 | 4924 → 4924 |
+| `nl_NL` | 2023 | 4924 → 4924 |
 | `nn_NO` | 2026 | — |
 | `pl_PL` | 2026 | 4929 → 4932 |
 | `pt_BR` | 2025 | 4951 → 4951 |
