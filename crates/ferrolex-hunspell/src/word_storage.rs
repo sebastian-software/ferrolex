@@ -377,19 +377,9 @@ impl WordStorage {
         } else {
             length
         };
-        self.forms_at(reader.position, count)
-    }
-
-    /// The position and number of forms, to get them again with [`Self::forms_at`].
-    pub(crate) fn locate_forms(&self, forms: Forms<'_>) -> (usize, u32) {
-        debug_assert!(std::ptr::eq(forms.data, &raw const *self.word_data));
-        (forms.position, forms.count)
-    }
-
-    pub(crate) fn forms_at(&self, position: usize, count: u32) -> Forms<'_> {
         Forms {
             data: &self.word_data,
-            position,
+            position: reader.position,
             count,
             has_custom_morph_data: self.has_custom_morph_data,
         }

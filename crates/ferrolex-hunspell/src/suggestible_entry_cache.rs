@@ -19,6 +19,8 @@
 
 //! A faster representation of the entries that can be suggested.
 
+mod scores;
+
 use std::convert::Infallible;
 use std::ops::Range;
 
@@ -28,11 +30,13 @@ use crate::MAX_GROWTH;
 use crate::char_set::CharSet;
 use crate::chars::is_upper;
 use crate::dictionary::Dictionary;
+use crate::flag_enumerator::FlagSetId;
 use crate::generating_suggester::{MAX_ROOT_LENGTH_DIFF, longer_worse_penalty};
 use crate::suggester::MAX_WORD_LENGTH;
 use crate::trigram_scorer::{LANES, TrigramScorer};
 use crate::word_case::WordCase;
-use crate::word_storage::{Forms, common_prefix};
+
+use scores::{BLOCK, Bits, GROUP, Scores, add_rows, set_bit, survivors};
 
 /// Longer entries are never similar to a word that gets suggestions.
 const MAX_LENGTH: usize = MAX_WORD_LENGTH + MAX_GROWTH + MAX_ROOT_LENGTH_DIFF;
@@ -57,6 +61,8 @@ struct Section {
     /// The characters of each word in lower case.
     char_sets: Vec<CharSet>,
     entries: Vec<EntryData>,
+    /// The flags of all homonyms.
+    flag_sets: Vec<FlagSetId>,
     index: Option<Index>,
 }
 
@@ -65,8 +71,13 @@ struct Section {
 #[derive(Debug)]
 struct Index {
     grams: FxHashMap<u64, Row>,
+    /// The rows of the frequent grams, one after another.
+    bits: Box<[Bits]>,
     /// The words that contain each of the rare grams, one list after another.
     postings: Box<[u16]>,
+    /// The words that start with each letter and pair of letters, separately for those
+    /// with and without title case.
+    beginnings: FxHashMap<(bool, u64), Range<u32>>,
     /// Where the words in title case start. They come after all others.
     title_start: usize,
     /// For each word in the order of the dictionary, where it is now.
@@ -76,68 +87,46 @@ struct Index {
 /// The words that contain a gram.
 #[derive(Debug)]
 enum Row {
-    /// Has a one for each of the words and a zero for all others.
-    Dense(Box<[u8]>),
+    /// Where the row with a bit for each word starts.
+    Dense(u32),
     /// A part of the postings.
     Sparse(Range<u32>),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct EntryData {
     has_title_case: bool,
     is_lower_case: bool,
-    form_count: u32,
-    forms_position: usize,
+    /// A part of the flag sets of the section.
+    flag_sets: Range<u32>,
 }
 
 /// An entry of the [`SuggestibleEntryCache`].
 pub(crate) struct CachedEntry<'c> {
     pub(crate) root: &'c [char],
-    /// An upper bound for the trigram score plus the length of the common prefix.
+    /// An upper bound for the score.
     pub(crate) limit: i32,
-    /// The trigram score, if it is already known.
-    pub(crate) score: Option<i32>,
+    /// Whether the bound is the score.
+    pub(crate) is_exact: bool,
     pub(crate) is_lower_case: bool,
-    pub(crate) forms: Forms<'c>,
+    /// The flags of each homonym.
+    pub(crate) flag_sets: &'c [FlagSetId],
 }
 
 // One Unicode scalar plus one fits in 21 bits. Nonzero digits preserve
 // leading NULs and distinguish different lengths without allocating keys.
 fn grams(word: &[char]) -> impl Iterator<Item = u64> {
-    (1..=3).flat_map(move |n| {
-        word.windows(n).map(|part| {
-            part.iter()
-                .fold(0, |key, &c| (key << 21) | (u64::from(c) + 1))
-        })
-    })
+    (1..=3).flat_map(move |n| word.windows(n).map(gram))
+}
+
+fn gram(text: &[char]) -> u64 {
+    text.iter()
+        .fold(0, |key, &c| (key << 21) | (u64::from(c) + 1))
 }
 
 /// Longer words are too few to be worth an index. The limit also keeps all scores
 /// within a byte.
 const MAX_INDEXED_LENGTH: usize = 24;
-
-// Compare eight upper bounds in parallel. Setting each high bit before
-// subtracting prevents borrows between bytes. Always retain bounds >= 128
-// and round larger cutoffs down. The processor checks survivors exactly.
-fn survivors(bounds: [u8; 8], minimum: i32) -> u64 {
-    const HIGH: u64 = 0x8080_8080_8080_8080;
-    let cutoff = u8::try_from(minimum.clamp(0, 127)).expect("seven bits");
-    let values = u64::from_le_bytes(bounds);
-    let diff = (values | HIGH) - u64::from_le_bytes([cutoff; 8]);
-    (diff | values) & HIGH
-}
-
-/// How many of the scores are at least the minimum.
-fn count_reaching(scores: &[u8], minimum: u8) -> usize {
-    // Sums of bytes that cannot overflow let the compiler use vector instructions.
-    scores
-        .chunks(255)
-        .map(|chunk| {
-            let count: u8 = chunk.iter().map(|&score| u8::from(score >= minimum)).sum();
-            usize::from(count)
-        })
-        .sum()
-}
 
 impl Section {
     /// Sorts and indexes the words. Leaves unusually diverse alphabets to the scanner.
@@ -176,15 +165,19 @@ impl Section {
             }
         }
 
-        // Frequent grams touch much of the section. A contiguous row
-        // lets the compiler vectorize the additions without scattering.
-        let is_frequent = |hits: u32| hits as usize >= count.div_ceil(8);
+        // It is faster to add a bit for each word of the section than to look at more than
+        // a few of the words one by one.
+        let is_frequent = |hits: u32| hits as usize >= count.div_ceil(32);
+        let row_length = count.div_ceil(GROUP);
         let mut size = 0;
+        let mut bits = Vec::new();
         let mut rows: Vec<Row> = counts
             .iter()
             .map(|&hits| {
                 if is_frequent(hits) {
-                    return Row::Dense(vec![0; count].into_boxed_slice());
+                    let start = bits.len();
+                    bits.resize(start + row_length, [0; BLOCK]);
+                    return Row::Dense(u32::try_from(start).expect("few grams"));
                 }
                 // The end moves while the list is filled.
                 let start = size;
@@ -195,7 +188,7 @@ impl Section {
         let mut postings = vec![0; size as usize].into_boxed_slice();
         for (slot, id) in hits {
             match &mut rows[slot as usize] {
-                Row::Dense(row) => row[usize::from(id)] = 1,
+                Row::Dense(start) => set_bit(&mut bits[*start as usize..], usize::from(id)),
                 Row::Sparse(range) => {
                     postings[range.end as usize] = id;
                     range.end += 1;
@@ -208,20 +201,30 @@ impl Section {
             .filter_map(|(gram, slot)| Some((gram, rows[slot as usize].take()?)))
             .collect();
 
+        let mut beginnings: FxHashMap<_, Range<u32>> = FxHashMap::default();
+        for (id, &old) in (0..).zip(&sorted) {
+            let (has_title_case, root) = key(old);
+            for size in 1..=length.min(2) {
+                let words = beginnings.entry((has_title_case, gram(&root[..size])));
+                words.or_insert(id..id).end = id + 1;
+            }
+        }
         let mut dictionary_order = vec![0; count].into_boxed_slice();
         for (id, &old) in (0..=u16::MAX).zip(&sorted) {
             dictionary_order[usize::from(old)] = id;
         }
         let entries: Vec<_> = sorted
             .iter()
-            .map(|&old| self.entries[usize::from(old)])
+            .map(|&old| self.entries[usize::from(old)].clone())
             .collect();
         let char_sets = sorted.iter().map(|&old| self.char_sets[usize::from(old)]);
         self.char_sets = char_sets.collect();
         self.roots = sorted.iter().flat_map(|&old| root(old)).copied().collect();
         self.index = Some(Index {
             grams,
+            bits: bits.into_boxed_slice(),
             postings,
+            beginnings,
             title_start: entries.partition_point(|entry| !entry.has_title_case),
             dictionary_order,
         });
@@ -229,41 +232,52 @@ impl Section {
     }
 
     /// The trigram score plus the length of the common prefix for the first words.
-    fn scores(&self, index: &Index, word: &[char], keys: &[u64], count: usize) -> Vec<u8> {
-        let mut scores = vec![0; self.entries.len()];
+    fn scores(&self, index: &Index, word: &[char], keys: &[u64], count: usize) -> Scores {
+        let row_length = self.entries.len().div_ceil(GROUP);
+        let mut blocks = vec![[0; BLOCK]; 8 * row_length];
+        let scores = blocks.as_flattened_mut();
         let mut dense = Vec::with_capacity(keys.len());
         // Each occurrence in the query counts once if present anywhere in the root.
         for gram in keys {
             match index.grams.get(gram) {
-                Some(Row::Dense(row)) => dense.push(&row[..count]),
+                Some(&Row::Dense(start)) => dense.push(&index.bits[start as usize..][..row_length]),
                 Some(Row::Sparse(range)) => {
-                    for &id in &index.postings[range.start as usize..range.end as usize] {
+                    let ids = &index.postings[range.start as usize..range.end as usize];
+                    let (groups, rest) = ids.as_chunks();
+                    for &[a, b, c, d] in groups {
+                        scores[usize::from(a)] += 1;
+                        scores[usize::from(b)] += 1;
+                        scores[usize::from(c)] += 1;
+                        scores[usize::from(d)] += 1;
+                    }
+                    for &id in rest {
                         scores[usize::from(id)] += 1;
                     }
                 }
                 None => {}
             }
         }
-        scores.truncate(count);
-        // Several rows at once need fewer passes over the scores.
-        let (groups, rest) = dense.as_chunks();
-        for [a, b, c, d] in groups {
-            let rows = a.iter().zip(*b).zip(c.iter().zip(*d));
-            for (score, ((a, b), (c, d))) in scores.iter_mut().zip(rows) {
-                *score += a + b + c + d;
-            }
-        }
-        for row in rest {
-            for (score, hit) in scores.iter_mut().zip(*row) {
-                *score += hit;
-            }
-        }
+        blocks.truncate(8 * count.div_ceil(GROUP));
+        add_rows(&mut blocks, &dense);
+        let scores = blocks.as_flattened_mut();
+        scores[count..].fill(0);
+
         let length = self.roots.len() / self.entries.len();
-        for mut range in [0..index.title_start.min(count), index.title_start..count] {
+        for has_title_case in [false, true] {
+            if has_title_case && count == index.title_start {
+                break;
+            }
+            let mut range = 0..0;
             for (depth, &c) in word.iter().enumerate().take(length) {
-                let char_at = |id: usize| self.roots[id * length + depth];
-                range.start = partition_point(range.clone(), |id| char_at(id) < c);
-                range.end = partition_point(range.clone(), |id| char_at(id) == c);
+                if depth < 2 {
+                    let beginning = (has_title_case, gram(&word[..=depth]));
+                    let words = index.beginnings.get(&beginning);
+                    range = words.map_or(0..0, |words| words.start as usize..words.end as usize);
+                } else {
+                    let char_at = |id: usize| self.roots[id * length + depth];
+                    range.start = partition_point(range.clone(), |id| char_at(id) < c);
+                    range.end = partition_point(range.clone(), |id| char_at(id) == c);
+                }
                 if range.is_empty() {
                     break;
                 }
@@ -272,7 +286,7 @@ impl Section {
                 }
             }
         }
-        scores
+        Scores::new(blocks)
     }
 }
 
@@ -304,13 +318,18 @@ impl SuggestibleEntryCache {
                 let lower_case_root = entry.root.iter().map(|&c| dictionary.case_fold(c));
                 let is_lower_case = lower_case_root.clone().eq(entry.root.iter().copied());
                 section.char_sets.push(CharSet::of(lower_case_root));
-                let (forms_position, form_count) = dictionary.words.locate_forms(entry.forms);
+                // With morphological data, Lucene looks at every second homonym only.
+                let forms = entry.forms.iter().step_by(dictionary.form_step());
+                let position = |section: &Section| {
+                    u32::try_from(section.flag_sets.len()).expect("fewer than 2^32 homonyms")
+                };
+                let start = position(section);
+                section.flag_sets.extend(forms.map(|form| form.flag_set));
                 section.entries.push(EntryData {
                     has_title_case: is_upper(entry.root[0])
                         && WordCase::of(entry.root) == WordCase::Title,
                     is_lower_case,
-                    form_count,
-                    forms_position,
+                    flag_sets: start..position(section),
                 });
                 Ok::<_, Infallible>(())
             });
@@ -337,7 +356,6 @@ impl SuggestibleEntryCache {
     /// inclusive.
     pub(crate) fn search<'c, 'w>(
         &'c self,
-        dictionary: &'c Dictionary,
         scorer: &'w TrigramScorer<'w>,
         min_length: usize,
         max_length: usize,
@@ -369,7 +387,6 @@ impl SuggestibleEntryCache {
             })
             .collect();
         EntrySearch {
-            dictionary,
             scorer,
             ignore_title_case,
             sections,
@@ -379,7 +396,6 @@ impl SuggestibleEntryCache {
 
 /// The comparison of one word with the entries of the [`SuggestibleEntryCache`].
 pub(crate) struct EntrySearch<'c, 'w> {
-    dictionary: &'c Dictionary,
     scorer: &'w TrigramScorer<'w>,
     ignore_title_case: bool,
     sections: Vec<SectionSearch<'c>>,
@@ -393,7 +409,7 @@ struct SectionSearch<'c> {
     /// How many of the entries are compared.
     count: usize,
     /// If the section has an index, the scores of the entries before the penalty.
-    scores: Option<Vec<u8>>,
+    scores: Option<Scores>,
     /// The entries that the scores belong to, if that is not simply the same order.
     order: Option<&'c [u16]>,
 }
@@ -407,7 +423,7 @@ impl<'c> EntrySearch<'c, '_> {
             sections
                 .filter_map(|search| {
                     let minimum = u8::try_from(score + search.penalty).unwrap_or(u8::MAX);
-                    Some(count_reaching(search.scores.as_ref()?, minimum))
+                    Some(search.scores.as_ref()?.count_reaching(minimum))
                 })
                 .sum()
         };
@@ -429,8 +445,14 @@ impl<'c> EntrySearch<'c, '_> {
     pub(crate) fn restore_order(&mut self) {
         for search in &mut self.sections {
             if let (Some(scores), Some(index)) = (&mut search.scores, &search.section.index) {
-                let score_of = |&id: &u16| scores.get(usize::from(id)).copied().unwrap_or(0);
-                *scores = index.dictionary_order.iter().map(score_of).collect();
+                let old = scores.blocks.as_flattened();
+                let score_of = |id: u16| old.get(usize::from(id)).copied().unwrap_or(0);
+                let mut blocks = vec![[0; BLOCK]; index.dictionary_order.len().div_ceil(BLOCK)];
+                let reordered = blocks.as_flattened_mut().iter_mut();
+                for (score, &id) in reordered.zip(&index.dictionary_order) {
+                    *score = score_of(id);
+                }
+                *scores = Scores::new(blocks);
                 search.order = Some(&index.dictionary_order);
             }
         }
@@ -443,7 +465,6 @@ impl<'c> EntrySearch<'c, '_> {
         mut minimum: i32,
         mut processor: impl FnMut(CachedEntry<'c>) -> Result<i32, E>,
     ) -> Result<(), E> {
-        let word = self.scorer.word;
         for search in &self.sections {
             let section = search.section;
             let length = search.length;
@@ -452,32 +473,34 @@ impl<'c> EntrySearch<'c, '_> {
                 let root = &section.roots[id * length..][..length];
                 processor(CachedEntry {
                     root,
-                    limit,
-                    score: is_exact
-                        .then(|| limit - i32::try_from(common_prefix(word, root)).unwrap_or(0)),
+                    limit: limit - search.penalty,
+                    is_exact,
                     is_lower_case: entry.is_lower_case,
-                    forms: self
-                        .dictionary
-                        .words
-                        .forms_at(entry.forms_position, entry.form_count),
+                    flag_sets: &section.flag_sets
+                        [entry.flag_sets.start as usize..entry.flag_sets.end as usize],
                 })
             };
             if let Some(scores) = &search.scores {
-                let (blocks, rest) = scores.as_chunks::<8>();
-                let mut last = [0; 8];
-                last[..rest.len()].copy_from_slice(rest);
-                for (block, &lanes) in blocks.iter().chain([&last]).enumerate() {
-                    let mut mask = survivors(lanes, minimum.saturating_add(search.penalty));
-                    while mask != 0 {
-                        let lane = mask.trailing_zeros() as usize / 8;
-                        mask &= mask - 1;
-                        let position = block * 8 + lane;
-                        let id = match search.order {
-                            Some(order) => order.get(position).map(|&id| usize::from(id)),
-                            None => Some(position),
-                        };
-                        if let Some(id) = id.filter(|&id| id < search.count) {
-                            minimum = visit(id, i32::from(lanes[lane]), true)?;
+                // Words without common letters have no score.
+                let needed = |minimum: i32| minimum.saturating_add(search.penalty).max(1);
+                for (block, &best) in scores.best.iter().enumerate() {
+                    if i32::from(best) < needed(minimum) {
+                        continue;
+                    }
+                    let (groups, _) = scores.blocks[block].as_chunks::<8>();
+                    for (group, &lanes) in groups.iter().enumerate() {
+                        let mut mask = survivors(lanes, needed(minimum));
+                        while mask != 0 {
+                            let lane = mask.trailing_zeros() as usize / 8;
+                            mask &= mask - 1;
+                            let position = block * BLOCK + group * 8 + lane;
+                            let id = match search.order {
+                                Some(order) => order.get(position).map(|&id| usize::from(id)),
+                                None => Some(position),
+                            };
+                            if let Some(id) = id.filter(|&id| id < search.count) {
+                                minimum = visit(id, i32::from(lanes[lane]), true)?;
+                            }
                         }
                     }
                 }
@@ -489,7 +512,9 @@ impl<'c> EntrySearch<'c, '_> {
                 .flat_map(|block| self.scorer.limits(block))
                 .chain(tail.iter().map(|&set| self.scorer.limit(set)));
             for (id, limit) in limits.enumerate() {
-                if !(self.ignore_title_case && section.entries[id].has_title_case) {
+                if limit.saturating_sub(search.penalty) >= minimum
+                    && !(self.ignore_title_case && section.entries[id].has_title_case)
+                {
                     minimum = visit(id, limit, false)?;
                 }
             }
@@ -502,22 +527,6 @@ impl<'c> EntrySearch<'c, '_> {
 mod tests {
     use super::*;
     use std::fmt::Write;
-
-    #[test]
-    fn packed_comparison_preserves_ties_and_never_skips_a_competitor() {
-        for minimum in -2..=215 {
-            for n in 0..=u8::MAX {
-                let bounds = [n, 0, 127, 128, 255, 1, n, 0];
-                let mask = survivors(bounds, minimum);
-                for (i, bound) in bounds.into_iter().enumerate() {
-                    assert_eq!(
-                        mask & (128 << (8 * i)) != 0,
-                        i32::from(bound) >= minimum.min(127)
-                    );
-                }
-            }
-        }
-    }
 
     #[test]
     fn indexed_scores_match_scanning_with_repetition_and_case_folding() {
@@ -544,16 +553,18 @@ mod tests {
             let word = crate::to_chars(input);
             let scorer = TrigramScorer::new(&word);
             let mut seen = 0;
-            let search = cache.search(dictionary, &scorer, 7, 7, false);
+            let search = cache.search(&scorer, 7, 7, false);
             let Ok(()) = search.process_words(0, |entry| {
                 let expected = scorer.score(entry.root.iter().map(|&c| dictionary.case_fold(c)));
-                assert_eq!(entry.score, (word.len() <= 64).then_some(expected));
                 let prefix = crate::word_storage::common_prefix(&word, entry.root);
-                assert!(entry.limit >= expected + i32::try_from(prefix).unwrap());
+                let expected = expected + i32::try_from(prefix).unwrap();
+                assert_eq!(entry.is_exact, word.len() <= 64);
+                assert!(entry.limit == expected || !entry.is_exact && entry.limit > expected);
                 seen += 1;
                 Ok::<_, Infallible>(0)
             });
-            assert!(seen >= 300);
+            // Words without common letters are left out.
+            assert_eq!(seen, if input == "missing" { 0 } else { 300 });
         }
     }
 }

@@ -693,7 +693,8 @@ When a sequence occurs in at least one eighth of the roots of a given
 length, the index replaces its list of root IDs with one byte per root.
 Adding the row to the scores uses consecutive memory accesses. The local
 ARM64 release build emitted NEON additions over 16 bytes at a time.
-Rarer sequences keep their lists of IDs.
+Rarer sequences keep their lists of IDs. A later step
+[replaced the bytes with bits](#storing-one-bit-per-root-in-the-index).
 
 We compared eight alternating local release runs per version against
 `d1243c0` using the same 150 contextual typos per locale without timeouts.
@@ -742,7 +743,8 @@ next to each other, so the index knows the exact score of every entry
 without comparing beginnings one by one. The search first counts scores to
 find the one that 100 roots reach, and then collects only those. If the last
 of them are homonyms, it repeats the search in the order of the dictionary
-to keep the same ones.
+to keep the same ones. A [later step](#storing-one-bit-per-root-in-the-index)
+avoids most of these repetitions.
 
 The search for inflected forms groups them by their first seven letters. It
 looks up similar groups and aligns the common beginning only once. This
@@ -818,6 +820,49 @@ Two other ideas did not pay off. Counting single letters only for the roots
 that could still make it took more instructions than adding their rows. Rows
 for sequences in at least one sixteenth of the roots saved 1 to 2% of the
 instructions, but were not faster and needed 5 to 9 MB more memory.
+
+### Storing one bit per root in the index
+
+For frequent sequences, the index now stores one bit instead of one byte per
+root. The bits are arranged so that shifts and masks turn them into numbers.
+Vector instructions do this for many roots at once and add the rows up in
+fields of two, four and eight bits. With an eighth of the memory to read, rows
+pay off for sequences in at least 1/32 of the roots instead of 1/8. Lower limits
+saved at most another 0.4% of the instructions and needed 2 to 6 MB more
+memory for German.
+
+The search also does less work around the index. It skips blocks of 64 roots if
+none of them has a good enough score, and it looks up the roots with the same
+first two letters in a table. The entries keep the IDs of their flag sets, so
+that nothing has to be decoded. The affixes that occur in the typo are collected
+once per query instead of for each of the 100 best roots.
+
+Sometimes only some homonyms of a root have a place among these 100. This
+happened in 8% of the German searches, and each of them was repeated in the
+order of the dictionary to find out which homonyms Lucene keeps. The search
+now continues with all of them and is only repeated if it comes to a word
+that not all choices lead to. That was the case in fewer than 0.2% of the
+searches.
+
+We compared the same 550 queries per locale against `6b26aa6`, this time with
+eight alternating runs. The table uses the fastest run for each query. The
+machine was busy with other programs, so the first values differ slightly from
+those in the previous table.
+
+| Locale | Median (ms) | p95 (ms) | Instructions per query (million) | Live heap (MB) |
+| --- | ---: | ---: | ---: | ---: |
+| de_DE | 0.47 → 0.37 | 0.95 → 0.74 | 4.9 → 4.0 | 93.7 → 89.9 |
+| de_AT | 0.47 → 0.37 | 0.96 → 0.74 | 5.0 → 4.1 | 94.8 → 90.9 |
+| en_US | 0.17 → 0.14 | 0.44 → 0.41 | 2.2 → 1.8 | 29.2 → 28.7 |
+
+On the 150 synthetic German compound queries, median latency dropped from
+0.57 to 0.47 ms. For 120 Arabic typos without ranking, it dropped from 3.2 to
+2.1 ms. The times for 120 Hungarian ones varied too much to tell. Loading time
+did not change noticeably.
+
+All 11,660 ordered lists from the previous steps matched, and so did the 240
+Hungarian and Arabic ones. Random tests compare the suggestions with and
+without the index for dictionaries with many homonyms.
 
 ### Learning from observed spelling errors
 
