@@ -82,7 +82,7 @@ settings appear in the report.
 
 Use the pinned words revision in a linked worktree, install its dependencies
 and run pnpm build there. Follow the [earlier instructions](multilingual-ranking.md)
-through catalog_ranking.py with both --office and --rules to prepare
+through `cargo xtask catalog prepare` with both --office and --rules to prepare
 target/catalog-check. Use Java 25, Node 24, uv, Python 3, a C++ compiler
 and Rust. From the ferrolex root, choose a new output directory.
 

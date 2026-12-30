@@ -4,7 +4,7 @@ use super::{Result, fs};
 use sha2::{Digest, Sha512};
 use std::path::Path;
 
-struct Stream {
+pub(crate) struct Stream {
     state: [u32; 624],
     index: usize,
 }
@@ -20,6 +20,9 @@ impl Stream {
             .iter()
             .map(|p| u32::from_le_bytes(*p))
             .collect();
+        Self::seed(&keys)
+    }
+    pub(crate) fn seed(keys: &[u32]) -> Self {
         let mut state = [0u32; 624];
         state[0] = 19650218;
         let mix = |n: u32, m: u32| (n ^ (n >> 30)).wrapping_mul(m);
@@ -69,7 +72,7 @@ impl Stream {
     fn chance(&mut self, p: f64) -> bool {
         self.draw() < p
     }
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         loop {
             let x = (self.next() >> (n as u32).leading_zeros()) as usize;
             if x < n {

@@ -4,7 +4,7 @@ set -euo pipefail
 root=${1:?study directory}
 tables=${2:?ferrolex-words frequencies directory}
 folder="$root/domain-test"
-python3 -B scripts/choice_reserve.py "$root" --second
+cargo xtask prepare domain-test "$root"
 target/release/examples/catalog_probes "$root/all35" "$folder/core/input" en_US
 uv run --no-project --with rapidfuzz==4.0.1 python -B scripts/catalog_vectors.py \
   "$folder" "$root" "$tables" en_US --recover >"$folder/vectors"

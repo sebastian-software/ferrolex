@@ -1,4 +1,5 @@
 //! Prepare fixed spelling probes without distributing the original documents.
+pub mod reserve;
 use super::{Command, Result, Value, fs};
 use sha2::{Digest, Sha256};
 use std::{
@@ -10,14 +11,14 @@ use std::{
 type Pairs = Vec<(String, String)>;
 type Words = BTreeSet<String>;
 
-fn verify(path: &Path, digest: &str) -> Result<Vec<u8>> {
+pub(crate) fn verify(path: &Path, digest: &str) -> Result<Vec<u8>> {
     let bytes = fs::read(path)?;
     if format!("{:x}", Sha256::digest(&bytes)) != digest {
         return Err(format!("changed snapshot: {}", path.display()).into());
     }
     Ok(bytes)
 }
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.to_lowercase().replace('ß', "ss").replace('ς', "σ")
 }
 
@@ -68,7 +69,12 @@ fn native(dir: &Path, locale: &str, mode: &str, words: &[String]) -> Result<Vec<
         writeln!(input, "{w}")?;
     }
     std::io::Seek::rewind(&mut input)?;
-    let result = Command::new("target/hunspell/check")
+    let checker = if dir.ends_with("all35") {
+        dir.with_file_name("hunspell").join("check")
+    } else {
+        PathBuf::from("target/hunspell/check")
+    };
+    let result = Command::new(checker)
         .arg(mode)
         .arg(dir.join(format!("{locale}.aff")))
         .arg(dir.join(format!("{locale}.dic")))
@@ -129,7 +135,7 @@ fn extract(rows: Pairs, excluded: &Words, dir: &Path, locale: &str) -> Result<Pa
     Ok(eligible)
 }
 
-fn rows(path: impl AsRef<Path>) -> Result<Vec<Vec<String>>> {
+pub(crate) fn rows(path: impl AsRef<Path>) -> Result<Vec<Vec<String>>> {
     Ok(fs::read_to_string(path)?
         .lines()
         .filter(|s| !s.is_empty() && !s.starts_with('#'))
@@ -137,7 +143,7 @@ fn rows(path: impl AsRef<Path>) -> Result<Vec<Vec<String>>> {
         .collect())
 }
 
-pub fn observed(toefl: &str, archive: &str, dir: &str, score: bool) -> Result {
+pub(crate) fn excluded_words() -> Result<Words> {
     let mut excluded = Words::new();
     for entry in fs::read_dir("tests/data")? {
         let path = entry?.path();
@@ -153,6 +159,11 @@ pub fn observed(toefl: &str, archive: &str, dir: &str, score: bool) -> Result {
             }
         }
     }
+    Ok(excluded)
+}
+
+pub fn observed(toefl: &str, archive: &str, dir: &str, score: bool) -> Result {
+    let excluded = excluded_words()?;
     let raw = verify(
         Path::new(toefl),
         "5c10e36886fdba25e4c78ace49c0ade6a97fe87ac1f1d9f7d50efac784eccb05",
@@ -368,7 +379,7 @@ const LOCALES: [&str; 14] = [
     "pt_BR", "pt_PT", "ru_RU", "sv_SE",
 ];
 
-fn close(x: &str, y: &str) -> bool {
+pub(crate) fn close(x: &str, y: &str) -> bool {
     let a: Vec<_> = x.to_lowercase().chars().collect();
     let b: Vec<_> = y.to_lowercase().chars().collect();
     if a.len().abs_diff(b.len()) > 2 {
@@ -494,6 +505,81 @@ pub fn core(root: &str, prior: &str) -> Result {
     Ok(())
 }
 
+pub fn english(root: &str, kind: &str) -> Result {
+    let root = Path::new(root);
+    let mut excluded = Words::new();
+    for l in ["en_US", "en_GB"] {
+        let mut files = vec![root.join(format!("core/input/{l}.cases"))];
+        files
+            .extend(["dev", "devtest", "cases"].map(|k| root.join(format!("bench39/{l}.{k}.out"))));
+        for f in files {
+            for r in rows(f)? {
+                excluded.extend(r.iter().take(2).map(|w| fold(w)))
+            }
+        }
+    }
+    for r in rows(root.join("observed.tsv"))? {
+        if r[0] == "en_US" {
+            excluded.extend(r[1..].iter().map(|w| fold(w)))
+        }
+    }
+    let second = kind == "domain-test";
+    if second {
+        for r in rows(root.join("choice-test/core/input/en_US.cases"))? {
+            excluded.extend(r.iter().map(|w| fold(w)))
+        }
+    }
+    let mut pairs = BTreeMap::<String, Words>::new();
+    for r in rows(root.join("core/github.tsv"))? {
+        if let [code, x, y] = &r[..]
+            && code == "en"
+        {
+            pairs.entry(x.clone()).or_default().insert(y.clone());
+        }
+    }
+    let mut eligible = Pairs::new();
+    for (x, targets) in pairs {
+        if targets.len() == 1 {
+            let y = targets.into_iter().next().unwrap();
+            if !excluded.contains(&fold(&x)) && !excluded.contains(&fold(&y)) && close(&x, &y) {
+                eligible.push((x, y))
+            }
+        }
+    }
+    let accepted = reserve::valid(
+        root,
+        "en_US",
+        eligible
+            .iter()
+            .flat_map(|(x, y)| [x.clone(), y.clone()])
+            .collect(),
+    )?;
+    eligible.retain(|(x, y)| !accepted.contains(x) && accepted.contains(y));
+    eligible.sort_by_cached_key(|(x, y)| Sha256::digest(format!("{x}\t{y}")));
+    if eligible.len() < 2000 {
+        return Err("incomplete English reserve".into());
+    }
+    let mut rest = eligible.split_off(2000);
+    let inputs = folder(root, kind)?;
+    if second {
+        let seen: Words = eligible
+            .iter()
+            .flat_map(|(x, y)| [fold(x), fold(y)])
+            .collect();
+        rest.retain(|(x, y)| !seen.contains(&fold(x)) && !seen.contains(&fold(y)));
+        if rest.is_empty() {
+            return Err("empty final sample".into());
+        }
+        fs::write(
+            root.join(kind).join("final.txt"),
+            rest.iter()
+                .map(|(x, _)| format!("{x}\n"))
+                .collect::<String>(),
+        )?;
+        eligible.extend(rest);
+    }
+    save(&inputs, "en_US", "fresh", eligible)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

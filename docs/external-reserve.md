@@ -61,9 +61,9 @@ root=target/catalog-study
 while IFS=$'\t' read -r digest file url; do
   curl -fsSL "$url" -o "$root/$file"
 done <scripts/reserve_sources.tsv
-uv run --no-project --with rapidfuzz==4.0.1 python -B scripts/external_reserve.py "$root" ../ferrolex-words >"$root/reserve.txt"
+cargo xtask reserve "$root" ../ferrolex-words >"$root/reserve.txt"
 cmp scripts/reserve_expected.txt "$root/reserve.txt"
-uv run --no-project --with rapidfuzz==4.0.1 python -B -m unittest discover -s scripts
+cargo test --locked --manifest-path tools/Cargo.toml
 ```
 
 [First paired evaluation of the reserve](reserve-validation.md)

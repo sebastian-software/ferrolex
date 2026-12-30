@@ -1001,9 +1001,9 @@ for file in target/observed.tsv tests/data/misspellings-blind.tsv; do
   FERROLEX_EXPORT_CANDIDATES=1 target/release/examples/frequency_rank \
     target/dictionaries ../ferrolex-words/frequencies "$file" > "target/$(basename "$file").candidates"
 done
-python3 scripts/learn_errors.py target/observed.tsv.candidates
-python3 scripts/learn_errors.py target/observed.tsv.candidates --test target/misspellings-blind.tsv.candidates
-python3 scripts/test_learn_errors.py
+cargo xtask learn target/observed.tsv.candidates
+cargo xtask learn target/observed.tsv.candidates --test target/misspellings-blind.tsv.candidates
+cargo test --manifest-path tools/Cargo.toml learn::
 ```
 
 ### Version 2 ranking
@@ -1041,17 +1041,17 @@ from the repository root with the same v0.2.0 dictionary files used in
 the original experiment. Keep the generated data local with its credits.
 
 ```sh
-python3 scripts/augment_errors.py target/observed.tsv > target/augmented.tsv
+cargo xtask augment target/observed.tsv > target/augmented.tsv
 FERROLEX_AUGMENT=1 FERROLEX_EXPORT_CANDIDATES=1 cargo run --release \
   -p ferrolex-hunspell --example frequency_rank -- target/dictionaries \
   ../ferrolex-words/frequencies target/augmented.tsv > target/augmented.candidates
-python3 scripts/learn_errors.py target/observed.tsv.candidates --augment target/augmented.candidates
-python3 scripts/learn_errors.py target/observed.tsv.candidates --augment target/augmented.candidates \
+cargo xtask learn target/observed.tsv.candidates --augment target/augmented.candidates
+cargo xtask learn target/observed.tsv.candidates --augment target/augmented.candidates \
   --version 2 --test target/misspellings-blind.tsv.candidates \
-  --export target/models-v2 --reference target/python-v2.order
+  --export target/models-v2 --reference target/trained-v2.order
 cargo run --release -p ferrolex-suggest --example replay -- \
   target/models-v2 target/misspellings-blind.tsv.candidates > target/rust-v2.order
-cmp target/python-v2.order target/rust-v2.order
+cmp target/trained-v2.order target/rust-v2.order
 ```
 
 ### Repeated keystrokes in German
@@ -1125,7 +1125,7 @@ Run this after exporting the wider observed lists and training examples
 above with the same MERLIN archive used by `cargo xtask observed`.
 
 ```sh
-python3 scripts/evaluate_context.py target/merlin.zip \
+cargo xtask context target/merlin.zip \
   target/observed.tsv.candidates target/augmented.candidates
 ```
 
@@ -1157,7 +1157,7 @@ to the command above. Top-three hits rose from 930 with raw pairs to 940.
 The English spot check used single-token edits of at most two operations
 from WikiEdits-MultiGEC with unseen spellings and corrections. It shows
 no first-choice gain over single words. For the simulations, we applied
-one edit from `augment_errors.py` to dictionary words in corrected Wikipedia
+one edit from `cargo xtask augment` to dictionary words in corrected Wikipedia
 text, excluding training vocabulary and accepted inputs. German top-three
 hits were 1,160 versus 1,161 for single words. The simulated error distribution may differ from everyday writing.
 
@@ -1208,12 +1208,12 @@ on the observed samples only and compares every position on synthetic data.
 Keep these local artifacts with the credited source data.
 
 ```sh
-python3 scripts/learn_errors.py target/observed.tsv.candidates \
+cargo xtask learn target/observed.tsv.candidates \
   --test target/misspellings-blind.tsv.candidates --export target/models \
-  --reference target/python.order
+  --reference target/trained.order
 cargo run --release -p ferrolex-suggest --example replay -- \
   target/models target/misspellings-blind.tsv.candidates > target/rust.order
-cmp target/python.order target/rust.order
+cmp target/trained.order target/rust.order
 ```
 
 ### Reproducing the measurements

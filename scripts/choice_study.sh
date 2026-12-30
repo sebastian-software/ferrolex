@@ -3,7 +3,7 @@
 set -euo pipefail
 root=${1:?study directory}
 tables=${2:?ferrolex-words frequencies directory}
-python3 -B scripts/choice_reserve.py "$root"
+cargo xtask prepare choice-test "$root"
 target/release/examples/catalog_probes "$root/all35" "$root/choice-test/core/input" en_US
 uv run --no-project --with rapidfuzz==4.0.1 python -B scripts/catalog_vectors.py \
   "$root/choice-test" "$root" "$tables" en_US --recover >"$root/choice-test/vectors"

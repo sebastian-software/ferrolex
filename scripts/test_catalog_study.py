@@ -11,7 +11,6 @@ from catalog_study import (
     signatures,
     units,
 )
-from flores_samples import samples
 
 
 class CatalogStudy(unittest.TestCase):
@@ -42,13 +41,3 @@ class CatalogStudy(unittest.TestCase):
             ["bore", "bake"],
         )
         self.assertEqual(metrics([("x", []), ("x", ["a", "b", "x"])]), [0, 1, 1, 1])
-
-    def test_exclude_both_sides_across_splits(self):
-        excluded = {"example"}
-        lines = ["example each string appears once within these words"]
-        test = list(samples("en_US", lines, excluded, "devtest"))
-        self.assertTrue(test)
-        self.assertFalse(list(samples("en_US", lines, excluded, "dev")))
-        values = [word.casefold() for row in test for word in row[:2]]
-        self.assertNotIn("example", values)
-        self.assertEqual(len(values), len(set(values)))

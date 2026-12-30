@@ -2,7 +2,7 @@
 # Run from the repository root with a built words checkout and a prior catalog run.
 set -euo pipefail
 words=$(cd "${1:?ferrolex-words checkout}" && pwd)
-prior=$(cd "${2:?catalog_ranking output}" && pwd)
+prior=$(cd "${2:?catalog output}" && pwd)
 root=${3:-target/catalog-study}
 mkdir "$root"
 mkdir "$root"/{bench39,all35,wf39,ud39,score,external}
@@ -24,7 +24,7 @@ for (const locale of wantedLocales([])) {
 }
 JS
 curl -fsSL --retry 3 https://dl.fbaipublicfiles.com/nllb/flores200_dataset.tar.gz -o "$root/flores.tar.gz"
-python3 scripts/flores_samples.py "$root/flores.tar.gz" "$root/bench39" "$prior"
+cargo xtask flores "$root/flores.tar.gz" "$root/bench39" "$prior"
 while read -r code checksum url; do
   file="$root/ud39/$code.conllu"
   curl -fsSL --retry 3 "$url" -o "$file"

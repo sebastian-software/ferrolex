@@ -62,12 +62,12 @@ for set in pilot held; do
   FERROLEX_EXPORT_CANDIDATES=1 FERROLEX_WIDE_EXPORT=1 target/release/examples/frequency_rank \
     target/pilot "$words/frequencies" "target/$set.tsv" >"target/$set.candidates"
 done
-python3 scripts/learn_errors.py target/pilot.candidates --version 2 --export target/pilot-models
+cargo xtask learn target/pilot.candidates --version 2 --export target/pilot-models
 for locale in it_IT cs_CZ; do
-  python3 scripts/evaluate_context.py target/merlin.zip target/pilot.candidates \
+  cargo xtask context target/merlin.zip target/pilot.candidates \
     --locale "$locale" --pairs "$words/frequencies/${locale%_*}.pairs.tsv"
 done
-python3 scripts/learn_errors.py target/pilot.candidates --test target/held.candidates \
+cargo xtask learn target/pilot.candidates --test target/held.candidates \
   --version 2 --reference target/held.order
 cargo run --release -p ferrolex-suggest --example replay -- target/pilot-models target/held.candidates >target/rust-held.order
 cmp target/held.order target/rust-held.order
@@ -129,7 +129,7 @@ for lang in bg da el es fa fi fr hr hu ko lb-LU lt nl pl pt-BR pt-PT ro ru sk sl
   curl -fsSL "$base/$lang/DocumentList.xml" -o "target/office/$lang.xml" || exit 1
 done
 cargo build --release -p ferrolex-hunspell --example frequency_rank
-python3 scripts/catalog_ranking.py ../ferrolex-words target/catalog-run --office target/office >target/catalog-scores.txt
+cargo xtask catalog prepare ../ferrolex-words target/catalog-run --office target/office >target/catalog-scores.txt
 cargo run --release -p ferrolex-suggest --example replay -- target/catalog-run/models target/catalog-run/cases >target/catalog-rust.txt
 cmp target/catalog-run/order target/catalog-rust.txt
 ```
@@ -193,9 +193,9 @@ for lang in ar da el es fa fr lt nl pl pt ro ru sk sl sv uk; do
   done
 done
 run=target/catalog-check
-python3 scripts/catalog_ranking.py ../ferrolex-words "$run" --office target/office --rules target/rules
-python3 scripts/catalog_calibration.py "$run" --grid
-python3 scripts/catalog_calibration.py "$run"
+cargo xtask catalog prepare ../ferrolex-words "$run" --office target/office --rules target/rules
+cargo xtask catalog grid "$run"
+cargo xtask catalog calibrate "$run"
 cargo run --release -p ferrolex-suggest --example replay -- "$run/calibrated" "$run/calibrated/cases" >"$run/rust-order"
 cmp "$run/calibrated/order" "$run/rust-order"
 ```
