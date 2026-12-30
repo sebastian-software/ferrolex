@@ -60,3 +60,5 @@ Changed includes switches between two incorrect words.
 | de_DE | learner | 500 | 354 | 363 | 11 | 2 | 27 | 6 | 6 |
 | it_IT | inflection | 121 | 46 | 56 | 10 | 0 | 23 | 2 | 6 |
 | it_IT | merlin | 979 | 773 | 821 | 50 | 2 | 69 | 4 | 9 |
+
+[External validation on German and Italian Wikipedia edits](wiki-validation.md)

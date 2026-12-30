@@ -61,12 +61,12 @@ def vector(x, w, docs, freq, pairs):
     ]
 
 
-def prepare(root, tables, rows):
-    pools = {(l, k, x): words for l, k, _, _, _, x, words, *_ in samples(root)}
+def prepare(root, tables, rows, documents=learner_documents, models=samples):
+    pools = {(l, k, x): words for l, k, _, _, _, x, words, *_ in models(root)}
     for locale in ("de_DE", "it_IT"):
         group = [r for r in rows if r[0] == locale]
         docs = index_docs(
-            (seq for lang, seq in learner_documents(root) if lang == locale),
+            (seq for lang, seq in documents(root) if lang == locale),
             {r[-1] for r in group},
         )
         freq, pairs = counts(root, tables, locale[:2])
@@ -96,8 +96,6 @@ def folds(rows):
 
 
 def predict(rows):
-    from sklearn.ensemble import HistGradientBoostingClassifier
-
     groups = folds(rows)
     for i in range(5):
         train = [
@@ -106,26 +104,33 @@ def predict(rows):
             if group != i
             for v, w in zip(features, words)
         ]
-        model = HistGradientBoostingClassifier(
-            max_leaf_nodes=12,
-            max_iter=100,
-            l2_regularization=1,
-            early_stopping=False,
-            random_state=0,
+        held = [r for group, r in zip(groups, rows) if group == i]
+        yield from score_rows(train, held)
+
+
+def score_rows(train, test):
+    from sklearn.ensemble import HistGradientBoostingClassifier
+
+    model = HistGradientBoostingClassifier(
+        max_leaf_nodes=12,
+        max_iter=100,
+        l2_regularization=1,
+        early_stopping=False,
+        random_state=0,
+    )
+    model.fit(*zip(*train))
+    held = [r[:-1] for r in test]
+    scores = iter(model.decision_function([v for *_, vs in held for v in vs]))
+    for locale, kind, goal, prior, split, words, features in held:
+        yield (
+            locale,
+            kind,
+            goal,
+            prior,
+            split,
+            words,
+            [next(scores) for _ in features],
         )
-        model.fit(*zip(*train))
-        held = [r[:-1] for group, r in zip(groups, rows) if group == i]
-        scores = iter(model.decision_function([v for *_, vs in held for v in vs]))
-        for locale, kind, goal, prior, split, words, features in held:
-            yield (
-                locale,
-                kind,
-                goal,
-                prior,
-                split,
-                words,
-                [next(scores) for _ in features],
-            )
 
 
 def choose(previous, words, scores):

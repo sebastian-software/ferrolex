@@ -25,12 +25,12 @@ def samples(root, grid=False):
                     yield row
 
 
-def evidence(root, rows):
+def evidence(root, rows, documents=learner_documents):
     wanted = defaultdict(set)
     found = defaultdict(lambda: defaultdict(set))
     for locale, _, _, _, _, typo, *_ in rows:
         wanted[locale].add(typo)
-    docs = list(learner_documents(root))
+    docs = list(documents(root))
     for locale, sequences in docs:
         for tokens in sequences:
             collect(tokens, wanted[locale], found[locale])
@@ -64,7 +64,11 @@ def decisions(root, tables, grid=False):
         )
         if not expected or actual != expected:
             raise ValueError("Incomplete inflection predictions")
-    contexts, info = evidence(root, rows)
+    yield from rank_rows(root, tables, rows, learner_documents, grid)
+
+
+def rank_rows(root, tables, rows, documents, grid=False):
+    contexts, info = evidence(root, rows, documents)
     last = None
     for locale, kind, n, target, old, typo, words, raw, other, challenger in rows:
         if locale != last:
