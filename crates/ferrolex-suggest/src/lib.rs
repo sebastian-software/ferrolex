@@ -17,6 +17,8 @@
 #![forbid(unsafe_code)]
 
 pub mod error_model;
+mod form_index;
+pub use form_index::FormIndex;
 mod learned;
 pub use learned::LearnedRanker;
 

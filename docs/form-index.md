@@ -1,8 +1,9 @@
 # Filtering the second candidate search
 
 The [cost study](ranking-cost.md) identified the vocabulary scan as the
-largest measured part of the second pass. This Python implementation
-indexes folded spellings once per vocabulary. The ranking model, edit
+largest measured part of the second pass. The reserve study now uses
+a Rust index over folded spellings. Python provides the reference search.
+The ranking model, edit
 radius and maximum of 12 additions stay fixed.
 
 ## Why the filter preserves recall
@@ -62,6 +63,34 @@ candidate lists and selected winners against the #426 exports. The test
 suite enumerates every string up to length five over a three-character
 alphabet and checks recall against Levenshtein distance at radii 0–4.
 
+## Native reserve search
+
+`ferrolex_suggest::FormIndex` borrows folded strings and returns vocabulary
+positions and exact Levenshtein distances in input order. The caller must
+fold queries and keys identically. Each length bucket keeps up to 256
+occurrence masks. Once full, it treats any missing mask as a possible
+match. This bounds mask storage for diverse alphabets. The exact distance
+check removes any extra hits before scoring.
+
+The reserve study runs the `form_search` example once per source and locale.
+Python sends the key count, one key per line, then one query per line. Each
+output line contains position-distance pairs for one query. Python still
+prepares the vocabulary, folds text, excludes documents, scores candidates
+and applies the ranking model. The regular suggester and Hunspell behavior
+are unchanged. No reserve vocabulary or corpus evidence ships in the crate.
+
+One local replay matched all ordered keys and distances from the indexed
+Python search across 5,818 inputs. The scan, Python index and native batch
+also agreed on scored additions, incumbent scores and promotions. Regenerating
+the eight feature sets reproduced the frozen rows.
+
+The eight native batches took 2.46 seconds in total, including process startup,
+index construction and transport. Decoding, scoring and promotion took another
+5.30 seconds. The indexed Python search including scoring and promotion took
+11.26 seconds with its index already built. These are summed wall times from
+one replay. The batch shares work for identical folded queries. These numbers
+do not estimate individual request latency or the cost of the full ranker.
+
 ## Reproduce
 
 Run the [reserve validation](reserve-validation.md#reproduce) to populate
@@ -70,6 +99,7 @@ them at the revision below first. Extract the baseline module into an
 empty temporary directory so the benchmark can import it as old_search.
 
 ```bash
+cargo build --release -p ferrolex-suggest --example form_search
 baseline=$(mktemp -d)
 git show 9c1b7d9c2d72512ed5d5c148883a621d9e232629:scripts/form_candidates.py >"$baseline/old_search.py"
 PYTHONPATH="$baseline" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \

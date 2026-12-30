@@ -7,9 +7,11 @@ from concurrent.futures import ProcessPoolExecutor
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from catalog_vectors import fold
 from choice_challenger import enriched
 from first_choice import experiment
 from form_candidates import evaluate, expand_rows
+from form_index import NativeBatch
 from form_ranking import choose, measure, prepare, score_rows
 from inflection_report import rank_rows
 from reserve_inputs import load_cases
@@ -55,8 +57,12 @@ def features(args):
     labels = {(r[1], r[5]): y for r, y in group}
     valid = set((folder / f"{locale}.valid").read_text().splitlines())
     ranked = list(rank_rows(root, tables, rows, documents))
+
+    def search(keys):
+        return NativeBatch(keys, (fold(r[2]) for r in ranked))
+
     expanded = list(
-        expand_rows(root, tables, ranked, documents, lambda *_: labels, valid)
+        expand_rows(root, tables, ranked, documents, lambda *_: labels, valid, search)
     )
     data = list(prepare(root, tables, expanded, documents, lambda _: rows))
     path = folder / f"{source}-{locale}.features"

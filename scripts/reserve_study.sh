@@ -5,6 +5,7 @@ tables=${2:?frequencies directory}
 folder="$root/reserve-run"
 python3 -B scripts/reserve_inputs.py "$root"
 cargo build --release -p ferrolex-hunspell --example catalog_probes
+cargo build --release -p ferrolex-suggest --example form_search
 python3 -B scripts/reserve_context.py "$root" "$tables"
 probe() {
   local locale=$1
