@@ -1,6 +1,7 @@
 //! Optional ranking for the reviewed UTF-8 dictionary bundles.
 mod affix;
 mod beginnings;
+mod choice;
 mod common;
 mod expansion;
 mod multi;
@@ -64,6 +65,7 @@ impl Candidates {
 struct Indexes<'a> {
     candidates: Mutex<Candidates>,
     model: LearnedRanker,
+    grouped_choice: bool,
     pairs: Option<pairs::Pairs>,
     counts: FxHashMap<&'a str, u64>,
     expansion: Option<Expansion<'a>>,
@@ -330,6 +332,9 @@ impl Ranking {
                 };
                 let pairs = pairs();
                 Ok(Indexes {
+                    grouped_choice: matches!(locale, "de_DE" | "it_IT")
+                        && weights.starts_with("ferrolex-errors-v2\t")
+                        && pairs.is_some(),
                     model: if pairs.is_some() {
                         model.with_tatoeba_context()
                     } else {
@@ -446,6 +451,7 @@ impl Ranking {
     fn rerank(&self, typo: &str, words: &mut [String], neighbors: (Option<&str>, Option<&str>)) {
         let indexes = self.borrow_dependent();
         let frequency = |key: &str| indexes.counts.get(key).copied().unwrap_or(1);
+        let has_evidence = std::cell::Cell::new(false);
         if let Some(pairs) = &indexes.pairs {
             indexes.model.rerank_with_context(
                 typo,
@@ -453,10 +459,20 @@ impl Ranking {
                 frequency,
                 neighbors.0,
                 neighbors.1,
-                |left, right| pairs.count(left, right),
+                |left, right| {
+                    let count = pairs.count(left, right);
+                    if count > 0 {
+                        has_evidence.set(true);
+                    }
+                    count
+                },
             );
         } else {
             indexes.model.rerank(typo, words, frequency);
+        }
+        // Preserve the contextual winner when the bundle knows a neighboring pair.
+        if indexes.grouped_choice && !has_evidence.get() {
+            choice::promote(typo, words, &indexes.counts);
         }
     }
 }
@@ -511,6 +527,44 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bundle_choice_preserves_pair_evidence_on_cache_hits() {
+        let source = format!("# Source SHA-256: {}", "b".repeat(64));
+        let dir = std::env::temp_dir().join(format!("ferrolex-choice-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("it.freq.tsv"),
+            format!("# ferrolex-frequency-v1 it\n{source}\ncat\t2\ncut\t1000000\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("it.pairs.tsv"),
+            format!("# ferrolex-pairs-v1 it\n{source}\na\tcat\t100\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("it.errors-v2.tsv"),
+            "ferrolex-errors-v2\tit\n0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0",
+        )
+        .unwrap();
+        let dict = import(AFF, DIC)
+            .unwrap()
+            .with_bundle(&dir.join("it_IT.aff"), AFF, DIC);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(dict.suggest_within("cet", None).words, ["cut", "cat"]);
+        assert_eq!(
+            dict.suggest_with_context("cet", Some("a"), None, None)
+                .words,
+            ["cat", "cut"]
+        );
+        assert_eq!(
+            dict.suggest_with_context("cet", Some("unknown"), None, None)
+                .words,
+            ["cut", "cat"]
+        );
+        assert!(!dict.contains("cet"));
     }
 
     #[test]

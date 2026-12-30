@@ -618,6 +618,7 @@ dependencies = [
  "proptest",
  "rustc-hash",
  "self_cell",
+ "unicode-normalization",
 ]
 
 [[package]]

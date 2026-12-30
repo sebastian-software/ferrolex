@@ -21,6 +21,7 @@ ferrolex-core.workspace = true
 ferrolex-suggest.workspace = true
 rustc-hash.workspace = true
 self_cell.workspace = true
+unicode-normalization.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
