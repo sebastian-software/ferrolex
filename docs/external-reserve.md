@@ -65,3 +65,5 @@ uv run --no-project --with rapidfuzz==4.0.1 python -B scripts/external_reserve.p
 cmp scripts/reserve_expected.txt "$root/reserve.txt"
 uv run --no-project --with rapidfuzz==4.0.1 python -B -m unittest discover -s scripts
 ```
+
+[First paired evaluation of the reserve](reserve-validation.md)

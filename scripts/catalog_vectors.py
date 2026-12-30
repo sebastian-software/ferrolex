@@ -101,6 +101,8 @@ def prepare(root, prior, tables, locale, core=False, recover=False):
         if len(probes) != len(sources):
             raise ValueError(f"{locale}: missing reference probes")
         for source, line in zip(sources, probes):
+            if line.split("\t")[4] in ("AcceptedInput", "RejectedTarget"):
+                continue
             groups.setdefault(source, []).append(line.split("\t"))
     for kind in () if core else ("office", "rules", "reserve", "merlin"):
         path = prior / f"{locale}.{kind}.out"

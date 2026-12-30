@@ -65,6 +65,8 @@ def prepare(root, tables, rows, documents=learner_documents, models=samples):
     pools = {(l, k, x): words for l, k, _, _, _, x, words, *_ in models(root)}
     for locale in ("de_DE", "it_IT"):
         group = [r for r in rows if r[0] == locale]
+        if not group:
+            continue
         docs = index_docs(
             (seq for lang, seq in documents(root) if lang == locale),
             {r[-1] for r in group},
