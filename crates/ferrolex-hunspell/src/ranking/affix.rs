@@ -1,10 +1,10 @@
 //! Single-affix expansion for the UTF-8 benchmark dictionaries. The index
-//! proposes spellings. Hunspell itself checks the conditions and derivation.
-use super::Result;
+//! proposes spellings. Hunspell itself checks their derivation.
 use super::beginnings::{Beginning, Match, PREFIX};
 use super::common::{Matcher, State};
 use super::engine::HunspellDictionary;
 use super::search::Restricted;
+use super::{Condition, Result};
 use rustc_hash::FxHashMap;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -62,31 +62,55 @@ fn literal(field: &str) -> &str {
     if field == "0" { "" } else { field }
 }
 
-/// The flags of entries and rules that must not be used for suggestions.
-fn restriction_flags(aff: &str) -> Result<Vec<&str>> {
-    let mut blocked = Vec::new();
-    for line in aff.lines() {
-        let mut fields = line.split_whitespace();
-        match fields.next() {
-            Some("FLAG" | "AF") => return Err("unsupported flag encoding or alias".into()),
-            Some("NOSUGGEST" | "SUBSTANDARD" | "FORBIDDENWORD") => {
-                blocked.push(fields.next().ok_or("missing restriction flag")?);
-            }
-            _ => {}
-        }
-    }
-    Ok(blocked)
+/// The flags that restrict entries and rules.
+struct Flags<'a> {
+    /// Those that must not be used for suggestions.
+    blocked: Vec<&'a str>,
+    only_in_compound: Option<&'a str>,
 }
 
-/// The numbers of the rules that each flag allows.
-type Groups = HashMap<char, Vec<u16>>;
+impl<'a> Flags<'a> {
+    fn new(aff: &'a str) -> Result<Self> {
+        let mut result = Self {
+            blocked: Vec::new(),
+            only_in_compound: None,
+        };
+        for line in aff.lines() {
+            let mut fields = line.split_whitespace();
+            match fields.next() {
+                Some("FLAG" | "AF") => return Err("unsupported flag encoding or alias".into()),
+                Some("NOSUGGEST" | "SUBSTANDARD" | "FORBIDDENWORD") => {
+                    let flag = fields.next().ok_or("missing restriction flag")?;
+                    result.blocked.push(flag);
+                }
+                Some("ONLYINCOMPOUND") => result.only_in_compound = fields.next(),
+                _ => {}
+            }
+        }
+        Ok(result)
+    }
 
-fn read_rules(aff: &str, restricted: impl Fn(&str) -> bool) -> Result<(Vec<Rule<'_>>, Groups)> {
+    fn are_blocked(&self, flags: &str) -> bool {
+        self.blocked.iter().any(|flag| flags.contains(flag))
+    }
+
+    /// Whether an entry with these flags is a word outside of compounds.
+    fn allow_words(&self, flags: &str) -> bool {
+        self.only_in_compound
+            .is_none_or(|flag| !flags.contains(flag))
+    }
+}
+
+/// The rules that a flag allows, and the conditions of each of them. One is enough.
+type Groups = HashMap<char, Vec<(u16, Vec<Condition>)>>;
+
+fn read_rules<'a>(aff: &'a str, restrictions: &Flags<'_>) -> Result<(Vec<Rule<'a>>, Groups)> {
     let mut rules = Vec::new();
     let mut groups = Groups::new();
     for line in aff.lines() {
         let fields: Vec<_> = line.split_whitespace().collect();
-        let [kind @ ("PFX" | "SFX"), flag, strip, addition, _, ..] = fields.as_slice() else {
+        let [kind @ ("PFX" | "SFX"), flag, strip, addition, condition, ..] = fields.as_slice()
+        else {
             continue;
         };
         let (add, continuation) = addition.split_once('/').unwrap_or((addition, ""));
@@ -96,19 +120,31 @@ fn read_rules(aff: &str, restricted: impl Fn(&str) -> bool) -> Result<(Vec<Rule<
             stripped: literal(strip).chars().count(),
             add: literal(add),
         };
-        if restricted(continuation) || !rule.add.chars().all(char::is_alphabetic) {
+        if restrictions.are_blocked(continuation) || !rule.add.chars().all(char::is_alphabetic) {
             continue;
         }
+        let condition = Condition::new(rule.prefix, rule.strip, condition);
         // Multiple conditions often generate exactly the same spelling.
-        let ids = groups
+        let group = groups
             .entry(flag.chars().next().ok_or("missing affix flag")?)
             .or_default();
-        if !ids.iter().any(|&id| rules[usize::from(id)] == rule) {
-            ids.push(u16::try_from(rules.len())?);
+        let is_same = |(id, _): &&mut (u16, _)| rules[usize::from(*id)] == rule;
+        if let Some((_, conditions)) = group.iter_mut().find(is_same) {
+            conditions.push(condition);
+        } else {
+            group.push((u16::try_from(rules.len())?, vec![condition]));
             rules.push(rule);
         }
     }
     Ok((rules, groups))
+}
+
+/// Whether a word that consists of two parts starts with this text.
+fn starts_with((first, second): (&str, &str), text: &str) -> bool {
+    first.starts_with(text)
+        || text
+            .strip_prefix(first)
+            .is_some_and(|rest| second.starts_with(rest))
 }
 
 /// The numbers of the rule lists, first of those that can change the beginnings of the
@@ -118,9 +154,14 @@ type KnownLists = [FxHashMap<Box<[u16]>, u32>; 2];
 impl<'a> Affixes<'a> {
     /// Also returns the beginnings of the forms.
     pub(super) fn new(aff: &'a str, dic: &'a str) -> Result<(Self, Vec<Beginning>)> {
-        let blocked = restriction_flags(aff)?;
-        let restricted = |flags: &str| blocked.iter().any(|flag| flags.contains(flag));
-        let (rules, groups) = read_rules(aff, restricted)?;
+        let restrictions = Flags::new(aff)?;
+        let (rules, groups) = read_rules(aff, &restrictions)?;
+        // With one of them, a form can also be correct because of a prefix and a suffix.
+        let prefixes: Vec<_> = rules
+            .iter()
+            .filter(|rule| rule.prefix && !rule.add.is_empty())
+            .map(|rule| rule.add)
+            .collect();
         let added: Vec<_> = rules.iter().map(|rule| rule.add.chars().count()).collect();
         let mut result = Self {
             dic,
@@ -131,7 +172,7 @@ impl<'a> Affixes<'a> {
         };
         let mut known = KnownLists::default();
         let mut stems = Vec::new();
-        let (mut kept, mut changed) = (Vec::new(), Vec::new());
+        let (mut kept, mut changed, mut letters) = (Vec::new(), Vec::new(), Vec::new());
         u32::try_from(dic.len())?;
         // Bound the cross product of flags and rules for custom dictionaries.
         let mut remaining = 8_000_000_usize;
@@ -143,27 +184,40 @@ impl<'a> Affixes<'a> {
             let Some((stem, flags)) = entry.split_once('/') else {
                 continue;
             };
-            if restricted(flags) || !stem.chars().all(char::is_alphabetic) {
+            if restrictions.are_blocked(flags) || !stem.chars().all(char::is_alphabetic) {
                 continue;
             }
+            let is_word = restrictions.allow_words(flags);
             let start = u32::try_from(stem.as_ptr() as usize - dic.as_ptr() as usize)?;
-            let length = stem.chars().count();
+            letters.clear();
+            letters.extend(stem.chars());
             kept.clear();
             changed.clear();
             for flag in flags.chars() {
-                let Some(ids) = groups.get(&flag) else {
+                let Some(group) = groups.get(&flag) else {
                     continue;
                 };
                 remaining = remaining
-                    .checked_sub(ids.len())
+                    .checked_sub(group.len())
                     .ok_or("too many affix expansions")?;
-                for &id in ids {
+                for &(id, ref conditions) in group {
                     let rule = result.rules[usize::from(id)];
                     let Some((first, second)) = rule.apply(stem) else {
                         continue;
                     };
-                    let rest = length - rule.stripped;
+                    let rest = letters.len() - rule.stripped;
                     if rest + added[usize::from(id)] > MAX_FORM {
+                        continue;
+                    }
+                    let unchanged = if rule.prefix {
+                        &letters[rule.stripped..]
+                    } else {
+                        &letters[..rest]
+                    };
+                    // Otherwise, only a coincidence can make the form correct.
+                    let is_met = |condition: &Condition| condition.accepts(unchanged);
+                    let is_form = is_word && conditions.iter().any(is_met);
+                    if !is_form && !prefixes.iter().any(|add| starts_with((first, second), add)) {
                         continue;
                     }
                     if rule.prefix || rest < PREFIX {
@@ -275,13 +329,14 @@ pub(super) fn retain_derived(
     forms: &mut Vec<String>,
 ) {
     let mut derivations = super::derivations(dictionary);
+    let mut text = String::new();
     forms.retain(|word| {
         !restricted.contains(word)
-            && matches!(
-                derivations.parts(word),
-                [part] if !part.root.affixes.is_empty()
-                    && !restricted.contains_stem(&part.root.word)
-            )
+            && derivations.is_form(word, |stem| {
+                text.clear();
+                text.extend(stem);
+                !restricted.contains(&text)
+            })
     });
 }
 
@@ -322,4 +377,26 @@ fn align_rest(
         }
     }
     Some(end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::starts_with;
+
+    #[test]
+    fn texts_can_end_in_both_parts_of_a_word() {
+        for (text, expected) in [
+            ("", true),
+            ("un", true),
+            ("ung", true),
+            ("unge", true),
+            ("ungern", true),
+            ("unger ", false),
+            ("ungerne", false),
+            ("ur", false),
+            ("ge", false),
+        ] {
+            assert_eq!(starts_with(("ung", "ern"), text), expected, "{text}");
+        }
+    }
 }

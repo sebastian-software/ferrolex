@@ -173,8 +173,15 @@ impl LearnedRanker {
         let costs = Costs::new(&self.locale, typo);
         let mut scores = [0.; V2_LIMIT];
         let (mut candidate, mut distances) = (Vec::new(), Vec::new());
+        let mut lower = String::new();
         for (i, word) in head.iter().enumerate() {
-            let lower = word.to_lowercase();
+            if word.is_ascii() {
+                lower.clear();
+                lower.push_str(word);
+                lower.make_ascii_lowercase();
+            } else {
+                lower = word.to_lowercase();
+            }
             let key = if lower.contains('’') {
                 Cow::Owned(lower.replace('’', "'"))
             } else {

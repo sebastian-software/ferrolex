@@ -7,6 +7,7 @@ use proptest::prelude::*;
 
 use crate::dictionary::Dictionary;
 use crate::edit_filter::{EditFilter, longest_ending};
+use crate::explanation::Derivations;
 use crate::hunspell::Hunspell;
 use crate::loading::{ImportOptions, load};
 use crate::part_roots::PartRoots;
@@ -116,6 +117,30 @@ proptest! {
                 let ending = longest_ending(&fast, &word, endings).map(|(tail, _)| tail);
                 prop_assert_eq!(ending, Ok(0), "{:?}", word);
             }
+        }
+    }
+
+    // Asking for a yes or no must give the same answer as looking at the parts.
+    #[test]
+    fn forms_are_words_with_one_affixed_part(
+        directives in WORD_FORMATION,
+        cleaning in "(FORBIDDENWORD B\n)?(IGNORE 1\n|ICONV 1\nICONV 1 b\n)?",
+        rules in affix_rules(),
+        entries in prop::collection::vec("([aAb]{1,4}|[ab1]{1,3}|[a.]{1,3})/[A-D]{1,4}", 1..5),
+        other in "[aAb]{1,3}",
+        letters in prop::sample::select(vec![['a', 'b'], ['A', 'b'], ['b', '1'], ['a', '.']]),
+    ) {
+        let dictionary = load_dictionary(&(directives + &cleaning + &rules), &entries);
+        let cache = SuggesterCache::prepared(&dictionary, false);
+        let mut derivations = Derivations::new(&dictionary, cache.compound_starts.as_ref());
+        let accepts = |stem: &[char]| !stem.starts_with(&crate::to_chars(&other));
+        for word in all_words(letters) {
+            let word: String = word.into_iter().collect();
+            let expected = matches!(
+                derivations.parts(&word),
+                [part] if !part.root.affixes.is_empty() && accepts(&part.root.word)
+            );
+            prop_assert_eq!(derivations.is_form(&word, accepts), expected, "{}", word);
         }
     }
 

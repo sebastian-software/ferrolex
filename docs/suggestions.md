@@ -959,6 +959,56 @@ needed four times as much memory and was not faster. Checking the flags of an
 entry before the conditions of its affixes saved only 0.4% of the
 instructions.
 
+### Trying fewer candidates in the ranking
+
+The ranking searches its own indexes for more candidates and checks each of
+them against the dictionary. In our samples, all roots passed this check, and
+about 40% of the derived forms failed it. Both now cost less.
+
+Loading checks the roots once, in four threads, and keeps only the correct
+ones. A query no longer checks them.
+
+The affix index ignored the conditions of affix rules, for example that a rule
+only applies after certain letters. It now leaves out forms whose condition is
+not met, and forms of entries that are only allowed in compounds. It keeps a
+form that starts with the text of a prefix rule, because another entry with
+that prefix can make it correct.
+
+Edits of a candidate now go through the same filter as the edits of the main
+search before the dictionary checks them. Before the ranking accepts a derived
+form, it only asks whether the word is a form of an entry and no longer
+collects all parts of its analysis.
+
+The [grouped choice](native-choice.md) of the first suggestion for de_DE and
+it_IT now compares words with the quick alignment of the other steps. It only
+removes accents and compares again if one of the words has any.
+
+We compared the same 550 queries per locale against `2b96637` in the same way
+as in the previous step.
+
+| Locale | Median (ms) | p95 (ms) | Instructions per query (million) | Live heap (MB) |
+| --- | ---: | ---: | ---: | ---: |
+| de_DE | 0.26 → 0.24 | 0.54 → 0.46 | 2.6 → 2.2 | 84.0 → 79.3 |
+| de_AT | 0.26 → 0.24 | 0.52 → 0.46 | 2.5 → 2.1 | 85.1 → 80.3 |
+| en_US | 0.11 → 0.11 | 0.34 → 0.28 | 1.3 → 1.1 | 29.4 → 27.5 |
+
+Slow queries gain the most. Among the German typos of the ordered lists below,
+the slowest query dropped from 3.7 to 2.1 ms. On the 150 synthetic German
+compound queries, median latency dropped from 0.29 to 0.27 ms and the slowest
+query from 8.1 to 1.1 ms. Loading time and the peak memory while loading did
+not change noticeably.
+
+The lists changed slightly. In 79 of the 11,660 ordered lists, capitalized
+words such as "Lees", "Mares", "Poste" and "Herze" disappeared. They are
+correct for other reasons, but the ranking had only found them through an affix
+rule whose condition was not met. No list gained a word, no first suggestion
+changed, and the hit rates for the first 1, 3, 5 and 10 suggestions stayed the
+same. The 240 Hungarian and Arabic lists without ranking matched.
+
+Two other ideas did not pay off. A smaller alignment for the error model saved
+2% of the instructions and no time. Checking all derived forms while loading
+would take half a second of processor time for German.
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.

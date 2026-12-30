@@ -83,7 +83,21 @@ impl<'w> EditFilter<'w> {
     }
 
     /// Whether the candidate, which only differs from the word in the changed characters,
-    /// can be correct.
+    /// can be correct. This also checks what can follow the text before them.
+    pub(crate) fn might_accept_edit(
+        &self,
+        candidate: &[char],
+        changed: Range<usize>,
+    ) -> Checked<bool> {
+        if let Some(&c) = candidate.get(changed.start)
+            && !self.might_follow(changed.start, c)?
+        {
+            return Ok(false);
+        }
+        self.might_accept(candidate, changed)
+    }
+
+    /// Does the same if the first changed character can follow the text before it.
     pub(crate) fn might_accept(&self, candidate: &[char], changed: Range<usize>) -> Checked<bool> {
         let Some(parts) = &self.parts else {
             return Ok(true);

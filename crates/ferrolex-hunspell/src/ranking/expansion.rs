@@ -29,7 +29,7 @@ impl<'a> Expansion<'a> {
     }
 
     /// The roots within two edits, and the other spellings that one affix gives. Both are
-    /// sorted. Hunspell still has to check them.
+    /// sorted. Hunspell still has to check the forms.
     pub(super) fn near(&self, matcher: &Matcher<'_>) -> (Vec<&'a str>, Vec<String>) {
         let (mut roots, mut forms, mut states) = (Vec::new(), Vec::new(), Vec::new());
         self.beginnings.near(matcher, |near| {
@@ -52,20 +52,14 @@ impl<'a> Expansion<'a> {
         (roots, forms)
     }
 
-    /// Adds those of the roots from [`Self::near`] that are correct.
-    pub(super) fn add_roots(
-        dictionary: &HunspellDictionary,
-        mut roots: Vec<&str>,
-        words: &mut Vec<String>,
-    ) {
+    /// Adds the roots from [`Self::near`].
+    pub(super) fn add_roots(mut roots: Vec<&str>, words: &mut Vec<String>) {
         for word in &*words {
             if let Ok(index) = roots.binary_search(&&word[..]) {
                 roots.remove(index);
             }
         }
-        let mut is_correct = super::entry_checker(dictionary);
-        let correct = roots.into_iter().filter(|root| is_correct(root));
-        words.extend(correct.map(str::to_owned));
+        words.extend(roots.into_iter().map(str::to_owned));
     }
 
     /// Adds those of the forms from [`Self::near`] that are correct. They differ from all
@@ -88,13 +82,13 @@ impl<'a> Expansion<'a> {
 mod tests {
     use super::super::affix::retain_derived;
     use super::super::common::distance;
-    use super::super::engine::import;
+    use super::super::engine::{AcceptedPiece, Explanation, import};
     use super::*;
     use proptest::prelude::*;
     use std::collections::BTreeSet;
 
     fn expansion<'a>(aff: &'a str, dic: &'a str) -> Expansion<'a> {
-        let roots = Index::new(aff, dic).expect("fixture");
+        let roots = Index::new(aff, dic, |roots| vec![true; roots.len()]).expect("fixture");
         let forms = Affixes::new(aff, dic).expect("fixture");
         let multiple = Multi::new(&roots.0, std::iter::empty());
         Expansion::new(roots, forms, multiple).expect("fixture")
@@ -157,6 +151,81 @@ mod tests {
             let dic = format!("{}\n{}/SP\n", stems.len(), stems.join("/SP\n"));
             let index = expansion(aff, &dic);
             prop_assert_eq!(near(&index, &typo), all_near(&stems, &rules, &typo));
+        }
+    }
+
+    proptest! {
+        // The index leaves out most of the forms that are not correct, but no others.
+        #[test]
+        fn finds_all_words_with_one_affix(
+            stems in prop::collection::vec("[ab]{2,5}/[STPQXC]{1,4}", 1..6),
+            rules in prop::collection::vec(
+                (
+                    "(0|a|b|ab|ba)",
+                    "(0|a|b|ab|bb)",
+                    prop::sample::select(vec![".", "a", "b", "ab", "[^a]b", "[ab]", "a[^b]"]),
+                ),
+                8,
+            ),
+        ) {
+            let mut aff = vec!["SET UTF-8\nONLYINCOMPOUND X\nCOMPOUNDFLAG C\nCOMPOUNDMIN 2".to_owned()];
+            let flags = ["SFX S", "SFX T", "PFX P", "PFX Q"];
+            for (flag, rules) in flags.into_iter().zip(rules.chunks(2)) {
+                aff.push(format!("{flag} Y 2"));
+                for (strip, add, condition) in rules {
+                    aff.push(format!("{flag} {strip} {add} {condition}"));
+                }
+            }
+            let aff = aff.join("\n");
+            let dic = format!("{}\n{}\n", stems.len(), stems.join("\n"));
+            let dictionary = import(aff.as_bytes(), dic.as_bytes()).expect("fixture");
+            let index = expansion(&aff, &dic);
+            for word in (4..=7).flat_map(|length| words(['a', 'b'], length)) {
+                if let Explanation::Accepted(pieces) = dictionary.explain(&word)
+                    && let [AcceptedPiece::Word(derivation)] = &pieces[..]
+                    && derivation.affixes.len() == 1
+                {
+                    let (roots, forms) = near(&index, &word);
+                    let is_found = roots.contains(&&word[..]) || forms.contains(&word);
+                    prop_assert!(is_found, "{word} from {derivation:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_forms_of_restricted_entries() {
+        let aff = "SET UTF-8\nNOSUGGEST !\nSFX S Y 1\nSFX S 0 s .\n";
+        let dic = "2\nplant/S\nplanet/S!\n";
+        let dictionary = import(aff.as_bytes(), dic.as_bytes()).expect("fixture");
+        let index = expansion(aff, dic);
+        let mut forms = ["plants", "planet", "planets"].map(String::from).to_vec();
+        retain_derived(&dictionary, &index.roots.restricted, &mut forms);
+        assert_eq!(forms, ["plants"]);
+    }
+
+    #[test]
+    fn finds_forms_of_other_entries_with_a_prefix() {
+        // The entry "klar" is only part of compounds, and "unklar" takes no suffix.
+        let aff = "SET UTF-8\nONLYINCOMPOUND X\nSFX S Y 2\nSFX S 0 es [^e]\nSFX S 0 s e\n\
+                   PFX U Y 1\nPFX U 0 un .\n";
+        let dic = "4\nunklar/SX\nklar/SU\nrar/SX\nunwahr/S\n";
+        let dictionary = import(aff.as_bytes(), dic.as_bytes()).expect("fixture");
+        let index = expansion(aff, dic);
+        for (typo, proposed, correct) in [
+            ("unklraes", &["unklares", "unklars"][..], &["unklares"][..]),
+            (
+                "unklrs",
+                &["unklar", "unklares", "unklars"],
+                &["unklar", "unklares"],
+            ),
+            ("rarse", &[], &[]),
+            ("unwahrse", &["unwahres", "unwahrs"], &["unwahres"]),
+        ] {
+            let mut forms = near(&index, typo).1;
+            assert_eq!(forms, proposed, "{typo}");
+            retain_derived(&dictionary, &index.roots.restricted, &mut forms);
+            assert_eq!(forms, correct, "{typo}");
         }
     }
 

@@ -10,13 +10,20 @@ mod search;
 
 use crate as engine;
 use crate::HunspellDictionary;
+use crate::affix_condition::{ALWAYS_TRUE_KEY, AffixCondition, AffixKind};
+use crate::dictionary::Dictionary;
+use crate::edit_filter::EditFilter;
 use crate::explanation::Derivations;
+use crate::hunspell::Hunspell;
 use crate::suggester::SuggesterCache;
+use crate::word_case::WordCase;
+use beginnings::Beginning;
 use common::Matcher;
 use expansion::Expansion;
 use ferrolex_suggest::{LearnedRanker, error_model::Costs};
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread::{Builder, Scope};
@@ -24,6 +31,9 @@ use std::time::{Duration, Instant};
 
 /// From this size on, threads save more time than they cost.
 const LARGE: usize = 256 * 1024;
+
+/// The number of threads that check the entries of a large dictionary.
+const CHECKS: usize = 4;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -38,8 +48,36 @@ struct Data {
 // of retained typos and the size of unusually prolific dictionary responses.
 #[derive(Default)]
 struct Candidates {
-    entries: HashMap<String, Arc<[String]>>,
-    order: VecDeque<String>,
+    entries: FxHashMap<Arc<str>, Arc<Shortlist>>,
+    order: VecDeque<Arc<str>>,
+}
+
+/// The words one after the other, and the lengths of each of them.
+struct Shortlist {
+    text: String,
+    lengths: Vec<u16>,
+}
+
+impl Shortlist {
+    fn new(words: &[String]) -> Self {
+        let lengths = words
+            .iter()
+            .map(|word| u16::try_from(word.len()).expect("only short lists are kept"));
+        Self {
+            text: words.concat(),
+            lengths: lengths.collect(),
+        }
+    }
+
+    fn words(&self) -> Vec<String> {
+        let mut rest = &self.text[..];
+        let words = self.lengths.iter().map(|&length| {
+            let word;
+            (word, rest) = rest.split_at(usize::from(length));
+            word.to_owned()
+        });
+        words.collect()
+    }
 }
 
 impl Candidates {
@@ -57,8 +95,9 @@ impl Candidates {
         {
             self.entries.remove(&oldest);
         }
-        self.order.push_back(typo.to_owned());
-        self.entries.insert(typo.to_owned(), Arc::from(words));
+        let typo = Arc::from(typo);
+        self.order.push_back(Arc::clone(&typo));
+        self.entries.insert(typo, Arc::new(Shortlist::new(words)));
     }
 }
 
@@ -93,15 +132,15 @@ impl HunspellDictionary {
         frequencies: &str,
         weights: &str,
     ) -> Self {
-        self.with_loaded_ranking(dic.len(), || {
-            Ranking::load(locale, aff, dic, frequencies, weights, None)
+        self.with_loaded_ranking(dic.len(), |dictionary| {
+            Ranking::load(dictionary, locale, aff, dic, frequencies, weights, None)
         })
     }
 
     fn with_loaded_ranking(
         mut self,
         dictionary_size: usize,
-        load: impl FnOnce() -> Result<Ranking>,
+        load: impl FnOnce(&Dictionary) -> Result<Ranking>,
     ) -> Self {
         let use_threads = dictionary_size >= LARGE;
         let cache = std::thread::scope(|scope| {
@@ -109,7 +148,7 @@ impl HunspellDictionary {
             let cache = background(scope, use_threads && self.extended_suggestions, || {
                 SuggesterCache::prepared(dictionary, use_threads)
             });
-            self.ranking = load().ok().map(Box::new);
+            self.ranking = load(dictionary).ok().map(Box::new);
             (self.extended_suggestions && self.ranking.is_some()).then(cache)
         });
         if let Some(cache) = cache {
@@ -152,8 +191,16 @@ impl HunspellDictionary {
             return self;
         };
         let pairs = if contextual { file_for("pairs") } else { None };
-        self.with_loaded_ranking(dic.len(), || {
-            Ranking::load(locale, aff, dic, &freq, &weights, pairs.as_deref())
+        self.with_loaded_ranking(dic.len(), |dictionary| {
+            Ranking::load(
+                dictionary,
+                locale,
+                aff,
+                dic,
+                &freq,
+                &weights,
+                pairs.as_deref(),
+            )
         })
     }
 
@@ -184,57 +231,129 @@ pub(crate) fn background<'scope, T: Send + 'scope>(
     }
 }
 
-// Only prune when cleaning and word breaks cannot change the alphabetic
-// candidates. A lowercase initial also excludes Hunspell case variants.
-fn prefix_checker<'a>(
-    dictionary: &'a HunspellDictionary,
-    input: &[char],
-    letters: &str,
-) -> impl Fn(&[char]) -> bool + 'a {
-    let d = &dictionary.dictionary;
-    let breaks = &d.directives.breaks;
-    let safe = !d.needs_input_cleaning(input)
-        && !d.needs_input_cleaning(&crate::to_chars(letters))
-        && !breaks
-            .starting
-            .iter()
-            .chain(&breaks.middle)
-            .chain(&breaks.ending)
-            .any(|s| s.iter().all(|c| c.is_alphabetic()));
-    let beginnings = dictionary.suggester_cache.beginnings(d);
-    let checker = crate::hunspell::Hunspell::for_batch(
-        d,
-        dictionary.suggester_cache.compound_starts.as_ref(),
-    );
-    move |prefix| {
-        if !safe || !prefix.first().is_some_and(|&c| crate::chars::is_lower(c)) {
-            return true;
+/// Quickly rejects edits of a word that cannot be correct.
+struct EditChecker<'d> {
+    speller: Hunspell<'d>,
+    /// There is none if the check would have to clean or split the edited words.
+    cache: Option<&'d SuggesterCache>,
+}
+
+impl<'d> EditChecker<'d> {
+    /// The edits can only add the given letters, also in upper case.
+    fn new(dictionary: &'d HunspellDictionary, input: &[char], letters: &str) -> Self {
+        let cache = &dictionary.suggester_cache;
+        let dictionary = &dictionary.dictionary;
+        let breaks = &dictionary.directives.breaks;
+        let mut breaks = [&breaks.starting, &breaks.middle, &breaks.ending]
+            .into_iter()
+            .flatten();
+        let mut possible: Vec<_> = letters.chars().collect();
+        possible.extend(letters.chars().flat_map(char::to_uppercase));
+        possible.extend(input);
+        possible.extend(dictionary.to_lower_case(input));
+        let is_safe = !dictionary.needs_input_cleaning(&possible)
+            && !breaks.any(|text| text.iter().all(|c| c.is_alphabetic()));
+        Self {
+            speller: Hunspell::for_batch(dictionary, cache.compound_starts.as_ref()),
+            cache: is_safe.then_some(cache),
         }
-        beginnings.is_none_or(|b| {
-            b.might_start_with(d, prefix, None) != Ok(false)
-                || checker.might_start_compound(prefix, b) != Ok(false)
-        })
+    }
+
+    /// Runs a function that tries edits of the word. It gets another one that tells whether
+    /// a candidate, which only differs from the word in the given range, might be correct.
+    fn around(&self, word: &[char], run: impl FnOnce(&dyn Fn(&[char], Range<usize>) -> bool)) {
+        let Some(cache) = self.cache else {
+            return run(&|_, _| true);
+        };
+        let dictionary = self.speller.dictionary;
+        let with_lower_initial = |word: &[char]| {
+            let mut lower = word.to_vec();
+            lower[0] = dictionary.case_fold(lower[0]);
+            lower
+        };
+        let lower = with_lower_initial(word);
+        // Without a time limit, there always is a result.
+        let filter = |word| EditFilter::new(&self.speller, Some(cache), word).ok();
+        let filters = [
+            filter(word),
+            (lower != word).then(|| filter(&lower)).flatten(),
+        ];
+        let [same_case, lower_case] = filters.each_ref().map(Option::as_ref);
+        let might_accept = |filter: Option<&EditFilter<'_>>, candidate: &[char], changed| {
+            filter.is_none_or(|filter| filter.might_accept_edit(candidate, changed) != Ok(false))
+        };
+        run(&|candidate, changed| {
+            // Hunspell also tries capitalized words with a small initial.
+            let word_case = self.speller.stemmer.case_of(candidate);
+            word_case == WordCase::Upper
+                || might_accept(same_case, candidate, changed.clone())
+                || word_case == WordCase::Title && {
+                    let filter = lower_case.filter(|_| changed.start > 0).or(same_case);
+                    // The initial is changed even if it comes from the word.
+                    let changed = changed.start..changed.end.max(1);
+                    might_accept(filter, &with_lower_initial(candidate), changed)
+                }
+        });
     }
 }
 
 // Related edits often share compound prefixes. Scope their stem cache to one
 // expansion and retain ordinary spelling rules, including NOSUGGEST handling.
 fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&[char]) -> bool {
-    let checker = crate::hunspell::Hunspell::for_batch(
+    let checker = Hunspell::for_batch(
         &dictionary.dictionary,
         dictionary.suggester_cache.compound_starts.as_ref(),
     );
     move |word| checker.spell(word) == Ok(true)
 }
 
-// The same for words that most likely are dictionary entries themselves.
-fn entry_checker(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> bool {
-    let speller = crate::hunspell::Hunspell::new(&dictionary.dictionary);
-    let mut letters = Vec::new();
-    move |word| {
-        letters.clear();
-        letters.extend(word.chars());
-        speller.is_plain_entry(&letters) || speller.spell(&letters) == Ok(true)
+/// Checks which of the words are correct. Most of them should be dictionary entries.
+fn check_entries(
+    dictionary: &Dictionary,
+    words: &[(Beginning, &str)],
+    use_threads: bool,
+) -> Vec<bool> {
+    let check = |words: &[(Beginning, &str)]| -> Vec<bool> {
+        let speller = Hunspell::new(dictionary);
+        let mut letters = Vec::new();
+        let is_correct = |&(_, word): &(_, &str)| {
+            letters.clear();
+            letters.extend(word.chars());
+            speller.is_plain_entry(&letters) || speller.spell(&letters) == Ok(true)
+        };
+        words.iter().map(is_correct).collect()
+    };
+    let size = words.len().div_ceil(CHECKS).max(1);
+    std::thread::scope(|scope| {
+        let parts = words
+            .chunks(size)
+            .map(|part| background(scope, use_threads, move || check(part)));
+        let parts: Vec<_> = parts.collect();
+        parts.into_iter().flat_map(|part| part()).collect()
+    })
+}
+
+/// The condition of an affix rule.
+struct Condition(AffixCondition);
+
+impl Condition {
+    fn new(is_prefix: bool, strip: &str, condition: &str) -> Self {
+        let kind = if is_prefix {
+            AffixKind::Prefix
+        } else {
+            AffixKind::Suffix
+        };
+        let is_trivial = AffixCondition::unique_key(kind, strip, condition) == ALWAYS_TRUE_KEY;
+        let condition = (!is_trivial).then(|| AffixCondition::compile(kind, strip, condition));
+        // Hunspell checks the forms anyway, so there is no need to report invalid conditions.
+        Self(condition.map_or(AffixCondition::AlwaysTrue, |condition| {
+            condition.unwrap_or(AffixCondition::AlwaysTrue)
+        }))
+    }
+
+    /// Checks an entry without the letters that the rule strips.
+    fn accepts(&self, rest: &[char]) -> bool {
+        self.0.accepts_stem(rest, None) == Ok(true)
     }
 }
 
@@ -252,6 +371,7 @@ impl Ranking {
     }
 
     fn load(
+        dictionary: &Dictionary,
         locale: &str,
         aff: &[u8],
         dic: &[u8],
@@ -324,7 +444,9 @@ impl Ranking {
                     return Err("empty frequency table".into());
                 }
                 let expansion = if expand {
-                    let roots = search::Index::new(&data.aff, &data.dic)?;
+                    let roots = search::Index::new(&data.aff, &data.dic, |roots| {
+                        check_entries(dictionary, roots, data.dic.len() >= LARGE)
+                    })?;
                     let multiple = multi::Multi::new(&roots.0, counts.keys().copied());
                     Some(Expansion::new(roots, forms()?, multiple)?)
                 } else {
@@ -358,9 +480,10 @@ impl Ranking {
         limit: Option<Duration>,
         neighbors: (Option<&str>, Option<&str>),
     ) -> bool {
-        if !(2..=24).contains(&typo.chars().count())
-            || !typo.chars().all(char::is_alphabetic)
-            || dictionary.contains(typo)
+        let input: Vec<_> = typo.chars().collect();
+        if !(2..=24).contains(&input.len())
+            || !input.iter().all(|c| c.is_alphabetic())
+            || batch_checker(dictionary)(&input)
         {
             return true;
         }
@@ -372,9 +495,8 @@ impl Ranking {
             return false;
         }
         if let Some(expansion) = &indexes.expansion {
-            let input: Vec<_> = typo.chars().collect();
             let (roots, forms) = expansion.near(&Matcher::new(&input));
-            Expansion::add_roots(dictionary, roots, words);
+            Expansion::add_roots(roots, words);
             let roots = original..words.len();
             if expired() {
                 return false;
@@ -443,7 +565,7 @@ impl Ranking {
             .entries
             .get(typo)
             .cloned()?;
-        let mut words = entries.to_vec();
+        let mut words = entries.words();
         self.rerank(typo, &mut words, neighbors);
         Some(words)
     }
@@ -479,26 +601,177 @@ impl Ranking {
 
 #[cfg(test)]
 mod tests {
+    use super::affix::Affixes;
+    use super::multi::Multi;
+    use super::search::Index;
+    use super::{Beginning, Condition, EditChecker, Expansion, Matcher, Shortlist, SuggesterCache};
     use crate::import;
+    use crate::word_storage::common_prefix;
 
     const AFF: &[u8] = b"SET UTF-8\nNOSUGGEST !\n";
     const DIC: &[u8] = b"3\ncat\ncut\ncot/!\n";
     const FREQ: &str = "# ferrolex-frequency-v1 en\ncat\t5\ncut\t100\ncot\t500\n";
     const MODEL: &str = "ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0";
 
+    fn words(letters: &[char], lengths: std::ops::RangeInclusive<usize>) -> Vec<Vec<char>> {
+        let mut words = vec![Vec::new()];
+        let mut all = Vec::new();
+        for length in 1..=*lengths.end() {
+            let longer = words.iter().flat_map(|word| {
+                let add = |&letter| [&word[..], &[letter]].concat();
+                letters.iter().map(add)
+            });
+            words = longer.collect();
+            if lengths.contains(&length) {
+                all.extend_from_slice(&words);
+            }
+        }
+        all
+    }
+
     #[test]
-    fn fallback_prunes_only_unchanged_lowercase_prefixes() {
-        let input = crate::to_chars("zzzab");
-        let dictionary = import(AFF, DIC).unwrap();
-        let possible = super::prefix_checker(&dictionary, &input, "abc");
-        assert!(!possible(&input));
-        assert!(possible(&crate::to_chars("ca")));
-        assert!(possible(&crate::to_chars("Zzz")));
-        assert!(possible(&crate::to_chars("ZZZ")));
-        for rules in ["IGNORE z\n", "ICONV 1\nICONV z c\n", "BREAK 1\nBREAK z\n"] {
+    fn edits_that_lead_to_correct_words_are_not_rejected() {
+        let aff = "SET UTF-8\nCOMPOUNDFLAG C\nCOMPOUNDMIN 1\nKEEPCASE K\n\
+                   SFX S Y 1\nSFX S 0 ba .\nPFX P Y 1\nPFX P 0 ab .\n";
+        for dic in ["3\nab/C\nBa/CS\nBAB\n", "4\naab/KP\nAbb/K\nbbA\nbaa/SP\n"] {
+            let mut dictionary = import(aff.as_bytes(), dic.as_bytes()).unwrap();
+            dictionary.suggester_cache = SuggesterCache::prepared(&dictionary.dictionary, false);
+            let letters = ['a', 'b', 'A', 'B'];
+            let mut correct = words(&letters, 1..=5);
+            correct.retain(|word| dictionary.contains(&word.iter().collect::<String>()));
+            assert!(correct.len() > 10);
+            for word in words(&letters, 3..=4) {
+                let checker = EditChecker::new(&dictionary, &word, "ab");
+                checker.around(&word, |might_be_correct| {
+                    for candidate in &correct {
+                        let shortest = word.len().min(candidate.len());
+                        let start = common_prefix(&word, candidate);
+                        let ends = word.iter().rev().zip(candidate.iter().rev());
+                        let end = ends.take_while(|(a, b)| a == b).count();
+                        for start in 0..=start {
+                            for rest in 0..=end.min(shortest - start) {
+                                let changed = start..candidate.len() - rest;
+                                assert!(
+                                    might_be_correct(candidate, changed.clone()),
+                                    "{changed:?} in {candidate:?} from {word:?}"
+                                );
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn letters_before_a_title_case_letter_are_not_rejected() {
+        // This letter is neither upper nor lower case, but has a lower-case variant.
+        let dic = "2\nabǅab\nxǅab\n".as_bytes();
+        let mut dictionary = import(b"SET UTF-8\n", dic).unwrap();
+        dictionary.suggester_cache = SuggesterCache::prepared(&dictionary.dictionary, false);
+        assert!(dictionary.contains("Xǅab"));
+        let word = crate::to_chars("ǅab");
+        EditChecker::new(&dictionary, &word, "x").around(&word, |might_be_correct| {
+            assert!(might_be_correct(&crate::to_chars("Xǅab"), 0..1));
+            assert!(!might_be_correct(&crate::to_chars("Yǅab"), 0..1));
+        });
+    }
+
+    #[test]
+    fn all_edits_after_a_transposition_are_tried() {
+        let aff = "SET UTF-8\nSFX S Y 1\nSFX S 0 s .\n";
+        let dic = "1\nplant/S\n";
+        let mut dictionary = import(aff.as_bytes(), dic.as_bytes()).unwrap();
+        dictionary.suggester_cache = SuggesterCache::prepared(&dictionary.dictionary, false);
+        let (index, _) = Index::new(aff, dic, |roots| vec![true; roots.len()]).unwrap();
+        for (typo, expected) in [
+            ("plnst", "plants"),
+            ("plxnats", "plants"),
+            ("Plnst", "Plants"),
+            ("Lnats", "Plants"),
+        ] {
+            let mut words = Vec::new();
+            index.add_forms(&dictionary, "en_US", typo, &mut words);
+            assert_eq!(words, [expected], "{typo}");
+        }
+    }
+
+    #[test]
+    fn edits_are_only_rejected_if_nothing_else_changes_them() {
+        let is_rejected = |rules: &str| {
             let aff = format!("SET UTF-8\n{rules}");
-            let dictionary = import(aff.as_bytes(), DIC).unwrap();
-            assert!(super::prefix_checker(&dictionary, &input, "abc")(&input));
+            let mut dictionary = import(aff.as_bytes(), DIC).unwrap();
+            dictionary.suggester_cache = SuggesterCache::prepared(&dictionary.dictionary, false);
+            let word = crate::to_chars("zzab");
+            let mut result = false;
+            EditChecker::new(&dictionary, &word, "abc").around(&word, |might_be_correct| {
+                result = !might_be_correct(&crate::to_chars("zzcab"), 2..3);
+            });
+            result
+        };
+        assert!(is_rejected(""));
+        for rules in [
+            "IGNORE z\n",
+            "ICONV 1\nICONV z c\n",
+            "ICONV 1\nICONV C c\n",
+            "BREAK 1\nBREAK z\n",
+        ] {
+            assert!(!is_rejected(rules), "{rules}");
+        }
+    }
+
+    #[test]
+    fn conditions_that_the_strip_text_meets_are_always_true() {
+        for (is_prefix, strip, condition, rest, expected) in [
+            (true, "ab", "a", "x", true),
+            (false, "ab", "b", "x", true),
+            (false, "", ".", "x", true),
+            (false, "b", "[^a]b", "xa", false),
+            (false, "b", "[^a]b", "ax", true),
+            (true, "", "[ab]", "xa", false),
+            (true, "", "[ab]", "ax", true),
+            (false, "", "[", "ax", true),
+        ] {
+            let condition = Condition::new(is_prefix, strip, condition);
+            let result = condition.accepts(&crate::to_chars(rest));
+            assert_eq!(result, expected, "{strip} {rest}");
+        }
+    }
+
+    #[test]
+    fn leaves_out_forms_whose_condition_is_not_met() {
+        let aff = "SFX S Y 4\nSFX S 0 en s\nSFX S 0 en t\nSFX S y ies [^e]y\nSFX S 0 s .\n\
+                   PFX P Y 1\nPFX P a 0 a[^b]\n";
+        let dic = "6\nlast/S\nkurs/S\nform/S\nparty/S\nhockey/S\nabcde/P\nacbde/P\n";
+        let roots = Index::new(aff, dic, |roots| vec![true; roots.len()]).unwrap();
+        let forms = Affixes::new(aff, dic).unwrap();
+        let multiple = Multi::new(&roots.0, std::iter::empty());
+        let expansion = Expansion::new(roots, forms, multiple).unwrap();
+        for (form, is_proposed) in [
+            ("lasten", true),
+            ("kursen", true),
+            ("formen", false),
+            ("forms", true),
+            ("parties", true),
+            ("hockeies", false),
+            ("cbde", true),
+            ("bcde", false),
+        ] {
+            let forms = expansion.near(&Matcher::new(&crate::to_chars(form))).1;
+            assert_eq!(forms.iter().any(|word| word == form), is_proposed, "{form}");
+        }
+    }
+
+    #[test]
+    fn only_correct_entries_are_indexed() {
+        let dictionary = import(b"SET UTF-8\n", "4\ncat\ncut\nTür\nA1\n".as_bytes()).unwrap();
+        let words =
+            ["cat", "cot", "cut", "tür", "Tür", "Cat"].map(|word| (Beginning::default(), word));
+        for use_threads in [false, true] {
+            let are_correct = super::check_entries(&dictionary.dictionary, &words, use_threads);
+            assert_eq!(are_correct, [true, false, true, false, true, true]);
+            let none = super::check_entries(&dictionary.dictionary, &[], use_threads);
+            assert_eq!(none, Vec::<bool>::new());
         }
     }
 
@@ -641,6 +914,12 @@ mod tests {
         assert_eq!(cache.entries.len(), super::Candidates::CAPACITY);
         assert!(!cache.entries.contains_key("0"));
         assert!(cache.entries.contains_key("1"));
+        for words in [
+            &[][..],
+            &["Tür".to_owned(), String::new(), "a’b".to_owned()],
+        ] {
+            assert_eq!(Shortlist::new(words).words(), words);
+        }
     }
 
     #[test]
