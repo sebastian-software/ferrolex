@@ -708,7 +708,15 @@ mod tests {
             let words = format!("{}\n{}\n", entries.len(), entries.join("\n"));
             let affix = format!("SET UTF-8\n{language}");
             let options = ImportOptions::default();
-            let dictionary = load(affix.as_bytes(), &[words.as_bytes()], options).unwrap();
+            let dictionary = match load(affix.as_bytes(), &[words.as_bytes()], options) {
+                // Java's hash is a polynomial in 31. If the size of the hash table is a
+                // multiple of it, words with the same last letter collide, and with so few
+                // letters there can be more of them than Lucene allows.
+                Err(error) if error.to_string().contains("Too many hash collisions") => {
+                    return Err(TestCaseError::reject("too many hash collisions"));
+                }
+                result => result.unwrap(),
+            };
             let speller = Hunspell::new(&dictionary);
             let word = crate::to_chars(&word);
             let scanned = SuggestibleEntryCache::new(&dictionary);
