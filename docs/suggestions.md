@@ -665,6 +665,28 @@ per German dictionary and 4 KiB for English.
 All 2,118 ordered lists from the preceding comparison matched. Repeated
 queries served by the candidate cache saw little change.
 
+### Reusing character positions when scoring guesses
+
+For inputs of up to 32 Latin-1 characters, the generator builds a bit mask
+per character. It reuses these masks to count matching substrings and
+compute the longest common subsequence across guesses. Longer inputs and
+other alphabets keep the scalar implementation. Substring scoring also
+falls back when the guess exceeds 32 characters.
+
+The same 150 contextual typos per locale ran without timeouts against
+`ab48a68` and the new scorer. Each entry is the median of four alternating
+local release runs, excluding dictionary loading and repeat queries.
+
+| Locale | Median (ms) | p95 (ms) |
+| --- | ---: | ---: |
+| de_DE | 2.91 → 2.55 | 15.53 → 9.33 |
+| de_AT | 3.05 → 2.69 | 23.98 → 24.87 |
+| en_US | 0.95 → 0.81 | 2.06 → 1.84 |
+
+Median latency fell for all three dictionaries. The Austrian German p95
+increased by about 4%. All 2,118 ordered suggestion lists matched the
+baseline. Repeat queries saw little change.
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.
