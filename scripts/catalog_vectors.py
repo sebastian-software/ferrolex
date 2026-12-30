@@ -82,7 +82,7 @@ def vector(typo, item, original, size):
     ]
 
 
-def prepare(root, prior, tables, locale, core=False):
+def prepare(root, prior, tables, locale, core=False, recover=False):
     groups = {}
     for kind in ("dev", "devtest", "cases"):
         path = root / "bench39" / f"{locale}.{kind}.out"
@@ -144,6 +144,11 @@ def prepare(root, prior, tables, locale, core=False):
             choices.update(w.capitalize() for w in list(choices))
 
     accepted, candidates = expansion(root, locale, freq, inputs, extend)
+    if recover:
+        from core_recovery import recovery
+        from rapidfuzz.distance import DamerauLevenshtein
+
+        recovered = recovery(root, locale, groups, freq)
     errors = Counter()
     for kind, rows in groups.items():
         for row in rows:
@@ -152,6 +157,19 @@ def prepare(root, prior, tables, locale, core=False):
                 (candidates[typo] & accepted).difference(plain),
                 key=lambda w: (-freq[w.lower()], w),
             )[:16]
+            previous = len(plain) + len(extra)
+            if recover:
+                choices = recovered[typo, tuple(plain)].difference(extra)
+                extra.extend(
+                    sorted(
+                        choices,
+                        key=lambda w: (
+                            DamerauLevenshtein.distance(fold(w), fold(typo)),
+                            -freq[w.lower()],
+                            w,
+                        ),
+                    )[:12]
+                )
             items = features(row, extra, freq, pairs, errors)
             vectors = [
                 vector(typo, item, i < len(plain), len(plain))
@@ -171,6 +189,7 @@ def prepare(root, prior, tables, locale, core=False):
                         len(plain),
                         words.index(target) if target in words else -1,
                         vectors,
+                        *([previous, typo, words] if recover else []),
                     ]
                 )
             )
@@ -178,5 +197,8 @@ def prepare(root, prior, tables, locale, core=False):
 
 if __name__ == "__main__":
     prepare(
-        *(Path(a) for a in sys.argv[1:4]), sys.argv[4], core=sys.argv[5:] == ["--core"]
+        *(Path(a) for a in sys.argv[1:4]),
+        sys.argv[4],
+        core=sys.argv[5:] in (["--core"], ["--recover"]),
+        recover=sys.argv[5:] == ["--recover"],
     )

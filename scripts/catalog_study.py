@@ -108,6 +108,10 @@ def expansion(root, locale, frequency, inputs, extend=None):
         for typo in inputs:
             extend(typo, matches[typo])
     proposed = sorted(set().union(*matches.values()))
+    return accepted_words(root, locale, proposed), matches
+
+
+def accepted_words(root, locale, proposed):
     path = root / "all35" / locale
     result = subprocess.run(
         [
@@ -124,7 +128,7 @@ def expansion(root, locale, frequency, inputs, extend=None):
     flags = result.stdout.splitlines()
     if len(flags) != len(proposed):
         raise ValueError(f"{locale}: bad native result count")
-    return {word for word, flag in zip(proposed, flags) if flag == "1"}, matches
+    return {word for word, flag in zip(proposed, flags) if flag == "1"}
 
 
 def features(row, extra, frequency, pairs, errors):

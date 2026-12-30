@@ -94,3 +94,5 @@ cp target/observed.tsv target/catalog-study/
 bash scripts/core_study.sh target/catalog-study target/catalog-check ../ferrolex-words/frequencies >docs/core-results.md
 python3 -B -m unittest discover -s scripts
 ```
+
+The [second search experiment](core-recovery.md) explores short lists and missing learner corrections.

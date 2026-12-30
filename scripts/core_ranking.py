@@ -49,9 +49,20 @@ def load(root):
     return data, labels, training, rows
 
 
+def classifier():
+    from sklearn.ensemble import HistGradientBoostingClassifier
+
+    return HistGradientBoostingClassifier(
+        max_iter=80,
+        max_leaf_nodes=15,
+        l2_regularization=2,
+        early_stopping=False,
+        random_state=0,
+    )
+
+
 def predict(data, labels, training, rows):
     import numpy as np
-    from sklearn.ensemble import HistGradientBoostingClassifier
 
     x, y, train = map(np.asarray, (data, labels, training))
     result = defaultdict(lambda: np.zeros(13, dtype=int))
@@ -61,13 +72,7 @@ def predict(data, labels, training, rows):
         mask = (train != "") & (train != code)
         predictions = []
         for width in (17, x.shape[1]):
-            model = HistGradientBoostingClassifier(
-                max_iter=80,
-                max_leaf_nodes=15,
-                l2_regularization=2,
-                early_stopping=False,
-                random_state=0,
-            )
+            model = classifier()
             model.fit(x[mask, :width], y[mask])
             predictions.append(model.decision_function(x[start:end, :width]))
         for locale, kind, n, target, a, b, reference in held:
