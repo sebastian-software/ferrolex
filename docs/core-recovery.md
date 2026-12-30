@@ -54,3 +54,5 @@ inputs. The new script pins RapidFuzz and scikit-learn.
 bash scripts/core_recovery.sh target/catalog-study ../ferrolex-words/frequencies >docs/core-recovery-results.md
 python3 -B -m unittest discover -s scripts
 ```
+
+The [first-choice study](first-choice.md) evaluates when a recovered candidate should move to the front.
