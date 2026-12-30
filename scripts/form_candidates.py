@@ -31,7 +31,6 @@ def index_docs(docs, wanted):
 
 
 def retrieve(typo, words, winner, index, vocab, freq, docs):
-    from rapidfuzz import process
     from rapidfuzz.distance import Levenshtein
 
     key = fold(typo)
@@ -71,15 +70,9 @@ def retrieve(typo, words, winner, index, vocab, freq, docs):
                 return i
         return min(4, len(key), len(stem))
 
-    limit = min(4, max(2, len(key) // 2))
     skip_words = set(words) | {typo}
     candidates = []
-    for stem, distance, _ in process.extract_iter(
-        key,
-        list(vocab.candidates(key, limit)),
-        scorer=Levenshtein.distance,
-        score_cutoff=limit,
-    ):
+    for stem, distance in vocab.matches(key):
         shared = prefix(stem)
         for w in index[stem]:
             low = w.lower()
@@ -116,7 +109,7 @@ def evaluate(root, tables):
     yield from expand_rows(root, tables, rows, learner_documents, targets)
 
 
-def search_index(root, locale, freq, docs, valid):
+def search_index(root, locale, freq, docs, valid, make_index=FormIndex):
     vocab = {
         w for pool in (freq, docs[0]) for w in pool if w.isalpha() and 2 <= len(w) <= 24
     }
@@ -129,11 +122,12 @@ def search_index(root, locale, freq, docs, valid):
     )
     for w in sorted(accepted):
         index[fold(w)].append(w)
-    keys = FormIndex(index)
-    return index, keys
+    return index, make_index(index)
 
 
-def expand_rows(root, tables, rows, documents, labels_for, valid=None):
+def expand_rows(
+    root, tables, rows, documents, labels_for, valid=None, make_index=FormIndex
+):
     for locale in ("de_DE", "it_IT"):
         group = [r for r in rows if r[0] == locale]
         if not group:
@@ -143,7 +137,7 @@ def expand_rows(root, tables, rows, documents, labels_for, valid=None):
             {r[2] for r in group},
         )
         freq, _ = counts(root, tables, locale[:2])
-        index, keys = search_index(root, locale, freq, docs, valid)
+        index, keys = search_index(root, locale, freq, docs, valid, make_index)
         labels = labels_for(root, locale)
         for _, kind, typo, words, target, _, _, current, *_ in group:
             winner = words[current] if current >= 0 else ""

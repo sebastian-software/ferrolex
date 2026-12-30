@@ -54,3 +54,42 @@ class FormIndex:
             while block:
                 yield self.keys[start * 8 + (block & -block).bit_length() - 1]
                 block &= block - 1
+
+    def matches(self, key):
+        from rapidfuzz import process
+        from rapidfuzz.distance import Levenshtein
+
+        limit = min(4, max(2, len(key) // 2))
+        for stem, distance, _ in process.extract_iter(
+            key,
+            list(self.candidates(key, limit)),
+            scorer=Levenshtein.distance,
+            score_cutoff=limit,
+        ):
+            yield stem, distance
+
+
+class NativeBatch:
+    """Search one vocabulary in Rust and decode each result when scored."""
+
+    def __init__(self, keys, queries):
+        import subprocess
+
+        self.keys = list(keys)
+        queries = list(dict.fromkeys(queries))
+        lines = [str(len(self.keys)), *self.keys, *queries]
+        if any("\n" in line or "\r" in line for line in lines):
+            raise ValueError("Expected one folded form per line")
+        result = subprocess.run(
+            ["target/release/examples/form_search"],
+            input="\n".join(lines) + "\n",
+            encoding="utf-8",
+            stdout=subprocess.PIPE,
+            check=True,
+        )
+        self.results = dict(zip(queries, result.stdout.splitlines(), strict=True))
+
+    def matches(self, key):
+        for pair in self.results[key].split():
+            position, distance = pair.split(":")
+            yield self.keys[int(position)], int(distance)

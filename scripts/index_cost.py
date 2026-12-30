@@ -10,8 +10,9 @@ from time import perf_counter_ns as clock
 from time import process_time_ns
 
 from catalog_study import counts
+from catalog_vectors import fold
 from form_candidates import index_docs, promote, retrieve, search_index
-from form_index import FormIndex
+from form_index import FormIndex, NativeBatch
 from inflection_report import rank_rows
 from ranking_cost import summary
 from reserve_report import split
@@ -60,6 +61,10 @@ def run(root, tables):
         original = list(rank_rows(root, tables, [r for r, _ in group], documents))
         valid = set((folder / f"{locale}.valid").read_text().splitlines())
         index, keys = search_index(root, locale, freq, docs, valid)
+        queries = [fold(r[-1]) for r in rows]
+        start = clock()
+        batch = NativeBatch(index, queries)
+        print(locale, source, "native batch ms", (clock() - start) / 1e6, flush=True)
         if source in ("litkey", "valico-silver"):
             print(locale, "keys, build ms, added bytes, peak bytes", footprint(index))
         sample = set(
@@ -70,10 +75,13 @@ def run(root, tables):
         for i, (r, ref) in enumerate(zip(original, rows, strict=True)):
             _, _, x, old, _, _, _, current, *_ = r
             winner = old[current] if current >= 0 else ""
+            if list(batch.matches(fold(x))) != list(keys.matches(fold(x))):
+                raise ValueError(f"{locale} {source} {i}: changed matching forms")
             outputs = []
             tests = [
                 ("scan", old_search.retrieve, keys.keys),
                 ("filtered", retrieve, keys),
+                ("decode and score", retrieve, batch),
             ]
             for label, fn, vocab in tests[:: 1 if i % 2 else -1]:
                 cpu = process_time_ns()
@@ -88,6 +96,7 @@ def run(root, tables):
                     times[locale + " " + label].append(elapsed)
             if (
                 outputs[0] != outputs[1]
+                or outputs[1] != outputs[2]
                 or x != ref[-1]
                 or prior != ref[3]
                 or old + [w for _, w in extra] != ref[5]

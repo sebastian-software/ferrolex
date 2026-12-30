@@ -1,9 +1,10 @@
 import unittest
 from collections import Counter
 from importlib.util import find_spec
+from pathlib import Path
 
 from form_candidates import index_docs, promote, retrieve
-from form_index import FormIndex
+from form_index import FormIndex, NativeBatch
 
 
 class FormTests(unittest.TestCase):
@@ -59,6 +60,29 @@ class RetrievalTests(unittest.TestCase):
 
 
 class IndexTests(unittest.TestCase):
+    @unittest.skipUnless(
+        find_spec("rapidfuzz")
+        and Path("target/release/examples/form_search").is_file(),
+        "build the form_search example and install RapidFuzz",
+    )
+    def test_native_batch_matches_full_scan(self):
+        from itertools import product
+
+        from rapidfuzz.distance import Levenshtein
+
+        keys = ["".join(chars) for n in range(6) for chars in product("aß猫", repeat=n)]
+        keys.extend(["", "aß", "猫猫猫猫猫猫", "aß猫aß猫aß"])
+        queries = [*keys, "unrelated"]
+        batch = NativeBatch(keys, queries)
+        for query in queries:
+            radius = min(4, max(2, len(query) // 2))
+            expected = [
+                (key, d)
+                for key in keys
+                if (d := Levenshtein.distance(query, key)) <= radius
+            ]
+            self.assertEqual(list(batch.matches(query)), expected)
+
     def test_duplicates_and_block_boundaries(self):
         keys = ["xyz"] * 255 + ["abb", "bba", "bbb", "aab"]
         self.assertEqual(list(FormIndex(keys).candidates("abb", 0)), ["abb", "bba"])
