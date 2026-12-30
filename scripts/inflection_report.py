@@ -51,7 +51,7 @@ def weighted(item, word_weight, pair_weight):
     )
 
 
-def measure(root, tables, grid=False):
+def decisions(root, tables, grid=False):
     rows = list(samples(root, grid))
     if not grid:
         actual = Counter((row[0], row[5]) for row in rows if row[1] == "inflection")
@@ -65,7 +65,6 @@ def measure(root, tables, grid=False):
         if not expected or actual != expected:
             raise ValueError("Incomplete inflection predictions")
     contexts, info = evidence(root, rows)
-    stats = defaultdict(Counter)
     last = None
     for locale, kind, n, target, old, typo, words, raw, other, challenger in rows:
         if locale != last:
@@ -92,18 +91,26 @@ def measure(root, tables, grid=False):
         )
         for u, b in weights:
             current = select([weighted(t, u, b) for t in terms])
-            a = target >= 0 and target == prev
-            c = target >= 0 and target == current
-            key = (u, b) if grid else (locale, kind)
-            stats[key].update(
-                N=1,
-                pool=int(target >= 0),
-                initial=int(target >= 0 and before == target),
-                prior=int(a),
-                current=int(c),
-                won=int(c and not a),
-                lost=int(a and not c),
-            )
+            yield locale, kind, typo, words, target, before, prev, current, u, b
+
+
+def measure(root, tables, grid=False):
+    stats = defaultdict(Counter)
+    for locale, kind, _, _, target, before, prev, current, u, b in decisions(
+        root, tables, grid
+    ):
+        a = target >= 0 and target == prev
+        c = target >= 0 and target == current
+        key = (u, b) if grid else (locale, kind)
+        stats[key].update(
+            N=1,
+            pool=int(target >= 0),
+            initial=int(target >= 0 and before == target),
+            prior=int(a),
+            current=int(c),
+            won=int(c and not a),
+            lost=int(a and not c),
+        )
     return stats
 
 
