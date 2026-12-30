@@ -1,0 +1,37 @@
+[package]
+name = "ferrolex-tools"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+serde_json = "1"
+toml = "1"
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+sha2 = "0.10"
+roxmltree = "0.21"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+tempfile = "3"
+unicode-normalization = "0.1"
+unicode-script = "0.5"
+regex = "1"
+unicode-general-category = "1"
+csv = "1"
+strsim = "0.11"
+rmp-serde = "1"
+
+[features]
+datasets = ["dep:lingua", "dep:parquet"]
+
+[dependencies.lingua]
+version = "=1.8.0"
+optional = true
+
+[dependencies.parquet]
+version = "57"
+default-features = false
+features = ["snap","zstd"]
+optional = true

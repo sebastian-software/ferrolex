@@ -29,7 +29,7 @@ configuration and executable release contracts remain owned by this project.
 
 - CI should enforce commit-message format once CI exists.
 - The exact Release Please configuration lives in this repository's config
-  files and is verified by `scripts/check-release-version-contract.py`.
+  files and is verified by `cargo xtask release-check`.
 - Repository-specific contributor and automation guidance lives in
   [`AGENTS.md`](../../AGENTS.md) and [`CONTRIBUTING.md`](../../CONTRIBUTING.md);
   shared infrastructure conventions remain in `project-infra`.

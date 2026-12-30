@@ -50,13 +50,8 @@ and memory measurements, and further languages need independent validation.
 
 ## Reproduce
 
-Run the [previous study](first-choice.md#reproduce) first. Use the same
-local inputs and an unused target/catalog-study/choice-test path. Keep
-the intermediate word lists and scores local.
-
-```bash
-bash scripts/choice_study.sh target/catalog-study ../ferrolex-words/frequencies >docs/choice-results.md
-python3 -B -m unittest discover -s scripts
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/choice-challenger.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).
 
 [Follow-up study using counts from original texts](domain-ranking.md)

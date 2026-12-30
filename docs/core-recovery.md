@@ -47,12 +47,8 @@ exports, including words and labels, out of version control.
 
 ## Reproduce
 
-Run the [core study](core-ranking.md#reproduce) first. Use the same frozen
-inputs. The new script pins RapidFuzz and scikit-learn.
-
-```bash
-bash scripts/core_recovery.sh target/catalog-study ../ferrolex-words/frequencies >docs/core-recovery-results.md
-python3 -B -m unittest discover -s scripts
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/core-recovery.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).
 
 The [first-choice study](first-choice.md) evaluates when a recovered candidate should move to the front.

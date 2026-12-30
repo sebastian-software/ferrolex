@@ -58,7 +58,7 @@ compiler, and it is never more than four stable releases behind the current
 stable Rust. Two surfaces cannot read the manifest at use time: the pinned
 `rust-toolchain.toml` that rustup consumes and the README badge. Raise the MSRV
 in `Cargo.toml`, then run
-`python3 scripts/workspace-rust-version.py --sync`; the matching `--check` runs
+`cargo xtask msrv --sync`; the matching `--check` runs
 in `just gate` and in CI and fails on drift.
 
 The pinned `rust-toolchain.toml` selects the supported toolchain locally. CI also
@@ -224,7 +224,7 @@ For the root README, update `mdtheme.yaml` and regenerate separately. Commit
 pins and outputs together. Never edit generated family text by hand.
 
 `just readme` regenerates the native root README, the registry blocks, and the
-crate company footers. `python3 scripts/mirror-readme-footer.py` copies the
+crate company footers. `cargo xtask footer` copies the
 outer Sebastian footer from the generated root README into the crate READMEs.
 See [README and brand standard](docs/readme-standard.md).
 

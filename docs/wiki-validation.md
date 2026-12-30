@@ -41,14 +41,8 @@ result includes all 117 pairs.
 
 ## Reproduce
 
-Run the [previous study](form-ranking.md#reproduce) first. Use the same
-local inputs and an unused wiki directory. Keep the corpus and intermediate
-data local. The input script verifies the downloaded file by SHA-256.
-
-```bash
-curl -fLS 'https://huggingface.co/datasets/lang-uk/WikiEdits-MultiGEC/resolve/e97c87e8caa49c12999cdf498252406a2115eae2/wikiedits_multi_gec.parquet' -o target/catalog-study/wikiedits.parquet
-bash scripts/wiki_study.sh target/catalog-study ../ferrolex-words/frequencies
-uv run --no-project --with rapidfuzz==4.0.1 python -B -m unittest discover -s scripts
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/wiki-validation.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).
 
 [Independent test reserve for future comparisons](external-reserve.md)

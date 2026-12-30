@@ -40,13 +40,9 @@ option ships with this offline study.
 
 ## Reproduce
 
-Run the [previous study](form-candidates.md#reproduce) first. Use the same
-inputs and local dependencies. This command regenerates both candidate pools.
-
-```bash
-OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --no-project --with rapidfuzz==4.0.1 --with scikit-learn==1.7.2 python -B scripts/form_ranking.py target/catalog-study ../ferrolex-words/frequencies
-uv run --no-project --with rapidfuzz==4.0.1 python -B -m unittest discover -s scripts
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/form-ranking.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).
 
 ## Paired first hits
 

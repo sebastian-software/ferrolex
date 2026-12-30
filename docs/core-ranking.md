@@ -83,16 +83,8 @@ Every test row counts, including those with no suggestions.
 
 ## Reproduce
 
-Use the [previous study inputs](catalog-transfer.md#reproduce) including
-target/catalog-study/pilot.candidates and the same words revision. Follow
-[observed error extraction](suggestions.md) to download TOEFL and MERLIN.
-Use Bash, Node 24, Java 25, Python, uv, Rust and a C++ compiler.
-
-```bash
-python3 -B scripts/observed-errors.py target/toefl.tsv target/merlin.zip target/catalog-study/all35
-cp target/observed.tsv target/catalog-study/
-bash scripts/core_study.sh target/catalog-study target/catalog-check ../ferrolex-words/frequencies >docs/core-results.md
-python3 -B -m unittest discover -s scripts
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/core-ranking.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).
 
 The [second search experiment](core-recovery.md) explores short lists and missing learner corrections.

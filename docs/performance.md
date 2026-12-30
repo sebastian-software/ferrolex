@@ -257,7 +257,7 @@ dictionaries and the frequency tables already downloaded.
 
 ```sh
 cargo build --release -p ferrolex-hunspell --example frequency_rank
-python3 scripts/measure-suggestion-search.py target/dictionaries ../ferrolex-words/frequencies
+cargo xtask measure-search target/dictionaries ../ferrolex-words/frequencies
 ```
 
 ## Benchmarks

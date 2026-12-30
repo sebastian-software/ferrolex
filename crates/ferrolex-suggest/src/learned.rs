@@ -23,7 +23,7 @@ impl Edit {
     }
 }
 
-/// A reusable language-specific spelling model trained by `scripts/learn_errors.py`.
+/// A reusable language-specific spelling model trained by `cargo xtask learn`.
 /// It only changes the order of suggestions when explicitly applied.
 #[derive(Debug)]
 pub struct LearnedRanker {
