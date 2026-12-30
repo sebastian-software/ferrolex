@@ -710,6 +710,20 @@ All 2,118 ordered lists matched. Repeat queries saw little change.
 German p95 varied widely between runs, so these results do not establish
 a speedup for the slowest requests.
 
+### Reusing compound boundaries during insertions
+
+The insertion pass moves from left to right. At each position, all trial
+letters share the same completed compound parts. The search remembers
+reachable boundaries in that unchanged prefix and checks the unfinished
+part for each letter. The boundary list lives only for that insertion pass.
+
+On the 150 synthetic German compound queries, median latency dropped from
+3.70 to 3.31 ms compared with `6a40fb2`. Each of four alternating local
+release runs favored the new search. The mixed contextual sets of 150
+typos per locale changed little (de_DE 2.26 to 2.24 ms, de_AT 2.13 to
+2.15 ms, en_US 0.77 to 0.75 ms). All 2,118 ordered lists matched without
+timeouts. Live Rust allocations after dictionary loading were unchanged.
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.

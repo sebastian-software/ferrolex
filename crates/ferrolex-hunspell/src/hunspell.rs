@@ -115,6 +115,14 @@ struct Prefixes {
     other: FxHashMap<Vec<char>, Option<Root>>,
 }
 
+/// Reachable boundaries before an insertion in one word. Advance only
+/// from left to right. The inserted letter is never part of a cached stem.
+#[derive(Default)]
+pub(crate) struct CompoundBoundaries {
+    ends: Vec<usize>,
+    next: usize,
+}
+
 /// The parts found so far in a word with COMPOUNDFLAG/BEGIN/MIDDLE/END compounding.
 struct CompoundPart<'p> {
     previous: Option<&'p CompoundPart<'p>>,
@@ -385,6 +393,18 @@ impl<'d> Hunspell<'d> {
         text: &[char],
         beginnings: &crate::word_beginnings::WordBeginnings,
     ) -> Checked<bool> {
+        self.might_start_compound_at(text, beginnings, &mut CompoundBoundaries::default())
+    }
+
+    /// All but the final character must be a growing prefix of one word.
+    /// Completed parts never include that character, so their boundaries
+    /// are shared. Only the unfinished part needs a fresh prefix check.
+    pub(crate) fn might_start_compound_at(
+        &self,
+        text: &[char],
+        beginnings: &crate::word_beginnings::WordBeginnings,
+        boundaries: &mut CompoundBoundaries,
+    ) -> Checked<bool> {
         let directives = &self.dictionary.directives;
         if !directives.have_compound_flags() || text.len() <= directives.compound_min {
             return Ok(false);
@@ -395,30 +415,40 @@ impl<'d> Hunspell<'d> {
         {
             return Ok(false);
         }
-        let mut reachable = vec![false; text.len()];
-        reachable[0] = true;
-        for start in 0..text.len() {
-            if !reachable[start] {
-                continue;
+        let min = directives.compound_min;
+        if boundaries.ends.is_empty() {
+            boundaries.ends.push(0);
+        }
+        for &end in &boundaries.ends[1..] {
+            if beginnings.might_start_with(self.dictionary, &text[end..], self.time_limit)? {
+                return Ok(true);
             }
-            let context = if start == 0 {
-                WordContext::CompoundBegin
-            } else {
-                WordContext::CompoundMiddle
-            };
-            for end in start + directives.compound_min..text.len() {
-                if !reachable[end] && self.find_stem(&text[start..end], None, context)?.is_some() {
+        }
+        for end in boundaries.next.max(min)..text.len() {
+            for &start in &boundaries.ends {
+                if start + min > end {
+                    break;
+                }
+                let context = if start == 0 {
+                    WordContext::CompoundBegin
+                } else {
+                    WordContext::CompoundMiddle
+                };
+                if self.find_stem(&text[start..end], None, context)?.is_some() {
+                    boundaries.ends.push(end);
                     if beginnings.might_start_with(
                         self.dictionary,
                         &text[end..],
                         self.time_limit,
                     )? {
+                        boundaries.next = end + 1;
                         return Ok(true);
                     }
-                    reachable[end] = true;
+                    break;
                 }
             }
         }
+        boundaries.next = text.len();
         Ok(false)
     }
 
