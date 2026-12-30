@@ -27,3 +27,27 @@ fn bundled_suggestions() {
         assert!(first >= minimum);
     }
 }
+
+// Corpora of single words do not show if a ranking rejects correct phrases.
+#[test]
+#[ignore = "requires released dictionaries with ranking data"]
+fn phrases_and_swapped_letters_come_first() {
+    let dir = env::var("FERROLEX_BUNDLES").expect("FERROLEX_BUNDLES");
+    let path = Path::new(&dir).join("de_DE/de_DE.aff");
+    let aff = fs::read(&path).expect("aff");
+    let dic = fs::read(path.with_extension("dic")).expect("dic");
+    let dictionary = import(&aff, &dic)
+        .expect("import")
+        .with_bundle(&path, &aff, &dic);
+    for (word, target) in [
+        ("zuspät", "zu spät"),
+        ("zuwenig", "zu wenig"),
+        ("aufDauer", "auf Dauer"),
+        ("imld", "mild"),
+        ("Seig", "Sieg"),
+        ("ratistischen", "artistischen"),
+    ] {
+        let list = dictionary.suggest_within(word, None);
+        assert_eq!(list.words[0], target, "{word}");
+    }
+}

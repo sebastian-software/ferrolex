@@ -1,78 +1,65 @@
-# First suggestions from German and Italian bundles
+# Choosing the first suggestion as a group
 
-A full de_DE or it_IT bundle now ranks the first 24 suggestions as a group
-after the existing error model. A matching v2 model and validated pair table
-are required. If the context model finds a known pair for any candidate, it
-keeps control. Otherwise the highest scoring candidate moves to the front.
-Ties keep the earlier candidate. All other candidates keep their relative
-order. Cached and fresh searches use the same decision before truncation.
+German and Italian bundles briefly had a second model that could move
+another word to the front of the list. We removed it before a release
+because it lost more correct first suggestions than it won.
 
-This changes suggestion order only. It leaves spelling acceptance, plain
-dictionaries, compatibility mode and other locales alone. There is no new
-switch, model download or Python dependency.
+## What it did
 
-## What the model learns
+The model scored the first 24 suggestions together, unless the context
+model knew a pair with a neighboring word. It used the position, case,
+length, frequency, shared letters at both ends and edit distances with and
+without accents. Its 21 weights came from 984 German and 1,100 Italian
+pairs in [MERLIN v1.2](https://hdl.handle.net/20.500.12124/59).
 
-The [corpus experiment](form-ranking.md) can draw on other documents from
-the same domain. Ordinary requests have no such collection. The runtime
-model uses the existing shortlist, position, case, length, prefix, suffix,
-bundle frequency and optimal string alignment distances before and after
-removing combining marks. It does not run the experimental second search
-or ship domain text. The 21 weights come from fitting one conditional
-softmax per training example, with L2 regularization and 300 AdaGrad steps.
-Training skips groups without a choice or without a matching target.
+It was a small version of the [grouped ranker](form-ranking.md), without
+the counts from other documents of the same domain. Dictionaries do not
+have such documents, and most of the gain did not carry over.
 
-Training used 984 German and 1,100 Italian input pairs from
-[MERLIN v1.2](https://hdl.handle.net/20.500.12124/59), Wisniewski et al.
-(2014), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
-We converted aligned errors to grouped numerical features. Frequency counts
-come from [Tatoeba contributors](https://tatoeba.org/en/downloads),
-[CC BY 2.0 FR](https://creativecommons.org/licenses/by/2.0/fr/).
-The bundle tables retain their source and contributor notices.
+## What we measured
 
-## Replay through the dictionary API
+We compared the complete, untimed suggestions of the bundles with and
+without the model. External pairs come from the sources of the
+[external reserve](external-reserve.md), without words from the training
+pairs. The regression lists are those of the
+[speed comparisons](suggestions.md). Merged words are inputs such as
+"zuspät" whose correction is two words. We took them from the same
+corpora. Earlier samples left them out because they only accept single
+words as targets.
 
-We compared complete, untimed suggestions without neighbors against
-c36c87a on the [external reserve](external-reserve.md). The four accepted
-German inputs count as misses on both sides. Each match requires exact case.
+| Locale | Sample | Pairs | First without | First with | Won | Lost |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| de_DE | External | 6,018 | 3,930 | 3,933 | 6 | 3 |
+| de_DE | Regression lists | 3,812 | 3,382 | 3,377 | 0 | 5 |
+| de_DE | Merged words | 537 | 175 | 159 | 0 | 16 |
+| de_DE | MERLIN (training) | 1,579 | 1,134 | 1,133 | 0 | 1 |
+| it_IT | External | 741 | 551 | 552 | 1 | 0 |
+| it_IT | Merged words | 208 | 92 | 90 | 0 | 2 |
+| it_IT | MERLIN (training) | 978 | 764 | 764 | 0 | 0 |
 
-| Locale | Inputs | Previous first hits | New first hits | Won | Lost |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| de_DE | 5,273 | 3,443 | 3,448 | 7 | 2 |
-| it_IT | 549 | 415 | 417 | 2 | 0 |
+Two kinds of typos explain most of the losses:
 
-An initial model with a one-point margin and no accent folding tied the
-baseline. We inspected that result before revising the features and using
-the highest score directly. Treat the small gains as development evidence.
-They do not establish an improvement on new text or with a time limit.
+- **Merged words.** No training pair has a target of two words, so the model
+  learned to avoid suggestions with a space. The frequency table does not
+  contain phrases either. The model replaced "zu spät" with "spät" and
+  "zu wenig" with "wenig".
+- **Swapped letters.** All five losses in the regression lists are such typos.
+  In four of them, the first two letters are swapped. The model then preferred
+  words with the same first letter, for example "im" instead of "mild" for
+  "imld". Only 4% of the training pairs are swaps. The regression lists contain
+  many of them (31%), so they exaggerate this problem. In the external German
+  pairs, the share is 2%.
 
-## Reproduce from prepared inputs
+## Why we did not repair it
 
-Use the cases from the [reserve study](reserve-validation.md). Put the two
-affix and dictionary pairs, frequency tables and v2 error files in a clean
-directory named base. Put copies plus the matching pair files in full.
-Without neighbors, omitting pair files reproduces the previous ordering
-for these bundles. We checked every replay row against the previous build.
-The trainer and replay use Rust. The older data preparation scripts still
-use Python.
+We replayed the choice for all 13,873 pairs. Larger margins between the
+scores only made the damage smaller. If the model must not replace a phrase
+or a swap, three wins and three losses remain outside the training pairs.
+Training with merged words fixed more of them, but lost more single words than
+it won with every margin.
 
-```bash
-root=target/catalog-study
-cargo build --release -p ferrolex-hunspell --example bundle_replay
-replay=target/release/examples/bundle_replay
-for locale in de_DE it_IT; do
-  for dir in "$root" "$root/first-holdout" "$root/inflection"; do
-    f="$dir/core/input/$locale"
-    if test -f "$f.cases"; then
-      paste "$f.sources" "$f.cases" | awk -F '\t' '$1!="github"{print $2 "\t" $3}'
-    fi
-  done | "$replay" "base/$locale.aff" >"base/$locale.train"
-  for bundle in base full; do
-    cut -f1,2 "$root/reserve-run/core/input/$locale.cases" |
-      "$replay" "$bundle/$locale.aff" >"$bundle/$locale.out"
-  done
-  cut -f3 "base/$locale.out" | paste - "full/$locale.out" |
-    awk -F '\t' '{a+=($1==$3); b+=($4==$3)} END {print NR,a,b}'
-done
-CHOICE_DATA="$PWD/base" cargo test -p ferrolex-hunspell --lib fit_choice -- --ignored --nocapture
-```
+Training on all samples together won 155 and lost 106 of the other 11,316
+pairs in five-fold cross-validation, a net gain of 0.4%. The model then knows
+the kind of typos in each sample, so new text would gain less. If we try this
+again, the main error model is the better place, because it already knows
+typical edits and the context. The samples should then contain merged words.
