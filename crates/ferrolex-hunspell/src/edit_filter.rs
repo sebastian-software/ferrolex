@@ -52,7 +52,8 @@ impl<'w> EditFilter<'w> {
         };
         let dictionary = speller.dictionary;
         let before = part_ends(speller, word)?;
-        if let Some(beginnings) = cache.beginnings(dictionary) {
+        let beginnings = cache.beginnings(dictionary);
+        if let Some(beginnings) = beginnings {
             let time_limit = speller.time_limit;
             let next_chars = NextChars::new(dictionary, beginnings, time_limit, word, &before)?;
             result.next_chars = Some(next_chars);
@@ -64,7 +65,7 @@ impl<'w> EditFilter<'w> {
             speller.spend(word.len() * (before.len() + after.len()))?;
             result.tail = tail;
             result.parts = Some(Parts {
-                roots: RootsAround::new(dictionary, word, &before, &after),
+                roots: RootsAround::new(dictionary, beginnings, word, &before, &after),
                 before,
                 after,
             });
@@ -167,7 +168,12 @@ impl<'w> EditFilter<'w> {
         };
         self.speller.spend(1)?;
         let unchanged = (start.unchanged, end.unchanged);
-        if !roots.might_have_root(text, (start.part, end.part), unchanged) {
+        if !roots.might_have_root(
+            self.speller.place(context),
+            text,
+            (start.part, end.part),
+            unchanged,
+        ) {
             return Ok(false);
         }
         if !directives.have_compound_flags() {
@@ -175,7 +181,7 @@ impl<'w> EditFilter<'w> {
             return Ok(true);
         }
         self.speller.spend(Hunspell::LOOKUP_WORK)?;
-        Ok(self.speller.search_stem(text, None, context)?.is_some())
+        self.speller.is_part(text, context)
     }
 }
 

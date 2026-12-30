@@ -58,6 +58,7 @@ mod ngram_fragment_checker;
 mod parallel;
 #[cfg(test)]
 mod parity;
+mod part_roots;
 mod pattern;
 mod priority_queue;
 #[cfg(test)]

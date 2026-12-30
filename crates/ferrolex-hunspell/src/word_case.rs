@@ -135,6 +135,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lower_case_letters_stay_the_same() {
+        for casing in [Casing::Standard, Casing::Turkic] {
+            for c in '\0'..=char::MAX {
+                let lower = casing.fold(c);
+                assert_eq!(casing.fold(lower), lower, "{c:?}");
+            }
+        }
+    }
+
+    #[test]
     fn recognizes_case_patterns() {
         for (word, expected) in [
             ("WORD", WordCase::Upper),

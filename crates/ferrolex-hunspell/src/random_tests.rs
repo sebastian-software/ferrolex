@@ -9,9 +9,11 @@ use crate::dictionary::Dictionary;
 use crate::edit_filter::{EditFilter, longest_ending};
 use crate::hunspell::Hunspell;
 use crate::loading::{ImportOptions, load};
-use crate::root_filter::{RootsAround, might_have_root};
+use crate::part_roots::PartRoots;
+use crate::root_filter::{Place, RootsAround};
 use crate::suggester::{Suggester, SuggesterCache};
 use crate::word_beginnings::WordBeginnings;
+use crate::word_context::WordContext;
 use crate::word_storage::common_prefix;
 
 /// Affix rules with few letters and flags, so that they often apply together.
@@ -104,10 +106,12 @@ proptest! {
         let cache = SuggesterCache::prepared(&dictionary, false);
         let starts = cache.compound_starts.as_ref();
         let hunspell = Hunspell::new(&dictionary);
+        let shared = Hunspell::for_batch(&dictionary, starts);
         for word in all_words(letters) {
             let expected = hunspell.check_word(&word).expect("there is no time limit");
             let fast = Hunspell::for_batch(&dictionary, starts);
             prop_assert_eq!(fast.check_word(&word), Ok(expected), "{:?}", word);
+            prop_assert_eq!(shared.check_word(&word), Ok(expected), "{:?}", word);
             if let Some(endings) = cache.endings.as_ref().filter(|_| expected) {
                 let ending = longest_ending(&fast, &word, endings).map(|(tail, _)| tail);
                 prop_assert_eq!(ending, Ok(0), "{:?}", word);
@@ -143,6 +147,7 @@ proptest! {
     #[test]
     fn edits_to_correct_words_are_possible(
         directives in WORD_FORMATION,
+        map in "(MAP 1\nMAP ab\n)?",
         rules in affix_rules(),
         letters in prop::sample::select(vec![['a', 'b'], ['a', '1']]),
         entries in prop::collection::vec("[ab]{1,4}/[A-D]{1,4}", 1..5),
@@ -150,7 +155,7 @@ proptest! {
     ) {
         let with_letters = |text: &String| text.replace('b', &letters[1].to_string());
         let entries: Vec<_> = entries.iter().map(with_letters).collect();
-        let dictionary = load_dictionary(&(directives + &rules), &entries);
+        let dictionary = load_dictionary(&(map + &directives + &rules), &entries);
         let cache = SuggesterCache::prepared(&dictionary, false);
         let speller = Hunspell::for_batch(&dictionary, cache.compound_starts.as_ref());
         for word in words {
@@ -184,15 +189,18 @@ proptest! {
     // Reading the text around an edit only once must lead to the same roots.
     #[test]
     fn roots_around_edits_are_the_same(
+        directives in WORD_FORMATION,
         rules in affix_rules(),
         entries in prop::collection::vec("[ab]{1,4}/[A-D]{1,4}", 1..5),
         word in "[ab]{4,7}",
         changed in "[abc]{0,2}",
     ) {
-        let dictionary = load_dictionary(&rules, &entries);
+        let dictionary = load_dictionary(&(directives + &rules), &entries);
+        prop_assume!(!dictionary.directives.complex_prefixes);
+        let parts = PartRoots::new(&dictionary);
         let (word, changed) = (crate::to_chars(&word), crate::to_chars(&changed));
         let (starts, rests) = ([0, 2], [0, 1]);
-        let roots = RootsAround::new(&dictionary, &word, &starts, &rests);
+        let roots = RootsAround::new(&dictionary, None, &word, &starts, &rests);
         let all_starts = starts.iter().enumerate().map(|(index, &start)| (Some(index), start));
         for (first, start) in all_starts {
             for (last, rest) in rests.iter().enumerate().map(|(index, &rest)| (Some(index), rest)) {
@@ -201,15 +209,24 @@ proptest! {
                         let (left, right) = (&word[start..][..before], &word[..word.len() - rest]);
                         let right = &right[right.len() - after..];
                         // The text can also begin or end between the changed characters.
-                        for (text, parts, sides) in [
+                        for (text, part, sides) in [
                             ([left, &changed, right].concat(), (first, last), (before, after)),
                             ([&changed, right].concat(), (None, last), (0, after)),
                             ([left, &changed].concat(), (first, None), (before, 0)),
                         ] {
+                            let is_first = part.0.is_some() && start == 0;
+                            let is_last = part.1.is_some() && rest == 0;
+                            let context = match (is_first, is_last) {
+                                (true, true) => WordContext::SimpleWord,
+                                (true, false) => WordContext::CompoundBegin,
+                                (false, false) => WordContext::CompoundMiddle,
+                                (false, true) => WordContext::CompoundEnd,
+                            };
+                            let place = Place::new(&dictionary, parts.as_ref(), context);
                             prop_assert_eq!(
-                                roots.might_have_root(&text, parts, sides),
-                                might_have_root(&dictionary, &text),
-                                "{:?}", text
+                                roots.might_have_root(place, &text, part, sides),
+                                place.might_have_root(&text),
+                                "{:?} as {:?}", text, context
                             );
                         }
                     }

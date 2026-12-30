@@ -32,7 +32,7 @@ use crate::compound_rule::{CompoundRule, PartFlags};
 use crate::dictionary::Dictionary;
 use crate::flag_enumerator::FlagSetId;
 use crate::flags::HIDDEN_FLAG;
-use crate::root_filter::might_have_root;
+use crate::root_filter::Place;
 use crate::stemmer::{Affixes, FoundRoot, SearchEnd, Stemmer, unless_stopped};
 use crate::timeout::{self, Checked, TimeLimit};
 use crate::word_beginnings::CompoundStarts;
@@ -102,13 +102,13 @@ pub(crate) struct FoundPart {
     pub(crate) root: Root,
 }
 
-/// Caches the expensive searches for the first part of a compound. The suggestion
-/// algorithm issues many of them, often with the same text.
-type CompoundCache = RefCell<Prefixes>;
+/// Caches the expensive searches for the first, middle and last parts of compounds. The
+/// suggestion algorithm issues many of them, often with the same text.
+type CompoundCache = [RefCell<Parts>; 3];
 
 #[derive(Default)]
-struct Prefixes {
-    // Most prefixes miss. Keep the table compact and allocate only for hits.
+struct Parts {
+    // Most parts miss. Keep the table compact and allocate only for hits.
     short: FxHashMap<ShortWord, Option<Box<Root>>>,
     other: FxHashMap<Vec<char>, Option<Root>>,
 }
@@ -145,6 +145,31 @@ impl CompoundPart<'_> {
     }
 }
 
+/// Reads something from the root of a part in the cache, or searches the root and adds it.
+fn cached<T>(
+    cache: &RefCell<Parts>,
+    word: &[char],
+    search: impl FnOnce() -> Checked<Option<Root>>,
+    read: impl FnOnce(&Root) -> T,
+) -> Checked<Option<T>> {
+    if let Some(key) = ShortWord::new(word) {
+        if let Some(root) = cache.borrow().short.get(&key) {
+            return Ok(root.as_deref().map(read));
+        }
+        let root = search()?;
+        let result = root.as_ref().map(read);
+        cache.borrow_mut().short.insert(key, root.map(Box::new));
+        return Ok(result);
+    }
+    if let Some(root) = cache.borrow().other.get(word) {
+        return Ok(root.as_ref().map(read));
+    }
+    let root = search()?;
+    let result = root.as_ref().map(read);
+    cache.borrow_mut().other.insert(word.to_vec(), root);
+    Ok(result)
+}
+
 impl<'d> Hunspell<'d> {
     /// The least amount of work for looking up a word, see [`TimeLimit::spend`].
     pub(crate) const LOOKUP_WORK: usize = 200;
@@ -168,7 +193,7 @@ impl<'d> Hunspell<'d> {
     ) -> Self {
         Self {
             compound_starts,
-            compound_cache: Some(RefCell::default()),
+            compound_cache: Some(CompoundCache::default()),
             ..Self::new(dictionary)
         }
     }
@@ -204,7 +229,7 @@ impl<'d> Hunspell<'d> {
             time_limit: Some(time_limit),
             suggesting: true,
             compound_starts,
-            compound_cache: Some(RefCell::default()),
+            compound_cache: Some(CompoundCache::default()),
             break_depth: Cell::new(0),
             findings: None,
         }
@@ -469,29 +494,33 @@ impl<'d> Hunspell<'d> {
         original_case: Option<WordCase>,
         context: WordContext,
     ) -> Checked<Option<Root>> {
-        if let Some(cache) = &self.compound_cache
-            && context == WordContext::CompoundBegin
-            && original_case.is_none()
+        if original_case.is_none()
+            && let Some(cache) = self.compound_cache_for(context)
         {
-            if let Some(key) = ShortWord::new(word) {
-                if let Some(root) = cache.borrow().short.get(&key) {
-                    return Ok(root.as_deref().cloned());
-                }
-                let root = self.find_stem_uncached(word, original_case, context)?;
-                cache
-                    .borrow_mut()
-                    .short
-                    .insert(key, root.clone().map(Box::new));
-                return Ok(root);
-            }
-            if let Some(root) = cache.borrow().other.get(word) {
-                return Ok(root.clone());
-            }
-            let root = self.find_stem_uncached(word, original_case, context)?;
-            cache.borrow_mut().other.insert(word.to_vec(), root.clone());
-            return Ok(root);
+            let search = || self.find_stem_uncached(word, None, context);
+            return cached(cache, word, search, Root::clone);
         }
         self.find_stem_uncached(word, original_case, context)
+    }
+
+    /// Whether a part of a compound that [might have a root](Place::might_have_root) really
+    /// has one.
+    pub(crate) fn is_part(&self, word: &[char], context: WordContext) -> Checked<bool> {
+        let search = || self.search_stem(word, None, context);
+        Ok(match self.compound_cache_for(context) {
+            Some(cache) => cached(cache, word, search, |_| ())?.is_some(),
+            None => search()?.is_some(),
+        })
+    }
+
+    fn compound_cache_for(&self, context: WordContext) -> Option<&RefCell<Parts>> {
+        let index = match context {
+            WordContext::CompoundBegin => 0,
+            WordContext::CompoundMiddle => 1,
+            WordContext::CompoundEnd => 2,
+            WordContext::SimpleWord | WordContext::CompoundRuleEnd => return None,
+        };
+        self.compound_cache.as_ref().map(|caches| &caches[index])
     }
 
     fn find_stem_uncached(
@@ -502,10 +531,16 @@ impl<'d> Hunspell<'d> {
     ) -> Checked<Option<Root>> {
         self.spend(Self::LOOKUP_WORK)?;
         // Almost all words are misses when many candidates are checked.
-        if self.compound_cache.is_some() && !might_have_root(self.dictionary, word) {
+        if self.compound_cache.is_some() && !self.place(context).might_have_root(word) {
             return Ok(None);
         }
         self.search_stem(word, original_case, context)
+    }
+
+    /// What can be at this place of a word.
+    pub(crate) fn place(&self, context: WordContext) -> Place<'d> {
+        let parts = self.compound_starts.and_then(CompoundStarts::roots);
+        Place::new(self.dictionary, parts, context)
     }
 
     pub(crate) fn search_stem(

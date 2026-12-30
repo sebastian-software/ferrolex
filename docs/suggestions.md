@@ -904,6 +904,61 @@ All 11,660 ordered lists from the previous steps matched. Tests compare the
 shared index and the filters with exhaustive searches, and the shortcuts for
 edit costs with complete alignments.
 
+### Rejecting impossible edits with less work
+
+Almost all edits lead to a text that is not a word. The search now tries fewer
+of them and needs less time to reject one.
+
+The parts of a German compound need different flags at its beginning, middle
+and end. The filter that rejects unknown parts now knows the possible entries
+for each of these places and only follows affixes that are allowed there.
+Before it looks up all the ways in which a stem can end, it checks whether any
+entry begins like the text that they have in common. A query now remembers
+the roots of parts at all three places, not only at the beginning.
+
+For each position in the typo, the search used to look up every possible
+beginning with every new letter. A table now tells which letters can follow a
+beginning, so one lookup answers this for all letters.
+
+Different edits can lead to the same text, for example if a letter is doubled
+before or after itself. The search now skips such edits when an earlier one
+already covered them. The similarity search keeps its guesses in one buffer
+instead of allocating each of them, and sorts them by a number that contains
+the score and the first letters.
+
+The index of word beginnings was built when a query first needed it. This made
+the first query slow, especially for German. Loading now builds this index in
+parallel with the others.
+
+We compared the same 550 queries per locale against `d21ced4` in the same way
+as in the previous step.
+
+| Locale | Median (ms) | p95 (ms) | Instructions per query (million) | Live heap (MB) |
+| --- | ---: | ---: | ---: | ---: |
+| de_DE | 0.28 → 0.23 | 0.59 → 0.47 | 3.6 → 2.4 | 78.4 → 84.0 |
+| de_AT | 0.27 → 0.23 | 0.56 → 0.47 | 3.6 → 2.5 | 79.4 → 85.1 |
+| en_US | 0.11 → 0.10 | 0.31 → 0.29 | 1.5 → 1.3 | 28.8 → 29.4 |
+
+The first query after loading dropped from 20 to 0.3 ms for German and from
+5.3 to 0.2 ms for English. Loading time did not change noticeably. About half
+of the additional memory is the index that is now built earlier, and the new
+tables take the rest. The peak memory while loading grew by 16 to 27 MB for the
+German dictionaries and did not change noticeably for en_US.
+
+On the 150 synthetic German compound queries, median latency dropped from
+0.31 to 0.26 ms. For 120 Hungarian typos without ranking, it dropped from 3.1
+to 2.4 ms. The times for the 120 Arabic ones did not change.
+
+All 11,660 ordered lists from the previous steps matched, and so did the 240
+Hungarian and Arabic ones. Random tests compare the filter for compound parts
+and the remembered roots with fresh checks. Other tests make sure that the
+search still finds words that several edits lead to.
+
+Two other ideas did not pay off. A table of letters without shared places
+needed four times as much memory and was not faster. Checking the flags of an
+entry before the conditions of its affixes saved only 0.4% of the
+instructions.
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.
