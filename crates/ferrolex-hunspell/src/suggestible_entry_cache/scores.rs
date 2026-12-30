@@ -24,8 +24,8 @@ pub(super) fn set_bit(row: &mut [Bits], word: usize) {
 /// Adds to the score of each word how many of the rows contain it. The number of blocks
 /// has to be a multiple of eight.
 pub(super) fn add_rows(blocks: &mut [Block], rows: &[&[Bits]]) {
-    let (groups, rest) = blocks.as_chunks_mut::<8>();
-    debug_assert!(rest.is_empty());
+    debug_assert_eq!(blocks.len() % 8, 0);
+    let (groups, _) = blocks.as_chunks_mut::<8>();
     for (group, blocks) in groups.iter_mut().enumerate() {
         // Two bits can count three rows, and four bits can count 15 of them.
         for rows in rows.chunks(15) {
