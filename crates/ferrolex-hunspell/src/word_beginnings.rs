@@ -10,6 +10,7 @@ use crate::affix_trie::AffixNode;
 use crate::compound_rule::CompoundRule;
 use crate::dictionary::{AffixId, Dictionary};
 use crate::flags::Flag;
+use crate::hash_filter::HashFilter;
 use crate::timeout::{Checked, TimeLimit, spend};
 use crate::word_storage::WordHash;
 
@@ -70,9 +71,9 @@ impl WordBeginnings {
             }
         });
         Some(Self {
-            entries: HashFilter::new(&dictionary.words.beginnings()),
-            suffixes: HashFilter::new(&suffixes),
-            outer_suffixes: HashFilter::new(&outer_suffixes),
+            entries: HashFilter::new(dictionary.words.beginnings().into_iter()),
+            suffixes: HashFilter::new(suffixes.into_iter()),
+            outer_suffixes: HashFilter::new(outer_suffixes.into_iter()),
             max_suffix_length,
             compound_starts: compound_starts(dictionary),
         })
@@ -211,15 +212,51 @@ fn compound_starts(dictionary: &Dictionary) -> BTreeSet<Vec<char>> {
     starts
 }
 
-/// Conservative starts of flag-based compounds. A miss rules out every
-/// split at once. Hits still go through the ordinary stem and boundary checks.
+/// Conservative starts of compounds. A miss rules out every split at once. Hits
+/// still go through the ordinary stem and boundary checks.
 #[derive(Debug)]
-pub(crate) struct CompoundStarts(HashFilter);
+pub(crate) struct CompoundStarts {
+    /// The beginnings of the first parts of flag-based compounds, if they are known.
+    parts: Option<HashFilter>,
+    /// The first characters of the entries that another part can follow according to
+    /// `COMPOUNDRULE`. For English ordinals, these are the digits.
+    rule_initials: BTreeSet<char>,
+}
 
 impl CompoundStarts {
     const LIMIT: usize = 8;
 
-    pub(crate) fn new(dictionary: &Dictionary) -> Option<Self> {
+    pub(crate) fn new(dictionary: &Dictionary) -> Self {
+        Self {
+            parts: Self::parts(dictionary),
+            rule_initials: Self::rule_initials(dictionary),
+        }
+    }
+
+    fn rule_initials(dictionary: &Dictionary) -> BTreeSet<char> {
+        let mut initials = BTreeSet::new();
+        let Some(rules) = &dictionary.directives.compound_rules else {
+            return initials;
+        };
+        let inner: FxHashSet<Flag> = rules.iter().flat_map(CompoundRule::inner_flags).collect();
+        let Ok(()) = dictionary
+            .words
+            .process_words(1, usize::MAX, false, |entry| {
+                let is_inner = |flag_set| {
+                    let mut flags = dictionary.flag_lookup.flags(flag_set).iter();
+                    flags.any(|flag| inner.contains(flag))
+                };
+                if !initials.contains(&entry.root[0])
+                    && entry.forms.iter().any(|form| is_inner(form.flag_set))
+                {
+                    initials.insert(entry.root[0]);
+                }
+                Ok::<_, Infallible>(())
+            });
+        initials
+    }
+
+    fn parts(dictionary: &Dictionary) -> Option<HashFilter> {
         let d = &dictionary.directives;
         if !d.have_compound_flags()
             || d.complex_prefixes
@@ -301,10 +338,19 @@ impl CompoundStarts {
                 }
                 Ok::<_, Infallible>(())
             });
-        Some(Self(HashFilter::new(&hashes)))
+        Some(HashFilter::new(hashes.into_iter()))
     }
 
+    /// Whether a compound that follows a `COMPOUNDRULE` can start like the word.
+    pub(crate) fn might_start_rule(&self, word: &[char]) -> bool {
+        word.first().is_some_and(|c| self.rule_initials.contains(c))
+    }
+
+    /// Whether a flag-based compound can start like the word.
     pub(crate) fn might_start(&self, dictionary: &Dictionary, word: &[char]) -> bool {
+        let Some(parts) = &self.parts else {
+            return true;
+        };
         if word
             .first()
             .is_some_and(|&c| dictionary.prefixes.next(AffixNode::ROOT, c).is_some())
@@ -314,42 +360,8 @@ impl CompoundStarts {
         let mut hash = WordHash::default();
         word.iter().take(Self::LIMIT).any(|&c| {
             hash = hash.followed_by(&[c]);
-            self.0.might_contain(hash)
+            parts.might_contain(hash)
         })
-    }
-}
-
-/// A set of hashes that may contain more than was added (a Bloom filter).
-#[derive(Debug)]
-struct HashFilter {
-    blocks: Box<[u64]>,
-}
-
-impl HashFilter {
-    const HASHES_PER_BLOCK: usize = 4;
-
-    fn new(hashes: &[WordHash]) -> Self {
-        let blocks = vec![0; hashes.len() / Self::HASHES_PER_BLOCK + 1];
-        let mut filter = Self {
-            blocks: blocks.into_boxed_slice(),
-        };
-        for &hash in hashes {
-            let (block, bits) = filter.place(hash);
-            filter.blocks[block] |= bits;
-        }
-        filter
-    }
-
-    fn might_contain(&self, hash: WordHash) -> bool {
-        let (block, bits) = self.place(hash);
-        self.blocks[block] & bits == bits
-    }
-
-    /// The block for a hash and its two bits there.
-    fn place(&self, hash: WordHash) -> (usize, u64) {
-        let mixed = hash.mixed();
-        let block = (mixed >> 12) as usize % self.blocks.len();
-        (block, 1 << (mixed & 63) | 1 << (mixed >> 6 & 63))
     }
 }
 
@@ -378,7 +390,7 @@ mod tests {
                      SFX S Y 1\nSFX S y ies/CB y\n";
         let (dictionary, beginnings) =
             beginnings(affix, "sun/B\nplay/BP\nberry/S\nlight/E\nabcdefghij/B\n");
-        let filter = CompoundStarts::new(&dictionary).unwrap();
+        let filter = CompoundStarts::new(&dictionary);
         let plain = Hunspell::new(&dictionary);
         let fast = Hunspell::for_batch(&dictionary, Some(&filter));
         for text in ["sunlight", "replaylight", "berrieslight", "abcdefghijlight"] {
@@ -435,7 +447,7 @@ mod tests {
         ] {
             let affix = format!("COMPOUNDFLAG B\nCOMPOUNDPERMITFLAG C\n{rules}");
             let (dictionary, _) = beginnings(&affix, "word/B\n");
-            assert!(CompoundStarts::new(&dictionary).is_none(), "{rules}");
+            assert!(CompoundStarts::new(&dictionary).parts.is_none(), "{rules}");
         }
     }
 

@@ -19,6 +19,7 @@
 
 //! Suggestions from similar dictionary entries.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
@@ -30,7 +31,7 @@ use crate::flag_enumerator::FlagSetId;
 use crate::flags::SpecialFlag;
 use crate::hunspell::{Hunspell, find};
 use crate::priority_queue::PriorityQueue;
-use crate::suggestible_entry_cache::SuggestibleEntryCache;
+use crate::suggestible_entry_cache::{EntrySearch, SuggestibleEntryCache};
 use crate::suggestion::Suggestions;
 use crate::timeout::Checked;
 use crate::trigram_scorer::TrigramScorer;
@@ -57,19 +58,19 @@ pub(crate) struct GeneratingSuggester<'s> {
 
 /// A word with a score. Better scores come first, then smaller words.
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Weighted {
+struct Weighted<'w> {
     score: i32,
-    word: Vec<char>,
+    word: Cow<'w, [char]>,
 }
 
-impl Weighted {
+impl Weighted<'_> {
     /// Whether this ranks before another word with the given score.
     fn is_better(&self, score: i32, word: &[char]) -> bool {
         self.score > score || self.score == score && *self.word < *word
     }
 }
 
-impl Ord for Weighted {
+impl Ord for Weighted<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
         other
             .score
@@ -78,33 +79,38 @@ impl Ord for Weighted {
     }
 }
 
-impl PartialOrd for Weighted {
+impl PartialOrd for Weighted<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
 #[derive(Clone, Debug)]
-struct WeightedRoot {
-    weighted: Weighted,
+struct WeightedRoot<'w> {
+    weighted: Weighted<'w>,
     flag_set: FlagSetId,
 }
 
 /// Keeps the [`MAX_ROOTS`] best roots.
-struct BestRoots {
+struct BestRoots<'w> {
     /// The worst element comes first.
-    queue: PriorityQueue<WeightedRoot, fn(&WeightedRoot, &WeightedRoot) -> bool>,
+    queue: PriorityQueue<WeightedRoot<'w>, IsWorse<'w>>,
+    /// Whether a homonym of the worst root was left out.
+    has_split_homonyms: bool,
 }
 
-impl BestRoots {
+type IsWorse<'w> = fn(&WeightedRoot<'w>, &WeightedRoot<'w>) -> bool;
+
+impl<'w> BestRoots<'w> {
     fn new() -> Self {
         Self {
             queue: PriorityQueue::new(|a, b| a.weighted > b.weighted),
+            has_split_homonyms: false,
         }
     }
 
     /// The worst of the roots, if there are enough of them.
-    fn worst(&self) -> Option<&Weighted> {
+    fn worst(&self) -> Option<&Weighted<'w>> {
         self.queue
             .peek()
             .filter(|_| self.queue.len() == MAX_ROOTS)
@@ -116,14 +122,18 @@ impl BestRoots {
             .is_some_and(|worst| worst.is_better(score, word))
     }
 
-    fn push(&mut self, root: WeightedRoot) {
+    fn push(&mut self, root: WeightedRoot<'w>) {
         self.queue.push(root);
         if self.queue.len() > MAX_ROOTS {
-            self.queue.pop();
+            let removed = self.queue.pop();
+            // The roots only get better, so the last one that was removed decides.
+            self.has_split_homonyms = removed
+                .zip(self.queue.peek())
+                .is_some_and(|(removed, worst)| removed.weighted == worst.weighted);
         }
     }
 
-    fn into_sorted(self) -> Vec<WeightedRoot> {
+    fn into_sorted(self) -> Vec<WeightedRoot<'w>> {
         let mut roots = self.queue.into_vec();
         roots.sort_by(|a, b| a.weighted.cmp(&b.weighted));
         roots
@@ -160,61 +170,15 @@ impl<'s> GeneratingSuggester<'s> {
         &self,
         word: &[char],
         original_case: WordCase,
-    ) -> Checked<Vec<WeightedRoot>> {
+    ) -> Checked<Vec<WeightedRoot<'s>>> {
         let dictionary = self.dictionary;
         let ignore_title_case =
             original_case == WordCase::Lower && !dictionary.directives.has_language(&["de"]);
         let scorer = TrigramScorer::new(word);
-        let form_step = dictionary.form_step();
-        let mut best = BestRoots::new();
-        let consider =
-            |best: &mut BestRoots, root: &[char], score: i32, forms: Forms<'_>| -> Checked<()> {
-                if score == 0 {
-                    // No common characters at all, do not suggest this root.
-                    return Ok(());
-                }
-                let score = score + to_i32(common_prefix(word, root))
-                    - longer_worse_penalty(word.len(), root.len());
-                if best.are_better_than(score, root) {
-                    return Ok(());
-                }
-                // With morphological data, Lucene looks at every second homonym only.
-                for form in forms.iter().step_by(form_step) {
-                    best.push(WeightedRoot {
-                        weighted: Weighted {
-                            score,
-                            word: root.to_vec(),
-                        },
-                        flag_set: form.flag_set,
-                    });
-                }
-                Ok(())
-            };
-
         let min_length = word.len().saturating_sub(MAX_ROOT_LENGTH_DIFF).max(1);
         let max_length = word.len() + MAX_ROOT_LENGTH_DIFF;
-        if let Some(cache) = self.entry_cache {
-            cache.process_words(dictionary, &scorer, min_length, max_length, |entry| {
-                self.speller.spend(1)?;
-                let limit = entry.limit - longer_worse_penalty(word.len(), entry.root.len());
-                if best.worst().is_some_and(|worst| worst.score > limit)
-                    || ignore_title_case && entry.has_title_case
-                {
-                    return Ok(best.worst().map_or(0, |w| w.score));
-                }
-                self.speller.spend(SCORING_WORK)?;
-                let root = entry.root.iter().copied();
-                let score = if let Some(score) = entry.score {
-                    score
-                } else if entry.is_lower_case {
-                    scorer.score(root)
-                } else {
-                    scorer.score(root.map(|c| dictionary.case_fold(c)))
-                };
-                consider(&mut best, entry.root, score, entry.forms)?;
-                Ok(best.worst().map_or(0, |w| w.score))
-            })?;
-        } else {
+        let Some(cache) = self.entry_cache else {
+            let mut best = BestRoots::new();
             dictionary
                 .words
                 .process_words(min_length, max_length, true, |entry| {
@@ -226,17 +190,102 @@ impl<'s> GeneratingSuggester<'s> {
                     }
                     self.speller.spend(SCORING_WORK)?;
                     let lower = entry.root.iter().map(|&c| dictionary.case_fold(c));
-                    consider(&mut best, entry.root, scorer.score(lower), entry.forms)
+                    let Some(score) = root_score(word, entry.root, scorer.score(lower)) else {
+                        return Ok(());
+                    };
+                    self.consider(&mut best, score, entry.root, entry.forms, || {
+                        Cow::Owned(entry.root.to_vec())
+                    });
+                    Ok(())
                 })?;
+            return Ok(best.into_sorted());
+        };
+
+        let mut search = cache.search(
+            dictionary,
+            &scorer,
+            min_length,
+            max_length,
+            ignore_title_case,
+        );
+        let minimum = search.reachable_score(MAX_ROOTS);
+        if minimum > 0 {
+            let best = self.collect_best_roots(&scorer, &search, minimum)?;
+            // Which homonyms are left out depends on all roots that were collected.
+            if best.worst().is_some() && !best.has_split_homonyms {
+                return Ok(best.into_sorted());
+            }
         }
+        search.restore_order();
+        let best = self.collect_best_roots(&scorer, &search, i32::MIN)?;
         Ok(best.into_sorted())
+    }
+
+    /// Collects the best roots that have at least the minimum score.
+    fn collect_best_roots(
+        &self,
+        scorer: &TrigramScorer<'_>,
+        search: &EntrySearch<'s, '_>,
+        minimum: i32,
+    ) -> Checked<BestRoots<'s>> {
+        let word = scorer.word;
+        let mut best = BestRoots::new();
+        search.process_words(minimum, |entry| {
+            self.speller.spend(1)?;
+            let floor = |best: &BestRoots<'_>| best.worst().map_or(minimum, |worst| worst.score);
+            let limit = entry.limit - longer_worse_penalty(word.len(), entry.root.len());
+            if floor(&best) > limit {
+                return Ok(floor(&best));
+            }
+            self.speller.spend(SCORING_WORK)?;
+            let score = entry.score.unwrap_or_else(|| {
+                let root = entry.root.iter().copied();
+                if entry.is_lower_case {
+                    scorer.score(root)
+                } else {
+                    scorer.score(root.map(|c| self.dictionary.case_fold(c)))
+                }
+            });
+            if let Some(score) =
+                root_score(word, entry.root, score).filter(|&score| score >= minimum)
+            {
+                self.consider(&mut best, score, entry.root, entry.forms, || {
+                    Cow::Borrowed(entry.root)
+                });
+            }
+            Ok(floor(&best))
+        })?;
+        Ok(best)
+    }
+
+    fn consider<'w>(
+        &self,
+        best: &mut BestRoots<'w>,
+        score: i32,
+        root: &[char],
+        forms: Forms<'_>,
+        word: impl Fn() -> Cow<'w, [char]>,
+    ) {
+        if best.are_better_than(score, root) {
+            return;
+        }
+        // With morphological data, Lucene looks at every second homonym only.
+        for form in forms.iter().step_by(self.dictionary.form_step()) {
+            best.push(WeightedRoot {
+                weighted: Weighted {
+                    score,
+                    word: word(),
+                },
+                flag_set: form.flag_set,
+            });
+        }
     }
 
     fn expand_roots(
         &self,
         pattern: &Similarity<'_>,
-        roots: &[WeightedRoot],
-    ) -> Checked<Vec<Weighted>> {
+        roots: &[WeightedRoot<'_>],
+    ) -> Checked<Vec<Weighted<'static>>> {
         let misspelled = pattern.input;
         let threshold = calculate_threshold(pattern);
         let mut expanded = BTreeSet::new();
@@ -247,7 +296,10 @@ impl<'s> GeneratingSuggester<'s> {
                 let score = pattern.any_mismatch(misspelled.len(), &lower, false)
                     + to_i32(common_prefix(misspelled, &guess));
                 if score > threshold {
-                    expanded.insert(Weighted { score, word: guess });
+                    expanded.insert(Weighted {
+                        score,
+                        word: Cow::Owned(guess),
+                    });
                 }
             }
         }
@@ -367,8 +419,8 @@ impl<'s> GeneratingSuggester<'s> {
     fn rank_by_similarity(
         &self,
         pattern: &Similarity<'_>,
-        expanded: Vec<Weighted>,
-    ) -> Checked<BTreeSet<Weighted>> {
+        expanded: Vec<Weighted<'static>>,
+    ) -> Checked<BTreeSet<Weighted<'static>>> {
         let word = pattern.input;
         let factor = (10.0 - f64::from(self.dictionary.directives.max_diff)) / 5.0;
         let mut by_similarity = BTreeSet::new();
@@ -398,7 +450,7 @@ impl<'s> GeneratingSuggester<'s> {
 
     fn most_relevant_suggestions(
         &self,
-        by_similarity: BTreeSet<Weighted>,
+        by_similarity: BTreeSet<Weighted<'_>>,
         previous: &Suggestions,
     ) -> Checked<Vec<Vec<char>>> {
         let mut result: Vec<Vec<char>> = Vec::new();
@@ -420,7 +472,7 @@ impl<'s> GeneratingSuggester<'s> {
                 && !result.iter().any(|other| contains(other))
                 && self.speller.check_word(&word)?
             {
-                result.push(word);
+                result.push(word.into_owned());
                 if to_i32(result.len()) >= self.dictionary.directives.max_ngram_suggestions {
                     break;
                 }
@@ -431,6 +483,15 @@ impl<'s> GeneratingSuggester<'s> {
         }
         Ok(result)
     }
+}
+
+/// The score of a root with the given number of common trigrams, or nothing if the
+/// words have no characters in common.
+fn root_score(word: &[char], root: &[char], trigram_score: i32) -> Option<i32> {
+    (trigram_score != 0).then(|| {
+        trigram_score + to_i32(common_prefix(word, root))
+            - longer_worse_penalty(word.len(), root.len())
+    })
 }
 
 /// The first [`MAX_WORDS`] different words in insertion order.
@@ -501,7 +562,7 @@ pub(crate) fn ngram_score(n: usize, first: &[char], second: &[char], weighted: b
 }
 
 /// The `NGRAM_LONGER_WORSE` flag in Hunspell.
-fn longer_worse_penalty(first: usize, second: usize) -> i32 {
+pub(crate) fn longer_worse_penalty(first: usize, second: usize) -> i32 {
     to_i32(second.saturating_sub(first).saturating_sub(2))
 }
 
@@ -607,16 +668,19 @@ fn longest_common_subsequence(first: &[char], second: &[char]) -> i32 {
 }
 
 fn common_character_position_score(first: &[char], second: &[char]) -> i32 {
-    let differences: Vec<usize> = first
+    let mut differences = first
         .iter()
         .zip(second)
         .enumerate()
         .filter(|(_, (a, b))| a != b)
-        .map(|(index, _)| index)
-        .collect();
-    let has_common = differences.len() < first.len().min(second.len());
-    let is_swap = match differences[..] {
-        [i, j] => first.len() == second.len() && first[i] == second[j] && first[j] == second[i],
+        .map(|(index, _)| index);
+    let (i, j) = (differences.next(), differences.next());
+    let is_pair = differences.next().is_none();
+    let has_common = first.iter().zip(second).any(|(a, b)| a == b);
+    let is_swap = match (i, j) {
+        (Some(i), Some(j)) if is_pair && first.len() == second.len() => {
+            first[i] == second[j] && first[j] == second[i]
+        }
         _ => false,
     };
     i32::from(has_common) + if is_swap { 10 } else { 0 }
@@ -624,7 +688,53 @@ fn common_character_position_score(first: &[char], second: &[char]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Similarity, longest_common_subsequence, ngram_score};
+    use proptest::prelude::*;
+
+    use super::{GeneratingSuggester, Similarity, longest_common_subsequence, ngram_score};
+    use crate::hunspell::Hunspell;
+    use crate::loading::{ImportOptions, load};
+    use crate::suggestible_entry_cache::SuggestibleEntryCache;
+    use crate::word_case::WordCase;
+
+    proptest! {
+        // If there are too many entries, the last ones can be homonyms. The index has to
+        // leave out the same of them as a visit of all entries.
+        #[test]
+        fn index_finds_the_same_roots(
+            entries in prop::collection::vec("[Aab][abü]{0,4}/[A-F]", 100..500),
+            word in "[abcü]{1,6}",
+            language in "(LANG de\n)?",
+        ) {
+            let words = format!("{}\n{}\n", entries.len(), entries.join("\n"));
+            let affix = format!("SET UTF-8\n{language}");
+            let options = ImportOptions::default();
+            let dictionary = match load(affix.as_bytes(), &[words.as_bytes()], options) {
+                // Java's hash is a polynomial in 31. If the size of the hash table is a
+                // multiple of it, words with the same last letter collide, and with so few
+                // letters there can be more of them than Lucene allows.
+                Err(error) if error.to_string().contains("Too many hash collisions") => {
+                    return Err(TestCaseError::reject("too many hash collisions"));
+                }
+                result => result.unwrap(),
+            };
+            let speller = Hunspell::new(&dictionary);
+            let word = crate::to_chars(&word);
+            let scanned = SuggestibleEntryCache::new(&dictionary);
+            let mut indexed = SuggestibleEntryCache::new(&dictionary);
+            indexed.index(&dictionary, 1);
+            let [expected, actual] = [&scanned, &indexed].map(|cache| {
+                let mut roots: Vec<_> = GeneratingSuggester::new(&speller, Some(cache))
+                    .find_similar_dictionary_entries(&word, WordCase::Lower)
+                    .unwrap()
+                    .into_iter()
+                    .map(|root| (root.weighted, root.flag_set.0))
+                    .collect();
+                roots.sort_unstable();
+                roots
+            });
+            prop_assert_eq!(actual, expected);
+        }
+    }
 
     #[test]
     fn similarity_matches_scalar_scores() {

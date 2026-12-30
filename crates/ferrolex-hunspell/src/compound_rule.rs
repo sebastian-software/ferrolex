@@ -116,6 +116,17 @@ impl CompoundRule {
         self.elements.iter().map(|&(flag, _)| flag)
     }
 
+    /// The flags of the parts that another part can follow.
+    pub(crate) fn inner_flags(&self) -> impl Iterator<Item = Flag> {
+        self.elements
+            .iter()
+            .enumerate()
+            .filter(|&(index, &(_, repetition))| {
+                index + 1 < self.elements.len() || repetition == Repetition::Any
+            })
+            .map(|(_, &(flag, _))| flag)
+    }
+
     /// Whether the parts can be the beginning of a word that follows the rule.
     pub(crate) fn may_match(&self, dictionary: &Dictionary, parts: &[PartFlags<'_>]) -> bool {
         self.matches(dictionary, parts, false)
@@ -168,5 +179,20 @@ impl CompoundRule {
             counts = next;
         }
         counts & all != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_part_is_only_an_inner_one_if_it_can_be_repeated() {
+        for (rule, expected) in [("AB", "A"), ("A*B?C", "AB"), ("AB*", "AB"), ("A", "")] {
+            let parsing = FlagParsing::default();
+            let rule = CompoundRule::new(rule, parsing).unwrap();
+            let expected: Vec<_> = expected.bytes().map(Flag::from).collect();
+            assert_eq!(rule.inner_flags().collect::<Vec<_>>(), expected);
+        }
     }
 }

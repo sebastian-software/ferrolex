@@ -32,11 +32,13 @@ use crate::compound_rule::{CompoundRule, PartFlags};
 use crate::dictionary::Dictionary;
 use crate::flag_enumerator::FlagSetId;
 use crate::flags::HIDDEN_FLAG;
+use crate::root_filter::might_have_root;
 use crate::stemmer::{Affixes, FoundRoot, SearchEnd, Stemmer, unless_stopped};
 use crate::timeout::{self, Checked, TimeLimit};
 use crate::word_beginnings::CompoundStarts;
 use crate::word_case::WordCase;
 use crate::word_context::WordContext;
+use crate::word_endings::WordEndings;
 use crate::word_storage::Forms;
 
 /// Longer compounds are not searched with `COMPOUNDRULE`.
@@ -180,16 +182,18 @@ impl<'d> Hunspell<'d> {
         }
     }
 
-    /// A spell checker that remembers how it found the words.
-    pub(crate) fn with_findings(dictionary: &'d Dictionary) -> Self {
+    /// Remembers how it finds the words.
+    pub(crate) fn recording(self) -> Self {
         Self {
             findings: Some(RefCell::default()),
-            ..Self::new(dictionary)
+            ..self
         }
     }
 
-    pub(crate) fn into_findings(self) -> Vec<Finding> {
-        self.findings.map_or_default(RefCell::into_inner)
+    pub(crate) fn take_findings(&mut self) -> Vec<Finding> {
+        self.findings
+            .as_mut()
+            .map_or_default(|findings| std::mem::take(findings.get_mut()))
     }
 
     fn record(&self, finding: impl FnOnce() -> Finding) {
@@ -368,6 +372,9 @@ impl<'d> Hunspell<'d> {
         original_case: Option<WordCase>,
     ) -> Checked<bool> {
         if self.dictionary.directives.compound_rules.is_some()
+            && self
+                .compound_starts
+                .is_none_or(|filter| filter.might_start_rule(word))
             && self.check_compound_rules(word, &mut Vec::new())?
         {
             return Ok(true);
@@ -452,6 +459,50 @@ impl<'d> Hunspell<'d> {
         Ok(false)
     }
 
+    /// Where the longest possible ending of the word begins. No correct word ends
+    /// with more of it, so edits must reach that position.
+    pub(crate) fn longest_ending(&self, word: &[char], endings: &WordEndings) -> Checked<usize> {
+        let directives = &self.dictionary.directives;
+        // The positions from which complete compound parts reach the end.
+        let mut parts = Vec::new();
+        for start in (0..word.len()).rev() {
+            self.spend(LOOKUP_WORK)?;
+            let is_possible = endings.might_end_with(self.dictionary, &word[start..])
+                || parts
+                    .iter()
+                    .any(|&end| endings.might_end_with(self.dictionary, &word[start..end]));
+            if !is_possible {
+                return Ok(start + 1);
+            }
+            if directives.have_compound_flags()
+                && start + directives.compound_min <= word.len()
+                && self.is_compound_ending(word, start, &parts)?
+            {
+                parts.push(start);
+            }
+        }
+        Ok(0)
+    }
+
+    fn is_compound_ending(&self, word: &[char], start: usize, parts: &[usize]) -> Checked<bool> {
+        if self
+            .find_stem(&word[start..], None, WordContext::CompoundEnd)?
+            .is_some()
+        {
+            return Ok(true);
+        }
+        for &end in parts {
+            if start + self.dictionary.directives.compound_min <= end
+                && self
+                    .find_stem(&word[start..end], None, WordContext::CompoundMiddle)?
+                    .is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn find_stem(
         &self,
         word: &[char],
@@ -490,6 +541,10 @@ impl<'d> Hunspell<'d> {
         context: WordContext,
     ) -> Checked<Option<Root>> {
         self.spend(LOOKUP_WORK)?;
+        // Almost all words are misses when many candidates are checked.
+        if self.compound_cache.is_some() && !might_have_root(self.dictionary, word) {
+            return Ok(None);
+        }
         let original_case = match context {
             WordContext::CompoundMiddle | WordContext::CompoundEnd => None,
             _ => original_case,

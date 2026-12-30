@@ -36,16 +36,31 @@ fn load_dictionary(affix: &str, entries: &[String]) -> Dictionary {
     .expect("the files are valid")
 }
 
-/// All words with the letters `a` and `b` and at most seven of them.
-fn all_words() -> impl Iterator<Item = Vec<char>> {
-    (1..=7).flat_map(|length| {
+/// All words with two letters and at most seven of them.
+fn all_words([first, second]: [char; 2]) -> impl Iterator<Item = Vec<char>> {
+    (1..=7).flat_map(move |length| {
         (0_u32..1 << length).map(move |number| {
             (0..length)
-                .map(|bit| if number >> bit & 1 == 0 { 'a' } else { 'b' })
+                .map(|bit| {
+                    if number >> bit & 1 == 0 {
+                        first
+                    } else {
+                        second
+                    }
+                })
                 .collect()
         })
     })
 }
+
+/// Directives that decide which shortcuts are possible.
+const WORD_FORMATION: &str = "\
+    (FULLSTRIP\n|COMPLEXPREFIXES\n|SIMPLIFIEDTRIPLE\n|CIRCUMFIX D\n|NEEDAFFIX C\n)?\
+    (COMPOUNDFLAG A\nCOMPOUNDMIN 1\n\
+    |COMPOUNDBEGIN A\nCOMPOUNDMIDDLE B\nCOMPOUNDEND C\nCOMPOUNDPERMITFLAG D\nCOMPOUNDMIN 1\n\
+    |COMPOUNDFLAG A\nCOMPOUNDPERMITFLAG B\nCOMPOUNDMIN 2\nCHECKCOMPOUNDPATTERN 1\n\
+    CHECKCOMPOUNDPATTERN a a b\n\
+    |COMPOUNDRULE 2\nCOMPOUNDRULE AB\nCOMPOUNDRULE C\\*D\nCOMPOUNDMIN 1\n)?";
 
 proptest! {
     #[test]
@@ -57,7 +72,7 @@ proptest! {
         let dictionary = load_dictionary(&(strip + &rules), &entries);
         let beginnings = WordBeginnings::new(&dictionary).expect("there are no compounds");
         let hunspell = Hunspell::new(&dictionary);
-        for word in all_words() {
+        for word in all_words(['a', 'b']) {
             if !hunspell.check_word(&word).expect("there is no time limit") {
                 continue;
             }
@@ -70,26 +85,75 @@ proptest! {
         }
     }
 
+    // These checks of impossible words must not reject anything that is correct.
+    #[test]
+    fn shortcuts_accept_the_same_words(
+        directives in WORD_FORMATION,
+        rules in affix_rules(),
+        letters in prop::sample::select(vec![['a', 'b'], ['a', '1']]),
+        entries in prop::collection::vec("[ab]{1,4}/[A-D]{1,4}", 1..5),
+    ) {
+        let entries: Vec<_> = entries
+            .iter()
+            .map(|entry| entry.replace('b', &letters[1].to_string()))
+            .collect();
+        let dictionary = load_dictionary(&(directives + &rules), &entries);
+        let cache = SuggesterCache::prepared(&dictionary, false);
+        let starts = cache.compound_starts.as_ref();
+        let hunspell = Hunspell::new(&dictionary);
+        for word in all_words(letters) {
+            let expected = hunspell.check_word(&word).expect("there is no time limit");
+            let fast = Hunspell::for_batch(&dictionary, starts);
+            prop_assert_eq!(fast.check_word(&word), Ok(expected), "{:?}", word);
+            if let Some(endings) = cache.endings.as_ref().filter(|_| expected) {
+                prop_assert_eq!(fast.longest_ending(&word, endings), Ok(0), "{:?}", word);
+            }
+        }
+    }
+
     // Without homonyms: if there are too many similar entries, the order in which they
     // are visited decides which homonyms are left out. In Lucene, it also depends on
     // the cache.
     #[test]
     fn caches_do_not_change_suggestions(
+        compound in WORD_FORMATION,
         rules in affix_rules(),
-        compound in "(COMPOUNDFLAG A\nCOMPOUNDMIN 1\n)?",
         map in "([abc]|\\([abc]{1,3}\\)){2,3}",
         entries in prop::collection::btree_map("[ABCabc][abc]{0,6}", "(/[A-D]{1,2})?", 1..300),
         words in prop::collection::vec("[abcd]{1,7}|[ABC][abcd]{1,6}", 4),
     ) {
-        let affix = format!("TRY abc\nMAP 1\nMAP {map}\n{compound}{rules}");
+        let affix = format!("TRY abc\nKEY abc\nMAP 1\nMAP {map}\n{compound}{rules}");
         let entries: Vec<_> = entries.iter().map(|(word, flags)| format!("{word}{flags}")).collect();
         let dictionary = load_dictionary(&affix, &entries);
-        let cache = SuggesterCache::default();
+        let caches = [
+            SuggesterCache::default(),
+            SuggesterCache::prepared_with_small_index(&dictionary),
+        ];
         let suggester = Suggester::new(&dictionary);
         for word in words {
             let word: Vec<char> = word.chars().collect();
             let expected = suggester.suggest(&word, None);
-            let actual = Suggester::new(&dictionary).with_cache(&cache).suggest(&word, None);
+            for cache in &caches {
+                let actual = Suggester::new(&dictionary).with_cache(cache).suggest(&word, None);
+                prop_assert_eq!(&actual, &expected, "{:?}", word);
+            }
+        }
+    }
+
+    // The index has to keep the same homonyms as a visit in the order of the dictionary.
+    #[test]
+    fn index_does_not_change_suggestions_with_homonyms(
+        rules in affix_rules(),
+        entries in prop::collection::vec("[Aab][ab]{0,5}/[A-D]{1,2}", 100..400),
+        words in prop::collection::vec("[abc]{1,6}", 4),
+    ) {
+        let dictionary = load_dictionary(&rules, &entries);
+        let scanned = SuggesterCache::default();
+        let indexed = SuggesterCache::prepared_with_small_index(&dictionary);
+        for word in words {
+            let word: Vec<char> = word.chars().collect();
+            let [expected, actual] = [&scanned, &indexed]
+                .map(|cache| Suggester::new(&dictionary).with_cache(cache).suggest(&word, None));
             prop_assert_eq!(actual, expected, "{:?}", word);
         }
     }

@@ -73,19 +73,14 @@ fn suggestible_words(dictionary: &Dictionary, min: usize, max: usize) -> BTreeSe
     });
     let mut cached = BTreeSet::new();
     let scorer = crate::trigram_scorer::TrigramScorer::new(&['a', 'b', 'c']);
-    let Ok(()) = SuggestibleEntryCache::new(dictionary).process_words(
-        dictionary,
-        &scorer,
-        min,
-        max,
-        |entry| {
-            let set =
-                crate::char_set::CharSet::of(entry.root.iter().map(|&c| dictionary.case_fold(c)));
-            assert_eq!(entry.limit, scorer.limit(set));
-            cached.insert(entry.root.iter().collect());
-            Ok::<_, std::convert::Infallible>(0)
-        },
-    );
+    let cache = SuggestibleEntryCache::new(dictionary);
+    let search = cache.search(dictionary, &scorer, min, max, false);
+    let Ok(()) = search.process_words(i32::MIN, |entry| {
+        let set = crate::char_set::CharSet::of(entry.root.iter().map(|&c| dictionary.case_fold(c)));
+        assert_eq!(entry.limit, scorer.limit(set));
+        cached.insert(entry.root.iter().collect());
+        Ok::<_, std::convert::Infallible>(0)
+    });
     assert_eq!(words, cached);
     words
 }
