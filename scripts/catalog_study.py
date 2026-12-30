@@ -86,7 +86,7 @@ def counts(root, tables, code):
     return freq, pairs
 
 
-def expansion(root, locale, frequency, inputs):
+def expansion(root, locale, frequency, inputs, extend=None):
     # Look up only signatures actually needed in this run. No target information.
     index = defaultdict(set)
     for typo in inputs:
@@ -104,6 +104,9 @@ def expansion(root, locale, frequency, inputs):
             for typo in index.get(key, ()):
                 if nearby(typo, word):
                     matches[typo].add(word)
+    if extend is not None:
+        for typo in inputs:
+            extend(typo, matches[typo])
     proposed = sorted(set().union(*matches.values()))
     path = root / "all35" / locale
     result = subprocess.run(

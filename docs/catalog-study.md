@@ -91,3 +91,5 @@ bash scripts/catalog_study.sh ../ferrolex-words target/catalog-check target/cata
 python3 scripts/catalog_report.py target/catalog-study >docs/catalog-results.md
 python3 -B -m unittest discover -s scripts
 ```
+
+The [cross-language follow-up](catalog-transfer.md) measures which gains transfer to held-out languages.
