@@ -33,7 +33,7 @@ def relative(typo, words, features, old):
     ]
 
 
-def experiment(root, challenger=None):
+def experiment(root, challenger=None, second=False):
     import numpy as np
 
     extra = []
@@ -55,7 +55,11 @@ def experiment(root, challenger=None):
         if challenger and locale == "en_US":
             lines.extend(
                 line
-                for line in (root / "choice-test/vectors").read_text().splitlines()
+                for line in (
+                    root / ("domain-test/vectors" if second else "choice-test/vectors")
+                )
+                .read_text()
+                .splitlines()
                 if json.loads(line)[0] == "fresh"
             )
         for line in lines:
@@ -86,6 +90,8 @@ def experiment(root, challenger=None):
     original, targets, groups, _ = load(root)
     original, targets, groups = map(np.asarray, (original, targets, groups))
     for code in sorted({l[:2] for l in LOCALES}):
+        if second and code != "en":
+            continue
         mask = (train != "") & (train != code)
         held = [r for r in rows if r[0][:2] == code]
         start = held[0][-1]
@@ -103,6 +109,8 @@ def experiment(root, challenger=None):
             model.fit(extra[other], y[other])
             candidate = model.decision_function(extra[start:end])
         for locale, kind, n, target, old, typo, words, pos in held:
+            if second and kind != "fresh":
+                continue
             print(
                 json.dumps(
                     [

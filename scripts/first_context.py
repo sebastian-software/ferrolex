@@ -10,6 +10,32 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 
+def documents(root):
+    import pyarrow.parquet as pq
+
+    lines = pq.read_table(root / "core/github.parquet", columns=["text"]).column("text")
+    for line in sorted(set(lines.to_pylist()) - {None}):
+        if line and len(line) <= 500:
+            yield (
+                "github",
+                [re.findall(r"\w+|[^\s\w]", unicodedata.normalize("NFC", line))],
+            )
+    with ZipFile(root / "merlin.zip") as archive:
+        for locale, name in (("de_DE", "german"), ("it_IT", "italian")):
+            for path in archive.namelist():
+                if f"/{name}/" not in path or not path.endswith(".exb"):
+                    continue
+                xml = archive.read(path).replace(b">&</event>", b">&amp;</event>")
+                yield (
+                    locale,
+                    [
+                        [e.text or "" for e in tier.findall("event")]
+                        for tier in ElementTree.fromstring(xml).iter("tier")
+                        if tier.get("category") == "tok"
+                    ],
+                )
+
+
 def collect(tokens, wanted, found):
     for i, word in enumerate(tokens):
         if word in wanted:
@@ -23,8 +49,7 @@ def collect(tokens, wanted, found):
             )
 
 
-def prepare(root, fresh=False):
-    import pyarrow.parquet as pq
+def prepare(root, fresh=False, second=False):
 
     sources = defaultdict(set)
     for path in sorted((root / "core/recovery").iterdir()):
@@ -40,31 +65,19 @@ def prepare(root, fresh=False):
         sources["de_DE"].add(line.split("\t")[0])
     if fresh:
         for line in (
-            (root / "choice-test/core/input/en_US.cases").read_text().splitlines()
+            (
+                root
+                / ("domain-test" if second else "choice-test")
+                / "core/input/en_US.cases"
+            )
+            .read_text()
+            .splitlines()
         ):
             sources["github"].add(line.split("\t")[0])
     found = defaultdict(lambda: defaultdict(set))
-    for line in (
-        pq.read_table(root / "core/github.parquet", columns=["text"])
-        .column("text")
-        .to_pylist()
-    ):
-        if line and len(line) <= 500:
-            words = re.findall(r"\w+|[^\s\w]", unicodedata.normalize("NFC", line))
-            collect(words, sources["github"], found["github"])
-    with ZipFile(root / "merlin.zip") as archive:
-        for locale, name in (("de_DE", "german"), ("it_IT", "italian")):
-            for path in archive.namelist():
-                if f"/{name}/" not in path or not path.endswith(".exb"):
-                    continue
-                xml = archive.read(path).replace(b">&</event>", b">&amp;</event>")
-                for tier in ElementTree.fromstring(xml).iter("tier"):
-                    if tier.get("category") == "tok":
-                        collect(
-                            [e.text or "" for e in tier.findall("event")],
-                            sources[locale],
-                            found[locale],
-                        )
+    for source, sequences in documents(root):
+        for tokens in sequences:
+            collect(tokens, sources[source], found[source])
     for key, items in found.items():
         for typo, pairs in items.items():
             if len(pairs) == 1:
@@ -72,4 +85,8 @@ def prepare(root, fresh=False):
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]), fresh=sys.argv[2:] == ["--fresh"])
+    prepare(
+        Path(sys.argv[1]),
+        fresh=sys.argv[2:] in (["--fresh"], ["--second"]),
+        second=sys.argv[2:] == ["--second"],
+    )

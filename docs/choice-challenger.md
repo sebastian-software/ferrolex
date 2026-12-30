@@ -58,3 +58,5 @@ the intermediate word lists and scores local.
 bash scripts/choice_study.sh target/catalog-study ../ferrolex-words/frequencies >docs/choice-results.md
 python3 -B -m unittest discover -s scripts
 ```
+
+[Follow-up study using counts from original texts](domain-ranking.md)
