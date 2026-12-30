@@ -30,17 +30,8 @@ while read -r code checksum url; do
   curl -fsSL --retry 3 "$url" -o "$file"
   echo "$checksum  $file" | shasum -a 256 -c - >&2
 done <scripts/catalog_ud.tsv
-uv run --no-project --with wordfreq==3.1.1 python - "$root" <<'PY'
-from itertools import islice
-from pathlib import Path
-import sys
-from wordfreq import available_languages, iter_wordlist
-root = Path(sys.argv[1])
-for code in sorted({p.name[:2] for p in (root / "bench39").glob("*.cases")}):
-    if code in available_languages():
-        words = islice(iter_wordlist(code), 50000)
-        (root / "wf39" / f"{code}.txt").write_text("\n".join(words) + "\n", encoding="utf-8")
-PY
+curl -fsSL --retry 3 https://files.pythonhosted.org/packages/4c/cd/9581ff0ea2c581012d0caae4bba024f3ff6b46e030a55ddec1ce545e2caf/wordfreq-3.1.1.tar.gz -o "$root/wordfreq-3.1.1.tar.gz"
+cargo xtask wordfreq "$root"
 cargo build --release -p ferrolex-hunspell --example catalog_probes
 java -Djava.util.concurrent.ForkJoinPool.common.parallelism=4 -Xmx2g -cp "$classpath" \
   org.apache.lucene.analysis.hunspell.CatalogSuggestions "$root/all35" "$root/bench39"

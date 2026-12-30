@@ -8,6 +8,7 @@ mod learn;
 mod random;
 mod release;
 mod samples;
+mod wordfreq;
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn manifest(path: &str) -> Result<toml::Value> {
@@ -19,6 +20,7 @@ fn main() -> Result {
     let args: Vec<_> = env::args().skip(1).collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
+        ["wordfreq", root] => wordfreq::extract(root),
         ["reserve", root, words] => corpus::reserve::run(root, words, false),
         ["reserve-context", root, tables] => corpus::reserve::run(root, tables, true),
         ["flores", archive, dir, prior] => samples::flores(archive, dir, prior),

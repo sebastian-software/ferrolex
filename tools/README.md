@@ -17,6 +17,7 @@ workspace with its own lockfile. Its dependencies stay out of product builds.
 | `cargo xtask learn INPUT` | Fit and cross-validate spelling models. Use `--test`, `--version`, `--export`, `--reference` and `--augment` for the held-out comparison. |
 | `cargo xtask augment INPUT` | Generate training-only spelling errors. |
 | `cargo xtask context MERLIN CASES [EXTRA] --locale CODE --pairs TABLE` | Compare context scores without counting the query document. |
+| `cargo xtask wordfreq ROOT` | Read up to 50,000 words per language from the pinned wordfreq archive. |
 | `cargo xtask catalog prepare WORDS OUTPUT [--office DIR] [--rules DIR] [--jobs N]` | Prepare multilingual probes and fit models. Use `--stage inputs` to stop before candidate export. |
 | `cargo xtask catalog fit DIR` | Train models from existing exported candidate lists. |
 | `cargo xtask catalog grid DIR` | Select priors from development inputs. |
