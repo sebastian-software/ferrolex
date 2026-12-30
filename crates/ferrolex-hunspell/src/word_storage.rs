@@ -233,6 +233,11 @@ impl WordStorage {
         self.filter.might_contain(hash)
     }
 
+    /// The hashes of all words.
+    pub(crate) fn filter(&self) -> &HashFilter {
+        &self.filter
+    }
+
     pub(crate) fn lookup(&self, word: Joined<'_>) -> Option<Forms<'_>> {
         if !self.filter.might_contain(word.hash) {
             return None;
@@ -317,9 +322,9 @@ impl WordStorage {
         Ok(())
     }
 
-    /// The hashes of all distinct beginnings of the entries, including the whole
-    /// words.
-    pub(crate) fn beginnings(&self) -> Vec<WordHash> {
+    /// All distinct beginnings of the entries, including the whole words. Each of them is a
+    /// pair of its last letter and the hash of the text before it.
+    pub(crate) fn beginnings(&self) -> Vec<(WordHash, char)> {
         let mut positions = Vec::new();
         for &entry_code in &self.hash_table {
             if entry_code == 0 {
@@ -340,7 +345,7 @@ impl WordStorage {
         // The entries were stored in alphabetical order. Each of them follows the data
         // for the characters that it does not share with the entry before.
         positions.sort_unstable();
-        let mut hashes = Vec::new();
+        let mut beginnings = Vec::new();
         let mut path: Vec<(u32, WordHash)> = Vec::new();
         let mut added = Vec::new();
         let mut last_entry = 0;
@@ -354,13 +359,13 @@ impl WordStorage {
             while path.pop_if(|(shared, _)| *shared > position).is_some() {}
             let mut hash = path.last().map_or(WordHash::default(), |&(_, hash)| hash);
             for (position, c) in added.drain(..).rev() {
+                beginnings.push((hash, c));
                 hash = hash.followed_by(&[c]);
-                hashes.push(hash);
                 path.push((position, hash));
             }
             last_entry = entry;
         }
-        hashes
+        beginnings
     }
 
     fn reader(&self, position: u32) -> Reader<'_> {

@@ -135,6 +135,13 @@ impl AffixTrie {
         Some(AffixNode(self.targets[edges.start + edge]))
     }
 
+    /// The characters that can follow after the node.
+    pub(crate) fn next_chars(&self, node: AffixNode) -> &[char] {
+        self.nodes.get(node.0 as usize).map_or(&[], |node| {
+            &self.labels[node.first_edge as usize..(node.first_edge + node.edge_count) as usize]
+        })
+    }
+
     /// Whether there is an affix with the flag at this node or after it.
     pub(crate) fn leads_to(&self, node: AffixNode, flag: SpecialFlag) -> bool {
         self.nodes

@@ -79,6 +79,7 @@ impl SuggesterCache {
     pub(crate) fn prepared(dictionary: &Dictionary, use_threads: bool) -> Self {
         std::thread::scope(|scope| {
             let endings = background(scope, use_threads, || WordEndings::new(dictionary));
+            let beginnings = background(scope, use_threads, || WordBeginnings::new(dictionary));
             let entries = background(scope, use_threads, || {
                 let mut entries = SuggestibleEntryCache::new(dictionary);
                 entries.index(dictionary, MIN_INDEXED_WORDS);
@@ -88,7 +89,7 @@ impl SuggesterCache {
                 compound_starts: Some(CompoundStarts::new(dictionary)),
                 endings: endings(),
                 entries: OnceLock::from(entries()),
-                beginnings: OnceLock::new(),
+                beginnings: OnceLock::from(beginnings()),
             }
         })
     }
@@ -316,6 +317,49 @@ mod tests {
             .with_fragment_checker(&RejectInsertions)
             .suggest(&to_chars("cxt"), None);
         assert_eq!(output.words, ["cat", "cit", "cut"]);
+    }
+
+    #[test]
+    fn loading_can_prepare_the_whole_cache() {
+        let dictionary = load(b"TRY a\n", &[b"1\nban\n"], ImportOptions::default()).unwrap();
+        for use_threads in [false, true] {
+            let cache = SuggesterCache::prepared(&dictionary, use_threads);
+            assert!(matches!(cache.beginnings.get(), Some(Some(_))));
+            assert!(cache.entries.get().is_some() && cache.endings.is_some());
+        }
+    }
+
+    // The search leaves out edits that lead to the same word as an earlier one.
+    #[test]
+    fn finds_words_that_several_edits_lead_to() {
+        let affix = "TRY abcdeorst\nKEY qwert|asd\nMAXNGRAMSUGS 0\n";
+        let words = "9\nbetter\nboard\nread\nacE\ncart\n";
+        let options = ImportOptions::default();
+        let dictionary = load(affix.as_bytes(), &[words.as_bytes()], options).unwrap();
+        for (misspelled, expected) in [
+            // The missing letter can be before or after the same one.
+            ("beter", "better"),
+            // The letters are swapped, and each of them moved by one position.
+            ("baord", "board"),
+            // A letter is moved by two positions.
+            ("abord", "board"),
+            ("oabrd", "board"),
+            // Neighbor keys and the upper case are also letters for replacements.
+            ("resd", "read"),
+            ("ace", "acE"),
+            // The letter is not next to the correct one, or none of its neighbors is.
+            ("caqt", "cart"),
+            ("cbrt", "cart"),
+        ] {
+            for cache in [
+                SuggesterCache::default(),
+                SuggesterCache::prepared(&dictionary, false),
+            ] {
+                let suggester = Suggester::new(&dictionary).with_cache(&cache);
+                let output = suggester.suggest(&to_chars(misspelled), None);
+                assert_eq!(output.words, [expected], "{misspelled}");
+            }
+        }
     }
 
     #[test]

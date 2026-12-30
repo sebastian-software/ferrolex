@@ -423,7 +423,9 @@ impl<'s> ModifyingSuggester<'s> {
                     if i < u128::BITS as usize {
                         *mask |= 1 << i;
                     }
-                    if index >= filter.tail {
+                    // Doubling a letter before or after it makes no difference.
+                    let is_doubled = index > 0 && candidate[index - 1] == letter;
+                    if index >= filter.tail && !is_doubled {
                         self.try_new_char(index, &candidate, filter)?;
                     }
                 }
@@ -453,7 +455,8 @@ impl<'s> ModifyingSuggester<'s> {
         let mut candidate = word.to_vec();
         for first in 0..word.len() {
             for second in first + 2..word.len().min(first + MAX_CHAR_DISTANCE + 1) {
-                if second >= filter.tail {
+                // Moving a character by one position swaps it with the next one.
+                if second >= filter.tail && second > first + 2 {
                     candidate[first..second].rotate_left(1);
                     self.try_edit(&candidate, first..second, filter)?;
                     candidate[first..second].rotate_right(1);
@@ -482,13 +485,26 @@ impl<'s> ModifyingSuggester<'s> {
         possible: &[u128],
     ) -> Checked<()> {
         let mut candidate = word.to_vec();
-        let letters = &self.speller.dictionary.directives.try_chars;
+        let directives = &self.speller.dictionary.directives;
+        let letters = &directives.try_chars;
+        // The neighbor keys and the upper case were already tried.
+        let neighbors: Vec<_> = directives
+            .neighbor_key_groups
+            .iter()
+            .map(|group| (group, mask_of(letters, |letter| group.contains(letter))))
+            .collect();
         for (index, &c) in word.iter().enumerate().skip(filter.tail.saturating_sub(1)) {
+            let upper = to_upper(c);
             let mut mask = possible[index];
+            for (group, neighbors) in &neighbors {
+                if group.contains(&c) {
+                    mask &= !neighbors;
+                }
+            }
             while mask != 0 {
                 let letter = letters[mask.trailing_zeros() as usize];
                 mask &= mask - 1;
-                if letter != c {
+                if letter != c && letter != upper {
                     candidate[index] = letter;
                     self.try_new_char(index, &candidate, filter)?;
                 }
@@ -617,6 +633,14 @@ impl<'s> ModifyingSuggester<'s> {
         let suggestion = self.create_suggestion(candidate.to_vec())?;
         Ok(self.result.add(suggestion))
     }
+}
+
+/// The positions of the first 128 letters that the function accepts.
+fn mask_of(letters: &[char], is_accepted: impl Fn(&char) -> bool) -> u128 {
+    let letters = letters.iter().take(u128::BITS as usize).enumerate();
+    letters
+        .filter(|&(_, letter)| is_accepted(letter))
+        .fold(0, |mask, (index, _)| mask | 1 << index)
 }
 
 /// Like `String.trim()`.

@@ -1,8 +1,10 @@
 //! Quick rejection of texts that no word starts with.
 
 mod next_chars;
+mod next_letters;
 
 pub(crate) use next_chars::NextChars;
+use next_letters::{Classes, NextLetters};
 
 use std::collections::BTreeSet;
 use std::convert::Infallible;
@@ -15,6 +17,7 @@ use crate::compound_rule::CompoundRule;
 use crate::dictionary::{AffixId, Dictionary};
 use crate::flags::Flag;
 use crate::hash_filter::HashFilter;
+use crate::part_roots::PartRoots;
 use crate::timeout::{Checked, TimeLimit, spend};
 use crate::word_storage::{EndingHash, WordHash};
 
@@ -38,6 +41,12 @@ pub(crate) struct WordBeginnings {
     max_suffix_length: usize,
     /// The first five characters of the entries that `COMPOUNDRULE` combines with others.
     compound_starts: BTreeSet<Vec<char>>,
+    /// The classes of the letters in the following tables, and in the prefixes.
+    classes: Classes,
+    /// Which letters can follow after the beginning of an entry or suffix.
+    entry_letters: NextLetters,
+    suffix_letters: NextLetters,
+    outer_suffix_letters: NextLetters,
 }
 
 impl WordBeginnings {
@@ -66,23 +75,33 @@ impl WordBeginnings {
         dictionary.suffixes.for_each(|reversed, affixes| {
             max_suffix_length = max_suffix_length.max(reversed.len());
             let mut hash = WordHash::default();
-            let hashes = reversed.iter().rev().map(|&c| {
+            let pairs = reversed.iter().rev().map(|&c| {
+                let before = hash;
                 hash = hash.followed_by(&[c]);
-                hash
+                (before, c)
             });
             let first = suffixes.len();
-            suffixes.extend(hashes);
+            suffixes.extend(pairs);
             let is_outer = |&affix: &AffixId| dictionary.affix(affix).has_second_stage;
             if affixes.iter().any(is_outer) {
                 outer_suffixes.extend_from_slice(&suffixes[first..]);
             }
         });
+        let entries = dictionary.words.beginnings();
+        let classes = Classes::new(entries.iter().map(|&(_, c)| c));
+        let filter = |pairs: &[(WordHash, char)]| {
+            HashFilter::new(pairs.iter().map(|&(before, c)| before.followed_by(&[c])))
+        };
         Some(Self {
-            entries: HashFilter::new(dictionary.words.beginnings().into_iter()),
-            suffixes: HashFilter::new(suffixes.into_iter()),
-            outer_suffixes: HashFilter::new(outer_suffixes.into_iter()),
+            entries: filter(&entries),
+            suffixes: filter(&suffixes),
+            outer_suffixes: filter(&outer_suffixes),
             max_suffix_length,
             compound_starts: compound_starts(dictionary),
+            entry_letters: NextLetters::new(&classes, &entries),
+            suffix_letters: NextLetters::new(&classes, &suffixes),
+            outer_suffix_letters: NextLetters::new(&classes, &outer_suffixes),
+            classes,
         })
     }
 
@@ -139,6 +158,12 @@ impl WordBeginnings {
             node = next;
             rest = after;
         }
+    }
+
+    /// Whether an entry can begin with a text that has this hash.
+    pub(crate) fn might_begin_entry(&self, hash: WordHash) -> bool {
+        // Nothing is known about the empty text.
+        hash == WordHash::default() || self.entries.might_contain(hash)
     }
 
     /// Whether an entry that `COMPOUNDRULE` combines with others begins with the text,
@@ -235,6 +260,8 @@ pub(crate) struct CompoundStarts {
     /// The first characters of the entries that another part can follow according to
     /// `COMPOUNDRULE`. For English ordinals, these are the digits.
     rule_initials: BTreeSet<char>,
+    /// The entries for the parts of flag-based compounds.
+    roots: Option<PartRoots>,
 }
 
 impl CompoundStarts {
@@ -244,6 +271,7 @@ impl CompoundStarts {
         Self {
             parts: Self::parts(dictionary),
             rule_initials: Self::rule_initials(dictionary),
+            roots: PartRoots::new(dictionary),
         }
     }
 
@@ -355,6 +383,10 @@ impl CompoundStarts {
         Some(HashFilter::new(hashes.into_iter()))
     }
 
+    pub(crate) fn roots(&self) -> Option<&PartRoots> {
+        self.roots.as_ref()
+    }
+
     /// Whether a compound that follows a `COMPOUNDRULE` can start like the word.
     pub(crate) fn might_start_rule(&self, word: &[char]) -> bool {
         word.first().is_some_and(|c| self.rule_initials.contains(c))
@@ -419,6 +451,20 @@ mod tests {
         let impossible = crate::to_chars("zzzlight");
         assert!(!filter.might_start(&dictionary, &impossible));
         assert!(!fast.spell(&impossible).unwrap());
+    }
+
+    #[test]
+    fn suffixes_can_begin_within_the_text_that_a_prefix_replaced() {
+        let affix = "PFX P Y 1\nPFX P ab x ab\nSFX S Y 1\nSFX S 0 bc .\n";
+        let (dictionary, beginnings) = beginnings(affix, "a/PS\n");
+        let beginnings = beginnings.unwrap();
+        let accepted = crate::to_chars("xc");
+        assert_eq!(Hunspell::new(&dictionary).check_word(&accepted), Ok(true));
+        assert!(beginnings.might_begin_entry(WordHash::default()));
+        let word = crate::to_chars("xd");
+        let next = NextChars::new(&dictionary, &beginnings, None, &word, &[0]).unwrap();
+        assert_eq!(next.might_follow(1, 'c'), Ok(true));
+        assert_eq!(next.might_follow(1, 'a'), Ok(false));
     }
 
     #[test]

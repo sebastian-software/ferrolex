@@ -1,6 +1,7 @@
 //! Quick rejection of characters that cannot follow the beginning of a word.
 
 use super::WordBeginnings;
+use super::next_letters::Letters;
 use crate::affix_trie::AffixNode;
 use crate::dictionary::Dictionary;
 use crate::timeout::{Checked, TimeLimit, spend};
@@ -26,9 +27,8 @@ pub(crate) struct NextChars<'b> {
     beginnings: &'b WordBeginnings,
     time_limit: Option<&'b TimeLimit>,
     word: &'b [char],
-    open: Vec<Open>,
-    /// Where the open texts of each position end.
-    ends: Vec<usize>,
+    /// The letters that can complete something at each position.
+    letters: Vec<Letters>,
     /// The first position after which every character is possible.
     unknown_from: usize,
     /// How many of the first positions can be within an entry for `COMPOUNDRULE`.
@@ -61,8 +61,7 @@ impl<'b> NextChars<'b> {
             beginnings,
             time_limit,
             word,
-            open: Vec::new(),
-            ends: Vec::with_capacity(word.len() + 1),
+            letters: Vec::with_capacity(word.len() + 1),
             unknown_from: first_replaced
                 .map(|index| index + 1)
                 .into_iter()
@@ -71,21 +70,21 @@ impl<'b> NextChars<'b> {
                 .unwrap_or(usize::MAX),
             rule_positions,
         };
-        let mut previous = 0;
+        let mut open = Vec::new();
         for position in 0..=word.len() {
-            let first = result.open.len();
             if let Some(last) = position.checked_sub(1) {
-                result.advance(previous..first, word[last]);
+                result.advance(&mut open, word[last]);
             }
             if position == 0 || part_ends.contains(&position) {
-                result.open.push(Open::Entry(WordHash::default()));
-                result.open.push(Open::Prefix(AffixNode::ROOT));
+                open.push(Open::Entry(WordHash::default()));
+                open.push(Open::Prefix(AffixNode::ROOT));
             }
-            result.replace_prefixes(first)?;
-            result.begin_suffixes(first);
-            result.ends.push(result.open.len());
-            previous = first;
-            spend(time_limit, 1 + result.open.len() - first)?;
+            result.replace_prefixes(&mut open)?;
+            begin_suffixes(&mut open);
+            spend(time_limit, 1 + open.len())?;
+            let letters = open.iter().map(|&open| result.letters_after(open));
+            let letters = letters.fold(Letters::default(), Letters::union);
+            result.letters.push(letters);
         }
         Ok(result)
     }
@@ -93,12 +92,10 @@ impl<'b> NextChars<'b> {
     /// Whether an accepted word can start with the first characters of the word,
     /// followed by the given one.
     pub(crate) fn might_follow(&self, position: usize, c: char) -> Checked<bool> {
-        let start = position.checked_sub(1).map_or(0, |last| self.ends[last]);
-        let open = &self.open[start..self.ends[position]];
-        spend(self.time_limit, 1 + open.len())?;
+        spend(self.time_limit, 1)?;
         if position >= self.unknown_from
             || self.dictionary.compound_replacement_starts.contains(&c)
-            || open.iter().any(|&open| self.next(open, c).is_some())
+            || self.letters[position].contains(self.beginnings.classes.of(c))
         {
             return Ok(true);
         }
@@ -108,56 +105,55 @@ impl<'b> NextChars<'b> {
                 .begins_compound_rule(&[&self.word[..position], &[c]].concat()))
     }
 
-    fn next(&self, open: Open, c: char) -> Option<Open> {
-        let WordBeginnings {
-            entries,
-            suffixes,
-            outer_suffixes,
-            ..
-        } = self.beginnings;
-        let after = |hash: WordHash| hash.followed_by(&[c]);
+    /// The letters that can come next.
+    fn letters_after(&self, open: Open) -> Letters {
         match open {
-            Open::Entry(hash) => {
-                let hash = after(hash);
-                entries.might_contain(hash).then_some(Open::Entry(hash))
+            Open::Entry(text) => self.beginnings.entry_letters.after(text),
+            Open::Suffix(text) => self.beginnings.suffix_letters.after(text),
+            Open::OuterSuffix(text) => self.beginnings.outer_suffix_letters.after(text),
+            Open::Prefix(node) => {
+                let mut letters = Letters::default();
+                for &c in self.dictionary.prefixes.next_chars(node) {
+                    letters.add(self.beginnings.classes.of(c));
+                }
+                letters
             }
-            Open::Suffix(hash) => {
-                let hash = after(hash);
-                suffixes.might_contain(hash).then_some(Open::Suffix(hash))
-            }
-            Open::OuterSuffix(hash) => {
-                let hash = after(hash);
-                let is_known = outer_suffixes.might_contain(hash);
-                is_known.then_some(Open::OuterSuffix(hash))
-            }
-            Open::Prefix(node) => self.dictionary.prefixes.next(node, c).map(Open::Prefix),
         }
     }
 
-    fn advance(&mut self, from: std::ops::Range<usize>, c: char) {
-        for index in from {
-            if let Some(next) = self.next(self.open[index], c) {
-                self.open.push(next);
+    fn next(&self, open: Open, c: char) -> Option<Open> {
+        let next = match open {
+            Open::Prefix(node) => {
+                return self.dictionary.prefixes.next(node, c).map(Open::Prefix);
             }
-        }
+            Open::Entry(text) => Open::Entry(text.followed_by(&[c])),
+            Open::Suffix(text) => Open::Suffix(text.followed_by(&[c])),
+            Open::OuterSuffix(text) => Open::OuterSuffix(text.followed_by(&[c])),
+        };
+        let class = self.beginnings.classes.of(c);
+        self.letters_after(open).contains(class).then_some(next)
+    }
+
+    fn advance(&self, open: &mut Vec<Open>, c: char) {
+        *open = open.iter().filter_map(|&open| self.next(open, c)).collect();
     }
 
     /// Goes on with the strip texts of the prefixes that are complete here.
-    fn replace_prefixes(&mut self, first: usize) -> Checked<()> {
+    fn replace_prefixes(&self, open: &mut Vec<Open>) -> Checked<()> {
         let dictionary = self.dictionary;
         let mut has_new_entry = false;
-        for index in first..self.open.len() {
-            match self.open[index] {
+        for index in 0..open.len() {
+            match open[index] {
                 Open::Entry(hash) => has_new_entry |= hash == WordHash::default(),
                 Open::Prefix(node) => {
                     let strips = dictionary.prefixes.group(node).map(|group| group.strips);
                     for &strip in strips.unwrap_or_default() {
                         let strip = dictionary.strip_text(strip);
                         if !strip.is_empty() {
-                            self.restore(strip)?;
+                            open.append(&mut self.restore(strip)?);
                         } else if !has_new_entry {
                             has_new_entry = true;
-                            self.open.push(Open::Entry(WordHash::default()));
+                            open.push(Open::Entry(WordHash::default()));
                         }
                     }
                 }
@@ -167,33 +163,27 @@ impl<'b> NextChars<'b> {
         Ok(())
     }
 
-    /// Adds what is open after a text at the beginning of an entry. A suffix can begin
-    /// within the text.
-    fn restore(&mut self, text: &[char]) -> Checked<()> {
-        let result = self.open.len();
-        self.open.push(Open::Entry(WordHash::default()));
-        let mut first = result;
+    /// What is open after a text at the beginning of an entry. A suffix can begin within
+    /// the text.
+    fn restore(&self, text: &[char]) -> Checked<Vec<Open>> {
+        let mut open = vec![Open::Entry(WordHash::default())];
         for &c in text {
-            self.begin_suffixes(first);
-            let end = self.open.len();
-            spend(self.time_limit, 1 + end - first)?;
-            self.advance(first..end, c);
-            first = end;
+            begin_suffixes(&mut open);
+            spend(self.time_limit, 1 + open.len())?;
+            self.advance(&mut open, c);
         }
-        self.open.drain(result..first);
-        Ok(())
+        Ok(open)
     }
+}
 
-    /// Adds the suffixes that can begin after what is open since `first`.
-    fn begin_suffixes(&mut self, first: usize) {
-        let open = &self.open[first..];
-        let after_entry = open.iter().any(|open| matches!(open, Open::Entry(_)));
-        let after_suffix = open.iter().any(|open| matches!(open, Open::Suffix(_)));
-        if after_entry {
-            self.open.push(Open::Suffix(WordHash::default()));
-        }
-        if after_suffix {
-            self.open.push(Open::OuterSuffix(WordHash::default()));
-        }
+/// Adds the suffixes that can begin after what is open.
+fn begin_suffixes(open: &mut Vec<Open>) {
+    let after_entry = open.iter().any(|open| matches!(open, Open::Entry(_)));
+    let after_suffix = open.iter().any(|open| matches!(open, Open::Suffix(_)));
+    if after_entry {
+        open.push(Open::Suffix(WordHash::default()));
+    }
+    if after_suffix {
+        open.push(Open::OuterSuffix(WordHash::default()));
     }
 }

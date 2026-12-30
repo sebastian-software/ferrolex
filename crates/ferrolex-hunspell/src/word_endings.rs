@@ -6,7 +6,7 @@ use crate::compound_rule::CompoundRule;
 use crate::dictionary::{Dictionary, StripId};
 use crate::flags::Flag;
 use crate::hash_filter::HashFilter;
-use crate::root_filter::{SuffixSearch, for_each_suffix, might_be_stem};
+use crate::root_filter::{Place, SuffixSearch, for_each_suffix};
 use crate::word_storage::{EndingHash, WordHash};
 
 /// Knows how the accepted words can end. An edit leaves everything after it alone,
@@ -97,6 +97,7 @@ impl WordEndings {
             return true;
         }
         // The text can also begin within a prefix. Then the rest is the whole stem.
+        let place = Place::alone(dictionary);
         let mut hash = WordHash::default();
         let limit = self.max_prefix_length.min(text.len().saturating_sub(1));
         (0..limit).any(|index| {
@@ -108,8 +109,8 @@ impl WordEndings {
             strips
                 .iter()
                 .any(|&strip| match dictionary.strip_text(strip) {
-                    [] => might_be_stem(dictionary, rest, true),
-                    strip => might_be_stem(dictionary, &[strip, rest].concat(), true),
+                    [] => place.might_be_stem(rest, true),
+                    strip => place.might_be_stem(&[strip, rest].concat(), true),
                 })
         })
     }
@@ -121,7 +122,7 @@ impl WordEndings {
         if self.entries.might_contain(hash) {
             return true;
         }
-        let end = for_each_suffix(dictionary, text, hash, |length, hash, group| {
+        let end = for_each_suffix(dictionary, text, hash, false, |length, hash, group| {
             group.strips.iter().any(|&strip| {
                 let strip = dictionary.strip_text(strip);
                 self.entries.might_contain(hash.followed_by(strip))
