@@ -112,6 +112,10 @@ impl WordBeginnings {
         let mut rest = text;
         loop {
             for &strip in trie.group(node).map_or(&[][..], |group| group.strips) {
+                // The unmodified text already failed the stem check above.
+                if rest.len() == text.len() && dictionary.strip_text(strip).is_empty() {
+                    continue;
+                }
                 // A suffix can begin within the restored text.
                 let might_be_stem = match dictionary.strip_text(strip) {
                     [] => self.might_be_stem(rest, time_limit)?,

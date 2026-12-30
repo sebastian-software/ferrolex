@@ -31,7 +31,6 @@ fn parity(chars: impl Iterator<Item = char>) -> u64 {
 }
 
 struct Form {
-    parity: u64,
     start: u32,
     bytes: u16,
     rule: u16,
@@ -41,16 +40,50 @@ struct Form {
 // an entire bucket or leaves a half-empty allocation behind.
 #[derive(Default)]
 struct Forms {
-    blocks: Vec<Vec<Form>>,
+    blocks: Vec<Block>,
+}
+
+// Scan the parity masks together and only read metadata for surviving forms.
+struct Block {
+    masks: Vec<u64>,
+    forms: Vec<Form>,
 }
 
 impl Forms {
-    fn push(&mut self, form: Form) {
+    fn push(&mut self, bits: u64, form: Form) {
         const BLOCK: usize = 1024;
-        if self.blocks.last().is_none_or(|b| b.len() == BLOCK) {
-            self.blocks.push(Vec::with_capacity(BLOCK));
+        if self.blocks.last().is_none_or(|b| b.forms.len() == BLOCK) {
+            self.blocks.push(Block {
+                masks: Vec::with_capacity(BLOCK),
+                forms: Vec::with_capacity(BLOCK),
+            });
         }
-        self.blocks.last_mut().expect("nonempty bucket").push(form);
+        let block = self.blocks.last_mut().expect("nonempty bucket");
+        block.masks.push(bits);
+        block.forms.push(form);
+    }
+
+    fn for_each_match(&self, bits: u64, limit: usize, mut visit: impl FnMut(&Form)) {
+        const LANES: usize = 8;
+        for block in &self.blocks {
+            let (groups, tail) = block.masks.as_chunks::<LANES>();
+            for (i, group) in groups.iter().enumerate() {
+                let mut matches = 0u8;
+                for (j, &mask) in group.iter().enumerate() {
+                    matches |= u8::from((bits ^ mask).count_ones() as usize <= limit) << j;
+                }
+                while matches != 0 {
+                    let offset = matches.trailing_zeros() as usize;
+                    matches &= matches - 1;
+                    visit(&block.forms[i * LANES + offset]);
+                }
+            }
+            for (&mask, form) in tail.iter().zip(&block.forms[groups.len() * LANES..]) {
+                if (bits ^ mask).count_ones() as usize <= limit {
+                    visit(form);
+                }
+            }
+        }
     }
 }
 
@@ -157,12 +190,14 @@ impl<'a> Affixes<'a> {
                     let (strip, add, bits) = deltas[usize::from(rule)];
                     let len = stem_len - strip + add;
                     if len <= MAX_FORM {
-                        result.by_length[len].push(Form {
-                            parity: stem_bits ^ bits,
-                            start,
-                            bytes: u16::try_from(stem.len())?,
-                            rule,
-                        });
+                        result.by_length[len].push(
+                            stem_bits ^ bits,
+                            Form {
+                                start,
+                                bytes: u16::try_from(stem.len())?,
+                                rule,
+                            },
+                        );
                     }
                 }
             }
@@ -182,14 +217,11 @@ impl<'a> Affixes<'a> {
         for n in input.len() - 2..=input.len() + 2 {
             // Every required insertion/deletion consumes one edit and changes one bit.
             let limit = 4 - n.abs_diff(input.len());
-            for form in self.by_length[n].blocks.iter().flatten() {
-                if (bits ^ form.parity).count_ones() as usize > limit {
-                    continue;
-                }
+            self.by_length[n].for_each_match(bits, limit, |form| {
                 let start = form.start as usize;
                 let stem = &self.dic[start..start + usize::from(form.bytes)];
                 let Some((a, b)) = self.rules[usize::from(form.rule)].apply(stem) else {
-                    continue;
+                    return;
                 };
                 word.clear();
                 word.push_str(a);
@@ -197,7 +229,7 @@ impl<'a> Affixes<'a> {
                 if matcher.bounded::<2>(&word) <= 2 {
                     candidates.insert(word.clone());
                 }
-            }
+            });
         }
         let mut additions = Vec::new();
         for word in candidates {
@@ -222,6 +254,31 @@ impl<'a> Affixes<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grouped_filter_matches_a_scalar_scan_across_blocks_and_tails() {
+        let mut forms = Forms::default();
+        for start in 0..1037 {
+            forms.push(
+                u64::from(start),
+                Form {
+                    start,
+                    bytes: 1,
+                    rule: 0,
+                },
+            );
+        }
+        for bits in [0_u64, 255, 1024, 1036] {
+            for limit in 2..=4 {
+                let mut actual = Vec::new();
+                forms.for_each_match(bits, limit, |form| actual.push(form.start));
+                let expected: Vec<u32> = (0..1037)
+                    .filter(|&i| (bits ^ u64::from(i)).count_ones() as usize <= limit)
+                    .collect();
+                assert_eq!(actual, expected);
+            }
+        }
+    }
 
     #[test]
     fn checks_conditions_and_restrictions_and_deduplicates() {

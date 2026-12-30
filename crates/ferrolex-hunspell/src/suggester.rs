@@ -268,6 +268,30 @@ mod tests {
     use crate::loading::{ImportOptions, load};
 
     #[test]
+    fn replacement_checks_its_own_tail_and_long_try_tables_keep_their_order() {
+        struct RejectInsertions;
+        impl FragmentChecker for RejectInsertions {
+            fn has_impossible_fragment_around(&self, word: &[char], _: usize, _: usize) -> bool {
+                word.len() > 3
+            }
+        }
+        // The last two vowels straddle the 128-bit cache boundary.
+        let affix = format!("SET UTF-8\nTRY a{}iu\nMAXNGRAMSUGS 0\n", "z".repeat(126));
+        let dictionary = load(
+            affix.as_bytes(),
+            &[b"3\ncat\ncit\ncut\n"],
+            ImportOptions::default(),
+        )
+        .unwrap();
+        let cache = SuggesterCache::default();
+        let output = Suggester::new(&dictionary)
+            .with_cache(&cache)
+            .with_fragment_checker(&RejectInsertions)
+            .suggest(&to_chars("cxt"), None);
+        assert_eq!(output.words, ["cat", "cit", "cut"]);
+    }
+
+    #[test]
     fn builds_the_index_only_if_it_is_needed() {
         let affix = "REP 1\nREP x n\nTRY a\n";
         let dictionary = load(
