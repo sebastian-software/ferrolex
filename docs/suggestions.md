@@ -593,6 +593,31 @@ matched in full, including order.
 | de_DE | 4.30 → 4.03 | 15.47 → 13.97 |
 | de_AT | 4.12 → 3.83 | 15.04 → 12.91 |
 
+### Rejecting impossible compound starts
+
+Ranked dictionaries with compound flags can rule out all splits of a
+candidate at once. A Bloom filter records up to eight initial characters
+of possible first parts, accounting for characters a permitted suffix can
+remove. A match still requires the regular compound checks. Candidates
+that might start with a prefix use those checks directly. Dictionaries
+with unsupported affix chains or boundary changes skip the filter.
+
+The same 150 contextual inputs per locale were replayed against `038d762`
+without timeouts. Values are medians of four alternating release runs.
+Heap growth counts additional live Rust allocations after loading.
+
+| Locale | Median (ms) | p95 (ms) | Load (ms) | Added heap (KiB) |
+| --- | ---: | ---: | ---: | ---: |
+| de_DE | 4.67 → 3.40 | 17.05 → 12.28 | 306 → 330 | 15.5 |
+| de_AT | 4.53 → 3.26 | 17.66 → 11.83 | 330 → 371 | 15.6 |
+| en_US | 1.14 → 1.15 | 2.50 → 2.71 | 64 → 64 | 0 |
+
+The English bundle has no applicable compound flags. Its run showed a
+small slowdown. All 1,530 comparison lists and 150 additional synthetic
+German compound queries matched in full, including order. The extra queries
+combined dictionary parts and removed or swapped letters. They check
+equivalence, not linguistic quality.
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.

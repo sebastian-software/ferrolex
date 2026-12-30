@@ -34,6 +34,7 @@ use crate::flag_enumerator::FlagSetId;
 use crate::flags::HIDDEN_FLAG;
 use crate::stemmer::{Affixes, FoundRoot, SearchEnd, Stemmer, unless_stopped};
 use crate::timeout::{self, Checked, TimeLimit};
+use crate::word_beginnings::CompoundStarts;
 use crate::word_case::WordCase;
 use crate::word_context::WordContext;
 use crate::word_storage::Forms;
@@ -80,6 +81,7 @@ pub(crate) struct Hunspell<'d> {
     pub(crate) stemmer: Stemmer<'d>,
     pub(crate) time_limit: Option<&'d TimeLimit>,
     suggesting: bool,
+    compound_starts: Option<&'d CompoundStarts>,
     compound_cache: Option<CompoundCache>,
     /// The number of word breaks that are being tried.
     break_depth: Cell<usize>,
@@ -152,14 +154,19 @@ impl<'d> Hunspell<'d> {
             stemmer: Stemmer::new(dictionary),
             time_limit: None,
             suggesting: false,
+            compound_starts: None,
             compound_cache: None,
             break_depth: Cell::new(0),
             findings: None,
         }
     }
 
-    pub(crate) fn for_batch(dictionary: &'d Dictionary) -> Self {
+    pub(crate) fn for_batch(
+        dictionary: &'d Dictionary,
+        compound_starts: Option<&'d CompoundStarts>,
+    ) -> Self {
         Self {
+            compound_starts,
             compound_cache: Some(RefCell::default()),
             ..Self::new(dictionary)
         }
@@ -184,12 +191,17 @@ impl<'d> Hunspell<'d> {
     }
 
     /// A spell checker that only accepts words that may be suggested.
-    pub(crate) fn for_suggestions(dictionary: &'d Dictionary, time_limit: &'d TimeLimit) -> Self {
+    pub(crate) fn for_suggestions(
+        dictionary: &'d Dictionary,
+        time_limit: &'d TimeLimit,
+        compound_starts: Option<&'d CompoundStarts>,
+    ) -> Self {
         Self {
             dictionary,
             stemmer: Stemmer::new(dictionary).with_time_limit(time_limit),
             time_limit: Some(time_limit),
             suggesting: true,
+            compound_starts,
             compound_cache: Some(RefCell::default()),
             break_depth: Cell::new(0),
             findings: None,
@@ -353,6 +365,12 @@ impl<'d> Hunspell<'d> {
             return Ok(true);
         }
         if self.dictionary.directives.have_compound_flags() {
+            if self
+                .compound_starts
+                .is_some_and(|filter| !filter.might_start(self.dictionary, word))
+            {
+                return Ok(false);
+            }
             return self.check_compound_parts(word, 0, original_case, None);
         }
         Ok(false)
@@ -369,6 +387,12 @@ impl<'d> Hunspell<'d> {
     ) -> Checked<bool> {
         let directives = &self.dictionary.directives;
         if !directives.have_compound_flags() || text.len() <= directives.compound_min {
+            return Ok(false);
+        }
+        if self
+            .compound_starts
+            .is_some_and(|filter| !filter.might_start(self.dictionary, text))
+        {
             return Ok(false);
         }
         let mut reachable = vec![false; text.len()];

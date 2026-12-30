@@ -30,7 +30,7 @@ use crate::modifying_suggester::ModifyingSuggester;
 use crate::suggestible_entry_cache::SuggestibleEntryCache;
 use crate::suggestion::{Suggestion, Suggestions};
 use crate::timeout::{Checked, TimeLimit};
-use crate::word_beginnings::WordBeginnings;
+use crate::word_beginnings::{CompoundStarts, WordBeginnings};
 use crate::word_case::WordCase;
 
 /// Longer words get no suggestions.
@@ -62,12 +62,14 @@ pub(crate) struct Suggester<'d> {
 /// needed for the first time.
 #[derive(Debug, Default)]
 pub(crate) struct SuggesterCache {
+    pub(crate) compound_starts: Option<CompoundStarts>,
     entries: OnceLock<SuggestibleEntryCache>,
     beginnings: OnceLock<Option<WordBeginnings>>,
 }
 
 impl SuggesterCache {
-    pub(crate) fn prepare(&self, dictionary: &Dictionary) {
+    pub(crate) fn prepare(&mut self, dictionary: &Dictionary) {
+        self.compound_starts = CompoundStarts::new(dictionary);
         self.entries.get_or_init(|| {
             let mut entries = SuggestibleEntryCache::new(dictionary);
             entries.index(dictionary);
@@ -172,7 +174,11 @@ impl<'d> Suggester<'d> {
             return Ok(());
         }
 
-        let speller = Hunspell::for_suggestions(dictionary, time_limit);
+        let speller = Hunspell::for_suggestions(
+            dictionary,
+            time_limit,
+            self.cache.and_then(|cache| cache.compound_starts.as_ref()),
+        );
         let word_case = WordCase::of(word);
         if dictionary.directives.force_upper_case.is_some() && word_case == WordCase::Lower {
             let title = dictionary.to_title_case(word);

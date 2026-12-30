@@ -207,6 +207,114 @@ fn compound_starts(dictionary: &Dictionary) -> BTreeSet<Vec<char>> {
     starts
 }
 
+/// Conservative starts of flag-based compounds. A miss rules out every
+/// split at once. Hits still go through the ordinary stem and boundary checks.
+#[derive(Debug)]
+pub(crate) struct CompoundStarts(HashFilter);
+
+impl CompoundStarts {
+    const LIMIT: usize = 8;
+
+    pub(crate) fn new(dictionary: &Dictionary) -> Option<Self> {
+        let d = &dictionary.directives;
+        if !d.have_compound_flags()
+            || d.complex_prefixes
+            || d.simplified_triple
+            || d.full_strip
+            || !dictionary.compound_replacement_starts.is_empty()
+        {
+            return None;
+        }
+        // An internal suffix needs COMPOUNDPERMITFLAG. Keep only the part
+        // of each root guaranteed to survive any such single suffix.
+        let mut strips = FxHashMap::default();
+        let mut chained = false;
+        dictionary.suffixes.for_each(|_, ids| {
+            for &id in ids {
+                let rule = dictionary.affix(id);
+                if rule
+                    .special_flags
+                    .contains(crate::flags::SpecialFlag::CompoundPermit)
+                {
+                    chained |= rule.has_second_stage;
+                    let length = dictionary.strip(rule).len();
+                    let strip = strips.entry(rule.flag).or_insert(0);
+                    *strip = length.max(*strip);
+                }
+            }
+        });
+        if chained {
+            return None;
+        }
+
+        // Nonempty prefixes bypass the filter at query time. Empty prefixes
+        // must preserve the text and cannot license an otherwise absent suffix.
+        let mut eligible = Vec::new();
+        eligible.extend(d.compound_begin);
+        eligible.extend(d.compound_flag);
+        for &id in dictionary.prefixes.affixes(AffixNode::ROOT) {
+            let rule = dictionary.affix(id);
+            if !dictionary.strip(rule).is_empty()
+                || dictionary.has_flag(rule.append, rule.flag)
+                || dictionary
+                    .flag_lookup
+                    .flags(rule.append)
+                    .iter()
+                    .any(|f| strips.contains_key(f))
+            {
+                return None;
+            }
+            eligible.push(rule.flag);
+        }
+
+        for flag in eligible {
+            strips.entry(flag).or_insert(0);
+        }
+
+        let mut known = FxHashMap::default();
+        let mut hashes = Vec::new();
+        let Ok(()) = dictionary
+            .words
+            .process_words(1, usize::MAX, false, |entry| {
+                let removed = entry
+                    .forms
+                    .iter()
+                    .filter_map(|form| {
+                        *known.entry(form.flag_set).or_insert_with(|| {
+                            dictionary
+                                .flag_lookup
+                                .flags(form.flag_set)
+                                .iter()
+                                .filter_map(|flag| strips.get(flag).copied())
+                                .max()
+                        })
+                    })
+                    .max();
+                if let Some(n) = removed {
+                    // FULLSTRIP is disabled, so at least one root character remains.
+                    let length = entry.root.len().saturating_sub(n).clamp(1, Self::LIMIT);
+                    hashes.push(WordHash::of(&entry.root[..length]));
+                }
+                Ok::<_, Infallible>(())
+            });
+        Some(Self(HashFilter::new(&hashes)))
+    }
+
+    pub(crate) fn might_start(&self, dictionary: &Dictionary, word: &[char]) -> bool {
+        if word
+            .first()
+            .is_some_and(|&c| dictionary.prefixes.next(AffixNode::ROOT, c).is_some())
+        {
+            return true;
+        }
+        let mut hash = WordHash::default();
+        word.iter().take(Self::LIMIT).any(|&c| {
+            hash = hash.followed_by(&[c]);
+            self.0.might_contain(hash)
+        })
+    }
+}
+
 /// A set of hashes that may contain more than was added (a Bloom filter).
 #[derive(Debug)]
 struct HashFilter {
@@ -257,6 +365,47 @@ mod tests {
         .unwrap();
         let beginnings = WordBeginnings::new(&dictionary);
         (dictionary, beginnings)
+    }
+
+    #[test]
+    fn compound_starts_keep_bare_prefixed_and_suffix_licensed_parts() {
+        let affix = "SET UTF-8\nCOMPOUNDBEGIN B\nCOMPOUNDEND E\nCOMPOUNDPERMITFLAG C\n\
+                     COMPOUNDMIN 2\nMAP 1\nMAP ab\nPFX P Y 1\nPFX P 0 re .\n\
+                     SFX S Y 1\nSFX S y ies/CB y\n";
+        let (dictionary, beginnings) =
+            beginnings(affix, "sun/B\nplay/BP\nberry/S\nlight/E\nabcdefghij/B\n");
+        let filter = CompoundStarts::new(&dictionary).unwrap();
+        let plain = Hunspell::new(&dictionary);
+        let fast = Hunspell::for_batch(&dictionary, Some(&filter));
+        for text in ["sunlight", "replaylight", "berrieslight", "abcdefghijlight"] {
+            let word = crate::to_chars(text);
+            assert!(plain.spell(&word).unwrap(), "{text}");
+            assert!(fast.spell(&word).unwrap(), "{text}");
+            assert!(
+                fast.might_start_compound(&word, beginnings.as_ref().unwrap())
+                    .unwrap()
+            );
+        }
+        let impossible = crate::to_chars("zzzlight");
+        assert!(!filter.might_start(&dictionary, &impossible));
+        assert!(!fast.spell(&impossible).unwrap());
+    }
+
+    #[test]
+    fn compound_starts_skip_boundary_changes_and_chained_affixes() {
+        for rules in [
+            "SIMPLIFIEDTRIPLE\n",
+            "FULLSTRIP\n",
+            "COMPLEXPREFIXES\n",
+            "CHECKCOMPOUNDPATTERN 1\nCHECKCOMPOUNDPATTERN a b c\n",
+            "PFX P Y 1\nPFX P x 0 .\n",
+            "SFX S Y 1\nSFX S 0 s/C .\nSFX T Y 1\nSFX T 0 t/SC .\n",
+            "PFX P Y 1\nPFX P 0 0/S .\nSFX S Y 1\nSFX S 0 s/C .\n",
+        ] {
+            let affix = format!("COMPOUNDFLAG B\nCOMPOUNDPERMITFLAG C\n{rules}");
+            let (dictionary, _) = beginnings(&affix, "word/B\n");
+            assert!(CompoundStarts::new(&dictionary).is_none(), "{rules}");
+        }
     }
 
     #[test]

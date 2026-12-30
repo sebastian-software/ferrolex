@@ -169,7 +169,10 @@ fn background<'scope, T: Send + 'scope>(
 // Related edits often share compound prefixes. Scope their stem cache to one
 // expansion and retain ordinary spelling rules, including NOSUGGEST handling.
 fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> bool {
-    let checker = crate::hunspell::Hunspell::for_batch(&dictionary.dictionary);
+    let checker = crate::hunspell::Hunspell::for_batch(
+        &dictionary.dictionary,
+        dictionary.suggester_cache.compound_starts.as_ref(),
+    );
     let mut chars = Vec::new();
     move |word| {
         chars.clear();
