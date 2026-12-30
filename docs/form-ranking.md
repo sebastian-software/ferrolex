@@ -62,3 +62,5 @@ Changed includes switches between two incorrect words.
 | it_IT | merlin | 979 | 773 | 821 | 50 | 2 | 69 | 4 | 9 |
 
 [External validation on German and Italian Wikipedia edits](wiki-validation.md)
+
+See [native first suggestions](native-choice.md) for the model used by dictionary bundles.
