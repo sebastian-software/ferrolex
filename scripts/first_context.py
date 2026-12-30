@@ -10,7 +10,7 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 
-def documents(root):
+def github_documents(root):
     import pyarrow.parquet as pq
 
     lines = pq.read_table(root / "core/github.parquet", columns=["text"]).column("text")
@@ -20,6 +20,9 @@ def documents(root):
                 "github",
                 [re.findall(r"\w+|[^\s\w]", unicodedata.normalize("NFC", line))],
             )
+
+
+def learner_documents(root):
     with ZipFile(root / "merlin.zip") as archive:
         for locale, name in (("de_DE", "german"), ("it_IT", "italian")):
             for path in archive.namelist():
@@ -34,6 +37,11 @@ def documents(root):
                         if tier.get("category") == "tok"
                     ],
                 )
+
+
+def documents(root):
+    yield from github_documents(root)
+    yield from learner_documents(root)
 
 
 def collect(tokens, wanted, found):
