@@ -259,6 +259,51 @@ These are synthetic errors without sentence context. For example, both
 plural counts here. The small differences do not establish which engine
 works best on real text.
 
+### Phrases, regional words and swaps
+
+Three more samples cover errors that totals of mixed samples hide. Each has 40
+cases per locale: [phrases](../tests/data/phrases.tsv) that were written as one
+word, misspelled [regional words](../tests/data/regional.tsv) with no or a low
+frequency, and [swaps](../tests/data/swaps.tsv) of neighboring letters in
+everyday and rare words. We wrote and selected them before scoring. They share no
+word with the independent and blind samples and may guide development.
+
+| Source | Misspellings | First | Among the first three | Anywhere |
+| --- | ---: | ---: | ---: | ---: |
+| Phrases ferrolex en_US | 40 | 32 | 37 | 40 |
+| Phrases Hunspell en_US | 40 | 32 | 37 | 40 |
+| Phrases Lucene mode en_US | 40 | 32 | 37 | 40 |
+| Phrases ferrolex de_DE | 40 | 35 | 37 | 37 |
+| Phrases Hunspell de_DE | 40 | 35 | 37 | 37 |
+| Phrases Lucene mode de_DE | 40 | 32 | 35 | 37 |
+| Phrases ferrolex de_AT | 40 | 32 | 35 | 35 |
+| Phrases Hunspell de_AT | 40 | 32 | 35 | 35 |
+| Phrases Lucene mode de_AT | 40 | 31 | 35 | 35 |
+| Regional ferrolex en_US | 40 | 40 | 40 | 40 |
+| Regional Hunspell en_US | 40 | 39 | 40 | 40 |
+| Regional Lucene mode en_US | 40 | 37 | 40 | 40 |
+| Regional ferrolex de_DE | 40 | 37 | 40 | 40 |
+| Regional Hunspell de_DE | 40 | 38 | 40 | 40 |
+| Regional Lucene mode de_DE | 40 | 37 | 39 | 40 |
+| Regional ferrolex de_AT | 40 | 36 | 38 | 38 |
+| Regional Hunspell de_AT | 40 | 37 | 38 | 38 |
+| Regional Lucene mode de_AT | 40 | 33 | 37 | 37 |
+| Swaps ferrolex en_US | 40 | 40 | 40 | 40 |
+| Swaps Hunspell en_US | 40 | 40 | 40 | 40 |
+| Swaps Lucene mode en_US | 40 | 40 | 40 | 40 |
+| Swaps ferrolex de_DE | 40 | 40 | 40 | 40 |
+| Swaps Hunspell de_DE | 40 | 40 | 40 | 40 |
+| Swaps Lucene mode de_DE | 40 | 40 | 40 | 40 |
+| Swaps ferrolex de_AT | 40 | 40 | 40 | 40 |
+| Swaps Hunspell de_AT | 40 | 40 | 40 | 40 |
+| Swaps Lucene mode de_AT | 40 | 39 | 39 | 39 |
+
+These rows use the dictionaries alone. With [ranking data](#dictionary-bundles-with-learned-ranking),
+the English, German and Austrian German first places are 39, 36 and 35 for phrases,
+37, 37 and 34 for regional words, and 39, 40 and 37 for swaps. The bundle test
+fails if one of these numbers drops. Frequencies still cost a few regional words
+their first place: `Kibrer` gives `Kinder` before the Austrian `Kiberer`.
+
 ### Blind evaluation of frequency ranking
 
 We froze 1,080 additional synthetic pairs before scoring. Each locale has 60 cases
@@ -1117,6 +1162,48 @@ On MERLIN, five-fold first-place hits rose from 787 to 790 out of 1,169.
 The two German bundles gained two first-place hits each on the 360-case
 synthetic lists. English ordering stayed unchanged.
 
+### Words that were written as one
+
+The spelling errors used for training have single words as targets. The models
+therefore learned that a missing space is never right, with a weight of
+-4.6 in English and about -2 in German and Italian. With ranking data, `ofcourse`
+gave `course` before `of course`, and none of 40 English phrases came first.
+
+For v2 models, the count of a phrase is now the count of its word pair. The learned
+weight of the space does not apply if the pair table has the pair, and cannot be less
+than -2.5 otherwise. With context, the previous word is compared with the first word
+of the phrase and the next word with the last one.
+
+These first places compare the bundles before and after this change and the next one.
+The external pairs come from the corpora of the
+[external reserve](external-reserve.md), without words from the training data.
+
+| Sample | Locale | Pairs | Before | After | Won | Lost |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| External phrases | en_US | 485 | 42 | 307 | 265 | 0 |
+| External phrases | de_DE | 569 | 181 | 244 | 63 | 0 |
+| External phrases | it_IT | 212 | 93 | 115 | 22 | 0 |
+| External words | en_US | 1,125 | 949 | 945 | 0 | 4 |
+| External words | de_DE | 7,762 | 5,017 | 5,013 | 0 | 4 |
+| External words | it_IT | 820 | 609 | 608 | 0 | 1 |
+
+Most of the losses are open to debate, such as `he can` instead of `can` for `hecan`.
+The space weights were chosen on these pairs, so this is a development result.
+About half of the German phrases are still missing from the list. English searches
+execute 0.7% more instructions, German ones the same number.
+
+Model files stay unchanged. Exported candidate lists contain no pair counts, so the
+trainer applies the lower limit to all phrases with a count of one.
+
+### Swapped first letters
+
+A different first letter lowers the score, which is right for most errors. A swap of
+the first two letters always changes the first letter, so v2 does not apply this
+weight there. `eblow` now gives `below` before `elbow`. The rule won 11 and lost no
+first places on 7,998 synthetic pairs, and lost one of 9,707 external words. A
+general bonus for swaps helped synthetic errors, but lost more in real German
+texts than it won, and so did a smaller penalty for rare words.
+
 ### Widening the v2 shortlist
 
 The v2 ranker now scores up to 24 candidates. On the 4,096 observed cases,
@@ -1159,7 +1246,8 @@ let suggestions = suggester.suggest_ranked_with_context(
 
 For an existing unranked list, use `LearnedRanker::rerank_with_context`.
 By default both methods add 0.75 × log₂(1 + count) for each side before truncation.
-The callbacks receive lowercase keys with straight apostrophes. Missing
+The callbacks receive lowercase keys with straight apostrophes. Models of
+version 2 also ask for the two words of a suggested phrase. Missing
 pairs contribute zero. Use counts from a comparable corpus or document.
 The weight depends on count scale. Ferrolex ships no pair table and does
 not collect text. Existing single-word calls keep their original scores.

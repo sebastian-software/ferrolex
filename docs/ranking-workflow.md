@@ -8,6 +8,46 @@ US English lost one. Spanish and Russian gained one each. On 39,000
 synthetic errors the bundle gained 761 first hits. The two samples answer
 different questions. Keep the regression losses visible when tuning.
 
+## Check a change of the ranking
+
+Compare every change with all samples at once, because a gain in one of them can
+hide a loss in another. This needs unpacked [bundles](suggestions.md#dictionary-bundles-with-learned-ranking)
+such as `target/bundles/en_US`.
+
+```bash
+bash scripts/compare-ranking.sh origin/main target/bundles \
+  ../ferrolex-words/languages/{en_US,de_DE,de_AT}/tests/typos.tsv target/external/*.tsv
+```
+
+The script builds both revisions, always includes the samples in `tests/data`, and
+prints the first places won and lost by sample and locale, followed by the lost
+pairs. It only counts the blind and independent pairs, since nobody should tune on them.
+
+- **Regression:** `misspellings`, `misspellings-holdout`, `phrases`, `regional`,
+  `swaps`, and the typos of ferrolex-words. Look at every loss.
+- **Blind:** `misspellings-blind` and `misspellings-independent`. Expect no losses,
+  and do not adjust a rule until they fit.
+- **External:** errors from learner essays, school texts, tweets and Reddit. They
+  show whether a rule for synthetic errors also helps in real texts.
+
+Extract the external pairs once. The first command downloads the
+[pinned corpora](../scripts/reserve_sources.tsv), about 100&nbsp;MB. The last arguments
+are the [training pairs](suggestions.md#observed-spelling-errors-in-learner-writing),
+whose words are left out.
+
+```bash
+mkdir -p target/corpora
+while IFS=$'\t' read -r _ file url; do
+  curl -fsSL --retry 3 "$url" -o "target/corpora/$file"
+done <scripts/reserve_sources.tsv
+source reference/hunspell/common.sh
+cargo xtask external-pairs target/corpora target/bundles target/external \
+  target/observed.tsv target/pilot.tsv
+```
+
+After an improvement, raise the minimum in
+[bundles.rs](../crates/ferrolex-hunspell/tests/bundles.rs).
+
 ## Compare all 39 dictionaries
 
 Use Rust, Bash, Node, Java 25 and a C++ compiler. Build the adjacent

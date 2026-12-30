@@ -116,6 +116,8 @@ struct Candidate {
     word: String,
     features: Vector,
     prior: f64,
+    /// Only the first two letters are swapped.
+    swapped: bool,
 }
 struct Case {
     locale: String,
@@ -145,6 +147,10 @@ fn read(path: &str) -> Result<Vec<Case>> {
                 }
             }
         }
+        let swapped = match input[..] {
+            [a, b, ref rest @ ..] if a != b => Some([b, a].iter().chain(rest).collect::<String>()),
+            _ => None,
+        };
         let mut candidates = Vec::new();
         for (i, [word, count, cost]) in items.as_chunks::<3>().0.iter().enumerate() {
             let count: f64 = count.parse()?;
@@ -160,6 +166,7 @@ fn read(path: &str) -> Result<Vec<Case>> {
                 } else {
                     0.
                 },
+                swapped: swapped.as_ref() == Some(&word.to_lowercase()),
             });
         }
         let correct = candidates.iter().position(|c| c.word == *target);
@@ -189,14 +196,21 @@ fn scores(case: &Case, model: &Model, mode: usize, training: bool) -> Vec<f64> {
         .iter()
         .take(if mode == 2 && !training { 24 } else { 10 })
         .map(|c| {
+            // The rules that `LearnedRanker` adds to the learned weights.
+            let rules = mode == 2 && !training;
             let mut score = 0.;
             for (k, v) in &c.features {
-                score += model.get(k).copied().unwrap_or_default() * v;
+                let mut weight = model.get(k).copied().unwrap_or_default();
+                match k {
+                    Signal(3) if rules && c.swapped => weight = 0.,
+                    Edit(8, letter, _) if rules && letter == " " => {
+                        weight = weight.max(if c.count > 1. { 0. } else { -2.5 });
+                    }
+                    _ => {}
+                }
+                score += weight * v;
             }
-            if mode == 2 && !training {
-                score += c.prior;
-            }
-            score
+            if rules { score + c.prior } else { score }
         })
         .collect()
 }
@@ -576,6 +590,29 @@ mod training_tests {
             );
             assert_eq!(scores(c, &Model::new(), 2, true), [0., 0.]);
             assert_eq!(scores(c, &Model::new(), 1, false), [0., 0.]);
+        }
+    }
+    #[test]
+    fn swapped_first_letters_only_matter_for_inference() {
+        let model = Model::from([(Signal(3), -2.)]);
+        let sample = cases("de_DE\trfau\tFrau\tFrau\t5\t4\tFrauen\t5\t12\trauf\t5\t8");
+        assert_eq!(scores(&sample[0], &model, 2, false), [0., -2., 0.]);
+        assert_eq!(scores(&sample[0], &model, 2, true), [-2., -2., 0.]);
+        assert_eq!(scores(&sample[0], &model, 1, false), [-2., -2., 0.]);
+    }
+    #[test]
+    fn a_missing_space_costs_less_in_inference() {
+        let space = Edit(8, " ".into(), String::new());
+        let sample = cases("en_US\talot\ta lot\ta lot\t9\t8\tal ot\t1\t8\ta-lot\t9\t8");
+        for (weight, expected) in [
+            (-4., [0., -2.5, 0.]),
+            (-1., [0., -1., 0.]),
+            (1., [1., 1., 0.]),
+        ] {
+            let model = Model::from([(space.clone(), weight)]);
+            assert_eq!(scores(&sample[0], &model, 2, false), expected);
+            assert_eq!(scores(&sample[0], &model, 2, true), [weight, weight, 0.]);
+            assert_eq!(scores(&sample[0], &model, 1, false), [weight, weight, 0.]);
         }
     }
     #[test]

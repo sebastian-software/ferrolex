@@ -15,7 +15,8 @@ pub(super) fn tokens(s: &str) -> Doc {
         .collect()
 }
 // Recurse around the earliest longest common block, as in the original
-// SequenceMatcher alignment with autojunk disabled. Only take 1:1 gaps.
+// SequenceMatcher alignment with autojunk disabled. Only take 1:1 gaps, and
+// words that were written as one.
 pub(super) fn changes(a: &[String], b: &[String], out: &mut Pairs) {
     if a.is_empty() || b.is_empty() {
         return;
@@ -24,6 +25,13 @@ pub(super) fn changes(a: &[String], b: &[String], out: &mut Pairs) {
         if fold(&a[0]) != fold(&b[0]) && a[0].chars().chain(b[0].chars()).all(char::is_alphabetic) {
             out.push((a[0].clone(), b[0].clone()))
         }
+        return;
+    }
+    if let ([x], [y, z]) = (a, b)
+        && ![y, z].contains(&x)
+        && [x, y, z].iter().all(|w| w.chars().all(char::is_alphabetic))
+    {
+        out.push((x.clone(), format!("{y} {z}")));
         return;
     }
     let (mut x, mut y, mut n) = (0, 0, 0);
@@ -74,7 +82,12 @@ fn sentences(path: PathBuf) -> Result<Vec<(String, String)>> {
         })
         .collect()
 }
-fn records(root: &Path, context: bool, mut emit: impl FnMut(Group, Doc, Pairs)) -> Result {
+fn records(
+    root: &Path,
+    langs: &[&str],
+    context: bool,
+    mut emit: impl FnMut(Group, Doc, Pairs),
+) -> Result {
     for row in include_str!("../../../scripts/reserve_sources.tsv").lines() {
         let mut fields = row.split('\t');
         let digest = fields.next().unwrap();
@@ -153,9 +166,10 @@ fn records(root: &Path, context: bool, mut emit: impl FnMut(Group, Doc, Pairs)) 
         let l = match &r[0] {
             "german" => "de_DE",
             "italian" => "it_IT",
+            "english" => "en_US",
             _ => continue,
         };
-        if r[1].chars().count().max(r[2].chars().count()) <= 2000 {
+        if langs.contains(&l) && r[1].chars().count().max(r[2].chars().count()) <= 2000 {
             compare(("reddit", l), &r[1], &r[2])
         }
     }
@@ -316,7 +330,7 @@ fn holdout(group: Group, items: &[Item], blocked: &Words) -> (String, usize) {
 }
 fn context(root: &Path, tables: &Path) -> Result {
     let mut texts = BTreeMap::<Group, BTreeSet<Doc>>::new();
-    records(root, true, |g, d, _| {
+    records(root, &LANGS, true, |g, d, _| {
         if !d.is_empty() {
             texts.entry(g).or_default().insert(d);
         }
@@ -400,7 +414,7 @@ pub fn run(root: &str, dir: &str, documents: bool) -> Result {
     }
     let mut groups = BTreeMap::<Group, BTreeMap<String, BTreeMap<String, Item>>>::new();
     let mut order = Vec::new();
-    records(root, false, |g, d, pairs| {
+    records(root, &LANGS, false, |g, d, pairs| {
         for (a, b) in pairs {
             let x: String = a.nfc().collect();
             let y: String = b.nfc().collect();
@@ -457,9 +471,97 @@ pub fn run(root: &str, dir: &str, documents: bool) -> Result {
     }
     Ok(())
 }
+/// Whether a phrase differs from the typo by its space and at most two other edits.
+fn joined(x: &str, y: &str) -> bool {
+    let word = y.replace(' ', "");
+    let same = fold(x) == fold(&word) && x.chars().all(char::is_alphabetic);
+    same && (3..=24).contains(&x.chars().count()) || eligible(x, &word)
+}
+/// Write all pairs for `compare-ranking`, without the words of the training lists.
+pub fn pairs(root: &str, bundles: &str, out: &str, training: &[&str]) -> Result {
+    let mut seen = Words::new();
+    for list in training {
+        for row in rows(list)? {
+            seen.extend(row.iter().skip(1).map(|w| fold(w)))
+        }
+    }
+    let mut groups = BTreeMap::<(Group, bool), BTreeMap<String, Words>>::new();
+    let langs = ["de_DE", "en_US", "it_IT"].map(|l| (l, Path::new(bundles).join(l)));
+    let available: Vec<_> = langs.iter().filter(|(_, p)| p.is_dir()).collect();
+    let names: Vec<_> = available.iter().map(|(l, _)| *l).collect();
+    records(Path::new(root), &names, false, |g, _, pairs| {
+        for (a, b) in pairs {
+            let x: String = a.nfc().collect();
+            let y: String = b.nfc().collect();
+            let phrase = y.split(' ').count() == 2;
+            let close = if phrase {
+                joined(&x, &y)
+            } else {
+                eligible(&x, &y)
+            };
+            if close && !seen.contains(&fold(&x)) && !seen.contains(&fold(&y)) {
+                let group = groups.entry((g, phrase)).or_default();
+                group.entry(x).or_default().insert(y);
+            }
+        }
+    })?;
+    let mut files = BTreeMap::<String, String>::new();
+    for (locale, bundle) in available {
+        let own = |((_, l), _): &(Group, bool)| l == locale;
+        let words: Words = groups
+            .iter()
+            .filter(|(g, _)| own(g))
+            .flat_map(|(_, g)| g.iter())
+            .flat_map(|(x, y)| y.iter().flat_map(|y| y.split(' ')).chain([&x[..]]))
+            .map(String::from)
+            .collect();
+        let words: Vec<_> = words.into_iter().collect();
+        let flags = native(bundle, locale, "spell", &words)?;
+        let correct: BTreeMap<_, _> = words.iter().zip(&flags).collect();
+        let correct = |word: &str| correct[&word.to_string()] == "1";
+        for (((source, _), phrase), group) in groups.iter().filter(|(g, _)| own(g)) {
+            let kind = if *phrase { "-phrases" } else { "" };
+            let text = files.entry(format!("{source}{kind}.tsv")).or_default();
+            for (x, targets) in group {
+                let y = targets.first().expect("every typo has a target");
+                if targets.len() == 1 && !correct(x) && y.split(' ').all(correct) {
+                    *text += &format!("{locale}\t{x}\t{y}\n");
+                }
+            }
+        }
+    }
+    fs::create_dir_all(out)?;
+    for (name, text) in files {
+        println!("{name} {}", text.lines().count());
+        fs::write(Path::new(out).join(name), text)?;
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn words_written_as_one() {
+        let mut p = Pairs::new();
+        changes(
+            &tokens("I like it alot ."),
+            &tokens("I like it a lot ."),
+            &mut p,
+        );
+        changes(&tokens("no lot here"), &tokens("no a lot here"), &mut p);
+        changes(&tokens("no more"), &tokens("no , more"), &mut p);
+        assert_eq!(p, [("alot".into(), "a lot".into())]);
+        for (x, y, expected) in [
+            ("alot", "a lot", true),
+            ("Alto", "a lot", true),
+            ("isnt", "is not", true),
+            ("dont", "we do", false),
+            ("ab", "a b", false),
+            ("10km", "10 km", false),
+        ] {
+            assert_eq!(joined(x, y), expected, "{x}");
+        }
+    }
     #[test]
     fn align() {
         let (d, p) = aligned("eins\teins\n^\t\nzwie\tzwei");

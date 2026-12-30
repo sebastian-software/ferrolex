@@ -107,7 +107,7 @@ pub fn wiki(root: &str) -> Result {
             };
             let mut pairs = Pairs::new();
             reserve::changes(&reserve::tokens(a), &reserve::tokens(b), &mut pairs);
-            for (x, y) in pairs {
+            for (x, y) in pairs.into_iter().filter(|(_, y)| !y.contains(' ')) {
                 groups.entry((l, x)).or_default().insert(y);
             }
             Ok(())

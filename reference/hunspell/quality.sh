@@ -35,4 +35,7 @@ for locale in en_US de_DE de_AT; do
   score "$locale" misspellings-holdout "Holdout "
   score "$locale" misspellings-independent "Independent "
   score "$locale" misspellings-blind "Blind "
+  score "$locale" phrases "Phrases "
+  score "$locale" regional "Regional "
+  score "$locale" swaps "Swaps "
 done
