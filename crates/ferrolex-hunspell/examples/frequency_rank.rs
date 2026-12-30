@@ -25,8 +25,13 @@ use std::{env, fs};
 type Counts = HashMap<String, u64>;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> bool {
-    |word| dictionary.contains(word)
+// Keep the offline evaluator exhaustive as a reference for prefix pruning.
+fn prefix_checker(_: &HunspellDictionary, _: &[char], _: &str) -> impl Fn(&[char]) -> bool + use<> {
+    |_| true
+}
+
+fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&[char]) -> bool {
+    |word| dictionary.contains(&word.iter().collect::<String>())
 }
 
 fn load(path: &Path, language: &str) -> Result<Counts> {

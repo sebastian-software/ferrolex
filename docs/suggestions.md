@@ -618,6 +618,29 @@ German compound queries matched in full, including order. The extra queries
 combined dictionary parts and removed or swapped letters. They check
 equivalence, not linguistic quality.
 
+### Skipping uncompetitive roots and impossible edits
+
+The indexed search compares eight score bounds at a time against the
+lowest score in the full queue. The bounds include room for a prefix bonus
+when the initial characters match. Equal scores remain eligible. The
+swap-and-edit fallback also reuses a character buffer and stops trying later
+edits when they would preserve an impossible lowercase prefix. It bypasses
+this shortcut when cleaning, case variants or word breaks could matter.
+
+We replayed 150 contextual typos per locale against `567ffeb` without a
+timeout. Values are medians across four alternating release runs. The
+initial-character index added less than 0.6 MiB of live heap per dictionary.
+
+| Locale | Median (ms) | p95 (ms) |
+| --- | ---: | ---: |
+| de_DE | 3.05 → 2.80 | 10.81 → 10.47 |
+| de_AT | 3.09 → 2.76 | 10.90 → 10.43 |
+| en_US | 1.04 → 0.94 | 2.20 → 1.80 |
+
+All 2,118 ordered lists matched. The comparison covered the usual 1,530
+queries, 150 synthetic German compounds and 438 additional queries with
+swaps and deletions, including case variants and inputs with ß and ü.
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.

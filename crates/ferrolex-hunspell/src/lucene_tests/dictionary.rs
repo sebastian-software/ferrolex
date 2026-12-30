@@ -83,7 +83,7 @@ fn suggestible_words(dictionary: &Dictionary, min: usize, max: usize) -> BTreeSe
                 crate::char_set::CharSet::of(entry.root.iter().map(|&c| dictionary.case_fold(c)));
             assert_eq!(entry.limit, scorer.limit(set));
             cached.insert(entry.root.iter().collect());
-            Ok::<_, std::convert::Infallible>(())
+            Ok::<_, std::convert::Infallible>(0)
         },
     );
     assert_eq!(words, cached);

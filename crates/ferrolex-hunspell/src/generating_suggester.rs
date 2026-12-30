@@ -199,7 +199,7 @@ impl<'s> GeneratingSuggester<'s> {
                 if best.worst().is_some_and(|worst| worst.score > limit)
                     || ignore_title_case && entry.has_title_case
                 {
-                    return Ok(());
+                    return Ok(best.worst().map_or(0, |w| w.score));
                 }
                 self.speller.spend(SCORING_WORK)?;
                 let root = entry.root.iter().copied();
@@ -210,7 +210,8 @@ impl<'s> GeneratingSuggester<'s> {
                 } else {
                     scorer.score(root.map(|c| dictionary.case_fold(c)))
                 };
-                consider(&mut best, entry.root, score, entry.forms)
+                consider(&mut best, entry.root, score, entry.forms)?;
+                Ok(best.worst().map_or(0, |w| w.score))
             })?;
         } else {
             dictionary

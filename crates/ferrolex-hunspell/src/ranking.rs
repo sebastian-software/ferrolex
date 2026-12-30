@@ -166,19 +166,47 @@ fn background<'scope, T: Send + 'scope>(
     }
 }
 
+// Only prune when cleaning and word breaks cannot change the alphabetic
+// candidates. A lowercase initial also excludes Hunspell case variants.
+fn prefix_checker<'a>(
+    dictionary: &'a HunspellDictionary,
+    input: &[char],
+    letters: &str,
+) -> impl Fn(&[char]) -> bool + 'a {
+    let d = &dictionary.dictionary;
+    let breaks = &d.directives.breaks;
+    let safe = !d.needs_input_cleaning(input)
+        && !d.needs_input_cleaning(&crate::to_chars(letters))
+        && !breaks
+            .starting
+            .iter()
+            .chain(&breaks.middle)
+            .chain(&breaks.ending)
+            .any(|s| s.iter().all(|c| c.is_alphabetic()));
+    let beginnings = dictionary.suggester_cache.beginnings(d);
+    let checker = crate::hunspell::Hunspell::for_batch(
+        d,
+        dictionary.suggester_cache.compound_starts.as_ref(),
+    );
+    move |prefix| {
+        if !safe || !prefix.first().is_some_and(|&c| crate::chars::is_lower(c)) {
+            return true;
+        }
+        beginnings.is_none_or(|b| {
+            b.might_start_with(d, prefix, None) != Ok(false)
+                || checker.might_start_compound(prefix, b) != Ok(false)
+        })
+    }
+}
+
 // Related edits often share compound prefixes. Scope their stem cache to one
 // expansion and retain ordinary spelling rules, including NOSUGGEST handling.
-fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> bool {
+fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&[char]) -> bool {
     let checker = crate::hunspell::Hunspell::for_batch(
         &dictionary.dictionary,
         dictionary.suggester_cache.compound_starts.as_ref(),
     );
-    let mut chars = Vec::new();
-    move |word| {
-        chars.clear();
-        chars.extend(word.chars());
-        checker.spell(&chars) == Ok(true)
-    }
+    move |word| checker.spell(word) == Ok(true)
 }
 
 impl Ranking {
@@ -399,6 +427,22 @@ mod tests {
     const MODEL: &str = "ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0";
 
     #[test]
+    fn fallback_prunes_only_unchanged_lowercase_prefixes() {
+        let input = crate::to_chars("zzzab");
+        let dictionary = import(AFF, DIC).unwrap();
+        let possible = super::prefix_checker(&dictionary, &input, "abc");
+        assert!(!possible(&input));
+        assert!(possible(&crate::to_chars("ca")));
+        assert!(possible(&crate::to_chars("Zzz")));
+        assert!(possible(&crate::to_chars("ZZZ")));
+        for rules in ["IGNORE z\n", "ICONV 1\nICONV z c\n", "BREAK 1\nBREAK z\n"] {
+            let aff = format!("SET UTF-8\n{rules}");
+            let dictionary = import(aff.as_bytes(), DIC).unwrap();
+            assert!(super::prefix_checker(&dictionary, &input, "abc")(&input));
+        }
+    }
+
+    #[test]
     fn synthetic_pilots_load_without_uncalibrated_context() {
         let dir = std::env::temp_dir().join(format!("ferrolex-pilot-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
@@ -507,7 +551,7 @@ mod tests {
         let dictionary = import(AFF, DIC)
             .expect("fixture")
             .with_ranking("en_US", AFF, DIC, FREQ, MODEL);
-        assert!(super::batch_checker(&dictionary)("cot"));
+        assert!(super::batch_checker(&dictionary)(&['c', 'o', 't']));
         let ranking = dictionary.ranking.as_ref().expect("ranked");
         let expired = || dictionary.suggest_within("cet", Some(Duration::ZERO));
         assert_eq!(

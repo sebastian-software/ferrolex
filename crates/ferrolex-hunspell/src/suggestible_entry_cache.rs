@@ -45,6 +45,7 @@ pub(crate) struct SuggestibleEntryCache {
 
 #[derive(Debug, Default)]
 struct Section {
+    initials: rustc_hash::FxHashMap<char, Vec<u16>>,
     postings: rustc_hash::FxHashMap<u64, Vec<u16>>,
     /// The words one after another.
     roots: Vec<char>,
@@ -82,19 +83,38 @@ fn grams(word: &[char]) -> impl Iterator<Item = u64> {
     })
 }
 
+// The common prefix cannot be longer than the indexed root.
+const MAX_INDEXED_LENGTH: u8 = 24;
+
+// Compare eight upper bounds in parallel. Setting each high bit before
+// subtracting prevents borrows between bytes. Always retain bounds >= 128
+// and round larger cutoffs down. The processor checks survivors exactly.
+fn survivors(bounds: [u8; 8], minimum: i32) -> u64 {
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let cutoff = u8::try_from(minimum.clamp(0, 127)).expect("seven bits");
+    let values = u64::from_le_bytes(bounds);
+    let diff = (values | HIGH) - u64::from_le_bytes([cutoff; 8]);
+    (diff | values) & HIGH
+}
+
 impl Section {
-    fn scores(&self, word: &[char]) -> Option<Vec<u8>> {
-        // At most 64 + 63 + 62 hits per entry. Longer inputs use the scanner.
+    fn bounds(&self, word: &[char]) -> Option<Vec<u8>> {
+        // At most 64 + 63 + 62 hits and 24 prefix points. Longer inputs use the scanner.
         if self.postings.is_empty() || word.len() > 64 {
             return None;
         }
-        let mut scores = vec![0; self.entries.len()];
+        let mut scores = vec![0; self.entries.len().next_multiple_of(8)];
         // Each occurrence in the query counts once if present anywhere in the root.
         for gram in grams(word) {
             if let Some(ids) = self.postings.get(&gram) {
                 for &id in ids {
                     scores[usize::from(id)] += 1;
                 }
+            }
+        }
+        if let Some(ids) = word.first().and_then(|c| self.initials.get(c)) {
+            for &id in ids {
+                scores[usize::from(id)] += MAX_INDEXED_LENGTH;
             }
         }
         Some(scores)
@@ -132,12 +152,19 @@ impl SuggestibleEntryCache {
     /// Index common lengths in ranked bundles. Small sections are cheap to scan.
     /// Fall back to the scanner for large sections or unusually diverse alphabets.
     pub(crate) fn index(&mut self, dictionary: &Dictionary) {
-        for (length, section) in self.sections.iter_mut().enumerate().skip(1).take(24) {
+        for (length, section) in self
+            .sections
+            .iter_mut()
+            .enumerate()
+            .skip(1)
+            .take(usize::from(MAX_INDEXED_LENGTH))
+        {
             if !(256..=usize::from(u16::MAX) + 1).contains(&section.entries.len()) {
                 continue;
             }
             let mut folded = Vec::with_capacity(length);
             for (id, root) in (0..=u16::MAX).zip(section.roots.chunks_exact(length)) {
+                section.initials.entry(root[0]).or_default().push(id);
                 folded.clear();
                 folded.extend(root.iter().map(|&c| dictionary.case_fold(c)));
                 for gram in grams(&folded) {
@@ -154,16 +181,18 @@ impl SuggestibleEntryCache {
         }
     }
 
-    /// Calls the processor for every entry with a length within the range, both ends
-    /// inclusive.
+    /// Visits candidates with lengths in the requested range, both ends
+    /// inclusive. The processor returns a nondecreasing score floor. Entries
+    /// strictly below it may be skipped. Ties must retain their original order.
     pub(crate) fn process_words<'c, E>(
         &'c self,
         dictionary: &'c Dictionary,
         scorer: &TrigramScorer<'_>,
         min_length: usize,
         max_length: usize,
-        mut processor: impl FnMut(CachedEntry<'c>) -> Result<(), E>,
+        mut processor: impl FnMut(CachedEntry<'c>) -> Result<i32, E>,
     ) -> Result<(), E> {
+        let mut minimum = 0;
         let sections = self.sections.iter().enumerate();
         for (length, section) in sections
             .take(max_length.saturating_add(1))
@@ -171,24 +200,48 @@ impl SuggestibleEntryCache {
         {
             let roots = section.roots.chunks_exact(length);
             let entries = section.entries.iter();
-            let indexed = section.scores(scorer.word);
+            if let Some(bounds) = section.bounds(scorer.word) {
+                for (block, &chunk) in bounds.as_chunks::<8>().0.iter().enumerate() {
+                    let mut mask = survivors(chunk, minimum);
+                    while mask != 0 {
+                        let i = block * 8 + mask.trailing_zeros() as usize / 8;
+                        mask &= mask - 1;
+                        if i >= section.entries.len() {
+                            break;
+                        }
+                        let entry = &section.entries[i];
+                        let root = &section.roots[i * length..][..length];
+                        let limit = i32::from(bounds[i]);
+                        let score = limit
+                            - if root.first() == scorer.word.first() {
+                                i32::from(MAX_INDEXED_LENGTH)
+                            } else {
+                                0
+                            };
+                        minimum = processor(CachedEntry {
+                            root,
+                            limit,
+                            score: Some(score),
+                            has_title_case: entry.has_title_case,
+                            is_lower_case: entry.is_lower_case,
+                            forms: dictionary
+                                .words
+                                .forms_at(entry.forms_position, entry.form_count),
+                        })?;
+                    }
+                }
+                continue;
+            }
             let (blocks, tail) = section.char_sets.as_chunks::<LANES>();
-            let mut limits = blocks
+            let limits = blocks
                 .iter()
                 .flat_map(|block| scorer.limits(block))
                 .chain(tail.iter().map(|&set| scorer.limit(set)));
-            for (i, (entry, root)) in entries.zip(roots).enumerate() {
-                let score = indexed.as_ref().map(|values| i32::from(values[i]));
-                // Only an identical initial can earn the raw common-prefix bonus.
-                let limit = match score {
-                    Some(value) if root.first() != scorer.word.first() => value,
-                    Some(value) => value + i32::try_from(length).expect("bounded root length"),
-                    None => limits.next().expect("one character set per entry"),
-                };
-                processor(CachedEntry {
+            for ((entry, root), limit) in entries.zip(roots).zip(limits) {
+                minimum = processor(CachedEntry {
                     root,
                     limit,
-                    score,
+                    score: None,
                     has_title_case: entry.has_title_case,
                     is_lower_case: entry.is_lower_case,
                     forms: dictionary
@@ -205,6 +258,22 @@ impl SuggestibleEntryCache {
 mod tests {
     use super::*;
     use std::fmt::Write;
+
+    #[test]
+    fn packed_comparison_preserves_ties_and_never_skips_a_competitor() {
+        for minimum in -2..=215 {
+            for n in 0..=u8::MAX {
+                let bounds = [n, 0, 127, 128, 255, 1, n, 0];
+                let mask = survivors(bounds, minimum);
+                for (i, bound) in bounds.into_iter().enumerate() {
+                    assert_eq!(
+                        mask & (128 << (8 * i)) != 0,
+                        i32::from(bound) >= minimum.min(127)
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn indexed_scores_match_scanning_with_repetition_and_case_folding() {
@@ -233,7 +302,7 @@ mod tests {
                 let prefix = crate::word_storage::common_prefix(&word, entry.root);
                 assert!(entry.limit >= expected + i32::try_from(prefix).unwrap());
                 seen += 1;
-                Ok::<_, Infallible>(())
+                Ok::<_, Infallible>(0)
             });
             assert!(seen >= 300);
         }

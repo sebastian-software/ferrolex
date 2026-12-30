@@ -211,14 +211,15 @@ impl<'a> Index<'a> {
             "abcdefghijklmnopqrstuvwxyzäöüß"
         };
         let title = chars[0].is_uppercase();
-        let mut candidate = String::new();
+        let mut candidate = Vec::with_capacity(chars.len() + 3);
+        let possible = super::prefix_checker(dictionary, &chars, letters);
         let mut contains = super::batch_checker(dictionary);
-        let mut check = |value: &str| {
-            if contains(value)
-                && !words.iter().any(|w| w == value)
-                && self.derived(dictionary, value)
-            {
-                words.push(value.to_owned());
+        let mut check = |value: &[char]| {
+            if contains(value) {
+                let word: String = value.iter().collect();
+                if !words.contains(&word) && self.derived(dictionary, &word) {
+                    words.push(word);
+                }
             }
         };
         // Undo a transposition, then try a missing or extra character.
@@ -228,24 +229,32 @@ impl<'a> Index<'a> {
             }
             chars.swap(i - 1, i);
             for j in 0..=chars.len() {
+                // Every edit at or after j leaves this prefix intact.
+                if !possible(&chars[..j]) {
+                    break;
+                }
                 candidate.clear();
-                candidate.extend(&chars[..j]);
-                let prefix = candidate.len();
+                candidate.extend_from_slice(&chars[..j]);
                 if j < chars.len() {
-                    candidate.extend(&chars[j + 1..]);
+                    candidate.extend_from_slice(&chars[j + 1..]);
                     check(&candidate);
                 }
-                for letter in letters.chars() {
-                    candidate.truncate(prefix);
-                    if title && j == 0 {
+                if title && j == 0 {
+                    for letter in letters.chars() {
+                        candidate.clear();
                         candidate.extend(letter.to_uppercase());
                         candidate.extend(chars[0].to_lowercase());
-                        candidate.extend(&chars[1..]);
-                    } else {
-                        candidate.push(letter);
-                        candidate.extend(&chars[j..]);
+                        candidate.extend_from_slice(&chars[1..]);
+                        check(&candidate);
                     }
-                    check(&candidate);
+                } else {
+                    candidate.truncate(j);
+                    candidate.push(' ');
+                    candidate.extend_from_slice(&chars[j..]);
+                    for letter in letters.chars() {
+                        candidate[j] = letter;
+                        check(&candidate);
+                    }
                 }
             }
             chars.swap(i - 1, i);
