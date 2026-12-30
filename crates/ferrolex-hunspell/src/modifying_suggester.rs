@@ -594,12 +594,10 @@ impl<'s> ModifyingSuggester<'s> {
         changed: Range<usize>,
         filter: &EditFilter<'_>,
     ) -> Checked<()> {
-        if let Some(&c) = candidate.get(changed.start)
-            && !filter.might_follow(changed.start, c)?
-        {
-            return Ok(());
+        if filter.might_accept_edit(candidate, changed)? {
+            self.try_suggestion(candidate)?;
         }
-        self.try_accepted(candidate, changed, filter)
+        Ok(())
     }
 
     /// Does the same if the first changed character can follow the text before it.

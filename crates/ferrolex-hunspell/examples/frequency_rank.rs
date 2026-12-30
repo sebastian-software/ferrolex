@@ -25,23 +25,42 @@ use ferrolex_hunspell::{
 use ferrolex_suggest::error_model;
 use std::collections::HashMap;
 use std::error::Error;
+use std::ops::Range;
 use std::path::Path;
 use std::{env, fs};
 
 type Counts = HashMap<String, u64>;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-// Keep the offline evaluator exhaustive as a reference for prefix pruning.
-fn prefix_checker(_: &HunspellDictionary, _: &[char], _: &str) -> impl Fn(&[char]) -> bool + use<> {
-    |_| true
+// Keep the offline evaluator exhaustive as a reference for the quick checks.
+struct EditChecker;
+
+impl EditChecker {
+    fn new(_: &HunspellDictionary, _: &[char], _: &str) -> Self {
+        Self
+    }
+
+    #[expect(clippy::unused_self, reason = "the engine needs it")]
+    fn around(&self, _: &[char], run: impl FnOnce(&dyn Fn(&[char], Range<usize>) -> bool)) {
+        run(&|_, _| true);
+    }
+}
+
+struct Condition;
+
+impl Condition {
+    fn new(_: bool, _: &str, _: &str) -> Self {
+        Self
+    }
+
+    #[expect(clippy::unused_self, reason = "the engine needs it")]
+    fn accepts(&self, _: &[char]) -> bool {
+        true
+    }
 }
 
 fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&[char]) -> bool {
     |word| dictionary.contains(&word.iter().collect::<String>())
-}
-
-fn entry_checker(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> bool {
-    |word| dictionary.contains(word)
 }
 
 struct Root {
@@ -66,6 +85,13 @@ fn derivations(dictionary: &HunspellDictionary) -> Derivations<'_> {
 }
 
 impl Derivations<'_> {
+    fn is_form(&mut self, word: &str, mut accepts: impl FnMut(&[char]) -> bool) -> bool {
+        matches!(
+            self.parts(word),
+            [part] if !part.root.affixes.is_empty() && accepts(&part.root.word)
+        )
+    }
+
     fn parts(&mut self, word: &str) -> &[Part] {
         let pieces = match self.dictionary.explain(word) {
             Explanation::Accepted(pieces) => pieces,
@@ -87,12 +113,16 @@ impl Derivations<'_> {
 
 /// Indexes the roots, and for the wider search also their forms and the corpus words.
 fn load_index<'a>(
+    dictionary: &HunspellDictionary,
     aff: &'a str,
     dic: &'a str,
     counts: &'a Counts,
     is_wide: bool,
 ) -> Result<Expansion<'a>> {
-    let roots = search::Index::new(aff, dic)?;
+    let roots = search::Index::new(aff, dic, |roots| {
+        let words = roots.iter().map(|(_, word)| dictionary.contains(word));
+        words.collect()
+    })?;
     let (forms, multiple) = if is_wide {
         let corpus = counts.keys().map(String::as_str);
         let forms = affix::Affixes::new(aff, dic)?;
@@ -334,7 +364,7 @@ impl Data<'_> {
         let index = match mode {
             "default" => None,
             "roots" | "forms" | "ranked" | "expanded" | "geometry" => {
-                Some(load_index(aff, dic, counts, is_wide)?)
+                Some(load_index(dictionary, aff, dic, counts, is_wide)?)
             }
             _ => return Err("unknown benchmark mode".into()),
         };
@@ -345,7 +375,7 @@ impl Data<'_> {
                 let original_len = words.len();
                 let input: Vec<_> = typo.chars().collect();
                 let (roots, forms) = index.near(&Matcher::new(&input));
-                Expansion::add_roots(dictionary, roots, &mut words);
+                Expansion::add_roots(roots, &mut words);
                 let roots = original_len..words.len();
                 if mode != "roots" {
                     index.roots.add_forms(dictionary, locale, typo, &mut words);
@@ -519,7 +549,7 @@ fn evaluate_locales(
             continue;
         }
         let index = supports_index
-            .then(|| load_index(&aff, &dic, &counts, true))
+            .then(|| load_index(&dictionary, &aff, &dic, &counts, true))
             .transpose()?;
         let mut breakdown = env::var_os("FERROLEX_ERROR_BREAKDOWN")
             .filter(|_| supports_index)
@@ -550,7 +580,7 @@ fn evaluate_locales(
             totals[2].record(evaluate(&list, Scoring::Model(locale)), baseline);
             let input: Vec<_> = typo.chars().collect();
             let (roots, forms) = index.near(&Matcher::new(&input));
-            Expansion::add_roots(&dictionary, roots, &mut list);
+            Expansion::add_roots(roots, &mut list);
             let roots = original_len..list.len();
             totals[3].record(evaluate(&list, Scoring::Frequency), baseline);
             totals[4].record(evaluate(&list, Scoring::Model(locale)), baseline);

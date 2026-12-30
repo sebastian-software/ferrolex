@@ -31,14 +31,19 @@ impl Restricted {
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
-    /// The entries that can be suggested, sorted by their beginnings.
+    /// The correct words that can be suggested, sorted by their beginnings.
     pub(super) roots: Vec<&'a str>,
     pub(super) restricted: Restricted,
 }
 
 impl<'a> Index<'a> {
-    /// Also returns the beginnings of the roots.
-    pub(super) fn new(aff: &str, dic: &'a str) -> Result<(Self, Vec<Beginning>)> {
+    /// Also returns the beginnings of the roots. The check tells which words are correct, so
+    /// that there is no need to check the roots that are found later.
+    pub(super) fn new(
+        aff: &str,
+        dic: &'a str,
+        check: impl FnOnce(&[(Beginning, &str)]) -> Vec<bool>,
+    ) -> Result<(Self, Vec<Beginning>)> {
         let mut index = Self::default();
         let mut roots = Vec::new();
         let mut restricted = Vec::new();
@@ -86,8 +91,13 @@ impl<'a> Index<'a> {
         drop(blocked);
         roots.sort_unstable();
         roots.dedup();
+        let are_correct = check(&roots);
         let beginnings;
-        (beginnings, index.roots) = roots.into_iter().unzip();
+        (beginnings, index.roots) = roots
+            .into_iter()
+            .zip(are_correct)
+            .filter_map(|(root, is_correct)| is_correct.then_some(root))
+            .unzip();
         Ok((index, beginnings))
     }
 
@@ -131,7 +141,7 @@ impl<'a> Index<'a> {
         };
         let title = chars[0].is_uppercase();
         let mut candidate = Vec::with_capacity(chars.len() + 3);
-        let possible = super::prefix_checker(dictionary, &chars, letters);
+        let checker = super::EditChecker::new(dictionary, &chars, letters);
         let mut contains = super::batch_checker(dictionary);
         let mut derivations = super::derivations(dictionary);
         let mut check = |value: &[char]| {
@@ -148,35 +158,40 @@ impl<'a> Index<'a> {
                 continue;
             }
             chars.swap(i - 1, i);
-            for j in 0..=chars.len() {
-                // Every edit at or after j leaves this prefix intact.
-                if !possible(&chars[..j]) {
-                    break;
-                }
-                candidate.clear();
-                candidate.extend_from_slice(&chars[..j]);
-                if j < chars.len() {
-                    candidate.extend_from_slice(&chars[j + 1..]);
-                    check(&candidate);
-                }
-                if title && j == 0 {
-                    for letter in letters.chars() {
-                        candidate.clear();
-                        candidate.extend(letter.to_uppercase());
-                        candidate.extend(chars[0].to_lowercase());
-                        candidate.extend_from_slice(&chars[1..]);
-                        check(&candidate);
+            checker.around(&chars, |might_be_correct| {
+                for j in 0..=chars.len() {
+                    candidate.clear();
+                    candidate.extend_from_slice(&chars[..j]);
+                    if j < chars.len() {
+                        candidate.extend_from_slice(&chars[j + 1..]);
+                        if might_be_correct(&candidate, j..j) {
+                            check(&candidate);
+                        }
                     }
-                } else {
-                    candidate.truncate(j);
-                    candidate.push(' ');
-                    candidate.extend_from_slice(&chars[j..]);
-                    for letter in letters.chars() {
-                        candidate[j] = letter;
-                        check(&candidate);
+                    if title && j == 0 {
+                        for letter in letters.chars() {
+                            candidate.clear();
+                            candidate.extend(letter.to_uppercase());
+                            candidate.extend(chars[0].to_lowercase());
+                            let changed = 0..candidate.len();
+                            candidate.extend_from_slice(&chars[1..]);
+                            if might_be_correct(&candidate, changed) {
+                                check(&candidate);
+                            }
+                        }
+                    } else {
+                        candidate.truncate(j);
+                        candidate.push(' ');
+                        candidate.extend_from_slice(&chars[j..]);
+                        for letter in letters.chars() {
+                            candidate[j] = letter;
+                            if might_be_correct(&candidate, j..j + 1) {
+                                check(&candidate);
+                            }
+                        }
                     }
                 }
-            }
+            });
             chars.swap(i - 1, i);
         }
     }
@@ -187,12 +202,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_correct_words_are_roots() {
+        let check = |roots: &[(Beginning, &str)]| {
+            let is_correct = |&(_, word): &(_, &str)| word != "cot";
+            roots.iter().map(is_correct).collect()
+        };
+        let (index, beginnings) = Index::new("", "3\ncut\ncot\ncat\n", check).expect("fixture");
+        assert_eq!(index.roots, ["cat", "cut"]);
+        assert_eq!(beginnings.len(), 2);
+    }
+
+    #[test]
     fn fallback_finds_inflections_and_compounds_and_respects_restrictions() {
         let aff = "SET UTF-8\nCOMPOUNDFLAG C\nNOSUGGEST !\nSFX S Y 1\nSFX S 0 s .\n";
         let dic = "4\nplant/S\nsun/C\nflower/C\nplanet/S!\n";
         let dictionary =
             super::super::engine::import(aff.as_bytes(), dic.as_bytes()).expect("fixture");
-        let (index, _) = Index::new(aff, dic).expect("fixture");
+        let (index, _) = Index::new(aff, dic, |roots| vec![true; roots.len()]).expect("fixture");
         for (typo, target) in [("plnst", "plants"), ("suflowre", "sunflower")] {
             let mut words = Vec::new();
             index.add_forms(&dictionary, "en_US", typo, &mut words);

@@ -111,6 +111,20 @@ impl<'d> Derivations<'d> {
         }
     }
 
+    /// Whether the word is correct because it is a form of a single dictionary entry that the
+    /// function accepts.
+    pub(crate) fn is_form(&mut self, word: &str, mut accepts: impl FnMut(&[char]) -> bool) -> bool {
+        self.word.clear();
+        self.word.extend(word.chars());
+        if let Some(is_form) = self.speller.is_form(&self.word, &mut accepts) {
+            return is_form;
+        }
+        matches!(
+            self.parts(word),
+            [part] if !part.root.affixes.is_empty() && accepts(&part.root.word)
+        )
+    }
+
     /// The parts of a correct word. There are several if it is a compound, and none if
     /// the word was split, for example at a hyphen.
     pub(crate) fn parts(&mut self, word: &str) -> &[FoundPart] {

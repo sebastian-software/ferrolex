@@ -89,6 +89,8 @@ impl<'a> Multi<'a> {
         let title = input[0].is_uppercase();
         let mut added = Vec::new();
         let mut derivations = super::derivations(dictionary);
+        let mut is_correct = super::batch_checker(dictionary);
+        let mut letters = Vec::new();
         let mut titled = String::new();
         let mut alike = Vec::new();
         for len in n - RADIUS..=n + RADIUS {
@@ -142,12 +144,14 @@ impl<'a> Multi<'a> {
                 if edits > RADIUS || (!corpus && edits <= 2) {
                     continue;
                 }
-                if words.iter().any(|w| w == word) || !dictionary.contains(word) {
+                if words.iter().any(|w| w == word) {
                     continue;
                 }
                 // Frequencies are evidence of usage only. Require a real
                 // derivation for tokens that did not come from the root index.
-                if !corpus || index.derived(&mut derivations, word) {
+                letters.clear();
+                letters.extend(word.chars());
+                if !corpus || (is_correct(&letters) && index.derived(&mut derivations, word)) {
                     added.push(word.to_owned());
                 }
             }
@@ -169,7 +173,7 @@ mod tests {
         let dic = "3\nplanet/S\nplaner/!\nplanned\n";
         let dictionary =
             super::super::engine::import(aff.as_bytes(), dic.as_bytes()).expect("fixture");
-        let (index, _) = Index::new(aff, dic).expect("fixture");
+        let (index, _) = Index::new(aff, dic, |roots| vec![true; roots.len()]).expect("fixture");
         let multi = Multi::new(&index, ["planer", "planets", "plaxxx"].into_iter());
         let mut words = Vec::new();
         multi.add(&index, &dictionary, "plaxxx", &mut words);
@@ -190,7 +194,7 @@ mod tests {
         let aff = "SET UTF-8\nSFX S Y 1\nSFX S 0 äs .\n";
         let dic = format!("{}\n{}/S\n", stems.len(), stems.join("/S\n"));
         let dictionary = super::super::engine::import(aff.as_bytes(), dic.as_bytes()).unwrap();
-        let (index, _) = Index::new(aff, &dic).unwrap();
+        let (index, _) = Index::new(aff, &dic, |roots| vec![true; roots.len()]).unwrap();
         let tokens: Vec<_> = stems.iter().map(|stem| format!("{stem}äs")).collect();
         let multi = Multi::new(&index, tokens.iter().map(|token| &token[..]));
         for typo in [

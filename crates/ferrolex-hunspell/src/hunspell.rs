@@ -369,6 +369,26 @@ impl<'d> Hunspell<'d> {
         Ok(root.map(|root| !self.is_forbidden(&root)))
     }
 
+    /// Whether the word is a form of a dictionary entry that the function accepts, or `None`
+    /// if there can be other reasons why it is correct.
+    pub(crate) fn is_form(
+        &self,
+        word: &[char],
+        mut accepts: impl FnMut(&[char]) -> bool,
+    ) -> Option<bool> {
+        let dictionary = self.dictionary;
+        if dictionary.needs_input_cleaning(word) || word.ends_with(&['.']) || is_number(word) {
+            return None;
+        }
+        let forbidden = dictionary.directives.forbidden_word;
+        self.search_root(word, None, WordContext::SimpleWord, |root| {
+            !root.affixes.is_empty()
+                && !dictionary.has_flag(root.flag_set, forbidden)
+                && accepts(root.stem)
+        })
+        .unwrap_or_default()
+    }
+
     fn is_forbidden(&self, root: &Root) -> bool {
         self.dictionary
             .has_flag(root.flag_set, self.dictionary.directives.forbidden_word)
@@ -549,6 +569,17 @@ impl<'d> Hunspell<'d> {
         original_case: Option<WordCase>,
         context: WordContext,
     ) -> Checked<Option<Root>> {
+        self.search_root(word, original_case, context, |root| Root::from(root))
+    }
+
+    /// Reads the root that [`Self::search_stem`] finds.
+    fn search_root<T>(
+        &self,
+        word: &[char],
+        original_case: Option<WordCase>,
+        context: WordContext,
+        mut read: impl FnMut(&FoundRoot<'_>) -> T,
+    ) -> Checked<Option<T>> {
         let original_case = match context {
             WordContext::CompoundMiddle | WordContext::CompoundEnd => None,
             _ => original_case,
@@ -563,7 +594,7 @@ impl<'d> Hunspell<'d> {
                 };
             }
             if self.accepts_stem(root.flag_set) {
-                result = Some(Root::from(root));
+                result = Some(read(root));
             }
             ControlFlow::Break(SearchEnd::Settled)
         })?;
