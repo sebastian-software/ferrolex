@@ -181,9 +181,9 @@ impl<'s> ModifyingSuggester<'s> {
         self.try_long_swap(word)?;
         self.try_neighbor_keys(word)?;
         self.try_removing_char(word)?;
-        self.try_adding_char(word)?;
+        let possible = self.try_adding_char(word)?;
         self.try_moving_char(word)?;
-        self.try_replacing_char(word)?;
+        self.try_replacing_char(word, &possible)?;
         self.try_two_duplicate_chars(word)?;
 
         let good_split = self.check_dictionary_for_split_suggestions(word)?;
@@ -402,17 +402,36 @@ impl<'s> ModifyingSuggester<'s> {
         Ok(())
     }
 
-    fn try_adding_char(&mut self, word: &[char]) -> Checked<()> {
-        // The gap for the new character moves from the start to the end.
+    // Inserting and replacing the same letter at the same offset produces
+    // identical prefixes. Save the viable TRY positions for the replacement
+    // pass, but check fragments separately because the tails differ.
+    fn try_adding_char(&mut self, word: &[char]) -> Checked<Vec<u128>> {
+        let letters = &self.speller.dictionary.directives.try_chars;
+        let mut possible = vec![0u128; word.len() + 1];
         let mut candidate = [&['\0'], word].concat();
-        for index in 0..=word.len() {
+        for (index, mask) in possible.iter_mut().enumerate() {
             if index > 0 {
                 candidate[index - 1] = word[index - 1];
             }
-            for &to_insert in &self.speller.dictionary.directives.try_chars {
-                candidate[index] = to_insert;
-                self.try_modified_suggestion(index, &candidate)?;
+            for (i, &letter) in letters.iter().enumerate() {
+                candidate[index] = letter;
+                if self.is_possible_beginning(&candidate[..=index])? {
+                    if i < u128::BITS as usize {
+                        *mask |= 1 << i;
+                    }
+                    self.try_with_possible_prefix(index, &candidate)?;
+                }
             }
+        }
+        Ok(possible)
+    }
+
+    fn try_with_possible_prefix(&mut self, index: usize, candidate: &[char]) -> Checked<()> {
+        if !self
+            .fragment_checker
+            .has_impossible_fragment_around(candidate, index, index + 1)
+        {
+            self.try_suggestion(candidate)?;
         }
         Ok(())
     }
@@ -438,12 +457,23 @@ impl<'s> ModifyingSuggester<'s> {
         Ok(())
     }
 
-    fn try_replacing_char(&mut self, word: &[char]) -> Checked<()> {
+    fn try_replacing_char(&mut self, word: &[char], possible: &[u128]) -> Checked<()> {
         let mut candidate = word.to_vec();
+        let letters = &self.speller.dictionary.directives.try_chars;
         for (index, &c) in word.iter().enumerate() {
-            for &to_insert in &self.speller.dictionary.directives.try_chars {
-                if to_insert != c {
-                    candidate[index] = to_insert;
+            let mut mask = possible[index];
+            while mask != 0 {
+                let letter = letters[mask.trailing_zeros() as usize];
+                mask &= mask - 1;
+                if letter != c {
+                    candidate[index] = letter;
+                    self.try_with_possible_prefix(index, &candidate)?;
+                }
+            }
+            // Keep auxiliary storage bounded even for very large TRY tables.
+            for &letter in letters.iter().skip(u128::BITS as usize) {
+                if letter != c {
+                    candidate[index] = letter;
                     self.try_modified_suggestion(index, &candidate)?;
                 }
             }

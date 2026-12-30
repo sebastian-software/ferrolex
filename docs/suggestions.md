@@ -641,6 +641,30 @@ All 2,118 ordered lists matched. The comparison covered the usual 1,530
 queries, 150 synthetic German compounds and 438 additional queries with
 swaps and deletions, including case variants and inputs with ß and ü.
 
+### Reusing prefix checks and scanning affix masks
+
+Insertion and replacement at the same position share the prefix through
+the changed letter. The insertion pass records which of the first 128
+`TRY` positions have possible prefixes. Replacement visits those positions
+in order and checks any remaining letters individually. Both passes check
+the rest of the candidate independently. The affix search stores parity
+masks separately from form metadata and tests eight masks at a time
+before reconstructing any surviving spellings.
+
+The table compares the same 150 contextual typos per locale against
+`b995673` without timeouts. Each value is the median of four alternating
+release runs. The extra live Rust heap after loading was about 34 KiB
+per German dictionary and 4 KiB for English.
+
+| Locale | Median (ms) | p95 (ms) |
+| --- | ---: | ---: |
+| de_DE | 3.42 → 3.06 | 13.25 → 12.49 |
+| de_AT | 2.93 → 2.74 | 10.89 → 9.17 |
+| en_US | 1.02 → 0.97 | 2.19 → 2.11 |
+
+All 2,118 ordered lists from the preceding comparison matched. Repeated
+queries served by the candidate cache saw little change.
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.
