@@ -9,7 +9,7 @@
 # when all three dictionaries are present.
 #
 # Without locales, all dictionaries of the catalog are compared. Needs Java 25,
-# Python 3, Git, and network access. See docs/compatibility-testing.md.
+# Git, and network access. See docs/compatibility-testing.md.
 set -euo pipefail
 
 directory=${1:?usage: check-hunspell-compatibility.sh <directory> [<locale>...]}
@@ -20,7 +20,7 @@ cd "$(dirname "$0")/.."
 
 scripts/fetch-hunspell-suite.sh "$directory/suite"
 scripts/fetch-dictionaries.sh "$directory/dictionaries" "$@"
-python3 reference/lucene/random-dictionaries.py "$directory/random" 100
+cargo xtask random "$directory/random" 100
 reference/lucene/run.sh "$directory/results" \
   "hunspell=$directory/suite/tests" "catalog=$directory/dictionaries" \
   "random=$directory/random"

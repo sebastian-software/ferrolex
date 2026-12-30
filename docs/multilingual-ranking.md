@@ -56,7 +56,7 @@ for locale in it_IT cs_CZ; do
   cp "$words/dist/$locale/$locale".{aff,dic} target/pilot/
   awk -v l="$locale" 'NF && !/^#/ {print l "\t" $0}' "$words/languages/$locale/tests/typos.tsv"
 done >target/held.tsv
-python3 scripts/merlin-pilot.py target/merlin.zip target/pilot "$words"
+cargo xtask pilot target/merlin.zip target/pilot "$words"
 cargo build --release -p ferrolex-hunspell --example frequency_rank
 for set in pilot held; do
   FERROLEX_EXPORT_CANDIDATES=1 FERROLEX_WIDE_EXPORT=1 target/release/examples/frequency_rank \

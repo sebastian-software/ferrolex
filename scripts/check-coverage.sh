@@ -16,6 +16,6 @@ cargo llvm-cov --workspace --all-features --locked --no-report
 report=(cargo llvm-cov report --workspace --ignore-filename-regex "$ignored")
 "${report[@]}"
 percent=$("${report[@]}" --json --summary-only |
-  python3 -c 'import json, sys; print("%.2f" % json.load(sys.stdin)["data"][0]["totals"]["lines"]["percent"])')
+  cargo xtask coverage)
 echo "Line coverage: $percent% (at least $minimum%)" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 "${report[@]}" --fail-under-lines "$minimum" >/dev/null

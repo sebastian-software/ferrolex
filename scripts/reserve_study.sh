@@ -3,7 +3,7 @@ set -euo pipefail
 root=${1:?study directory}
 tables=${2:?frequencies directory}
 folder="$root/reserve-run"
-python3 -B scripts/reserve_inputs.py "$root"
+cargo xtask prepare reserve-run "$root"
 cargo build --release -p ferrolex-hunspell --example catalog_probes
 cargo build --release -p ferrolex-suggest --example form_search
 python3 -B scripts/reserve_context.py "$root" "$tables"

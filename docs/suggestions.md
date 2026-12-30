@@ -439,7 +439,7 @@ helper uses the same pinned revision as the synthetic comparison.
 curl -fsSL https://raw.githubusercontent.com/EducationalTestingService/TOEFL-Spell/252ee893b75dbf6186facf9ffda5fc4bc5dc9eca/Annotations.tsv -o target/toefl.tsv
 curl -fsSL https://clarin.eurac.edu/repository/xmlui/bitstream/handle/20.500.12124/59/merlin-exmaralda-v1.2.zip -o target/merlin.zip
 bash -ec 'source reference/hunspell/common.sh'
-python3 scripts/observed-errors.py target/toefl.tsv target/merlin.zip target/dictionaries --score
+cargo xtask observed target/toefl.tsv target/merlin.zip target/dictionaries --score
 FERROLEX_ERROR_BREAKDOWN=1 cargo run --release -p ferrolex-hunspell --example frequency_rank -- \
   target/dictionaries ../ferrolex-words/frequencies target/observed.tsv
 ```
@@ -487,7 +487,7 @@ The bundled search now uses the combined indexes described here.
 
 In one local release run over 360 blind cases per locale, the extra indexes
 increased startup time, peak process memory and median latency. Run
-`scripts/measure-suggestion-search.py` with the dictionary and frequency
+`cargo xtask measure-search` with the dictionary and frequency
 directories to compare modes in fresh processes.
 
 | Locale | Setup (ms), ranked → expanded | Peak RSS (MiB) | Median query (ms) |
@@ -1122,7 +1122,7 @@ alphabetic tokens in the original text of all other German documents.
 The TOEFL-Spell list lacks the surrounding text for an equivalent test.
 
 Run this after exporting the wider observed lists and training examples
-above with the same MERLIN archive used by `observed-errors.py`.
+above with the same MERLIN archive used by `cargo xtask observed`.
 
 ```sh
 python3 scripts/evaluate_context.py target/merlin.zip \

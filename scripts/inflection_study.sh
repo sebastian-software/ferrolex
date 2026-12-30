@@ -3,7 +3,7 @@ set -euo pipefail
 root=${1:?study directory}
 tables=${2:?frequencies directory}
 folder="$root/inflection"
-python3 -B scripts/inflection_inputs.py "$root"
+cargo xtask prepare inflection "$root"
 for locale in de_DE it_IT; do
   target/release/examples/catalog_probes "$root/all35" "$folder/core/input" "$locale"
   uv run --no-project --with rapidfuzz==4.0.1 python -B scripts/catalog_vectors.py \

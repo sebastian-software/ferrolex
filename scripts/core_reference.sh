@@ -4,7 +4,7 @@ source reference/hunspell/common.sh
 source reference/lucene/common.sh
 export root=${1:?study directory}
 prior=${2:?prior catalog run}
-python3 -B scripts/core_inputs.py "$root" "$prior" >&2
+cargo xtask prepare core "$root" "$prior" >&2
 cargo build --release -p ferrolex-hunspell --example catalog_probes
 mkdir -p "$root/core/reference"
 for file in "$root"/core/input/*.cases; do

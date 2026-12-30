@@ -4,7 +4,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 target_dir=${CARGO_TARGET_DIR:-"$root/target"}
 
-rust_version=$(python3 "$root/scripts/workspace-rust-version.py")
+rust_version=$(cd "$root" && cargo xtask msrv)
 cargo +"$rust_version" build --manifest-path "$root/crates/ferrolex-node/Cargo.toml" --release
 
 case "$(uname -s)" in

@@ -18,12 +18,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Check derived MSRV copies
-        run: python3 scripts/workspace-rust-version.py --check
+        run: cargo xtask msrv --check
       - name: Install the Rust version of rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - run: python3 scripts/check-release-version-contract.py
-      - run: python3 scripts/publish-crates.py --check
+      - run: cargo xtask release-check
+      - run: cargo test --locked --manifest-path tools/Cargo.toml
+      - run: cargo fmt --manifest-path tools/Cargo.toml -- --check
+      - run: cargo clippy --locked --manifest-path tools/Cargo.toml --all-targets -- -D warnings
+      - run: cargo xtask publish --check
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 26
@@ -44,7 +47,7 @@ jobs:
       - name: Check the family blocks against the pinned Ferramenta registry
         run: node scripts/readme-family.mjs --check
       - name: Check the mirrored company footers
-        run: python3 scripts/mirror-readme-footer.py --check
+        run: cargo xtask footer --check
 
   coverage:
     name: Rust coverage
@@ -147,7 +150,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the pinned nightly Rust for fuzzing
         run: |
-          toolchain="$(python3 scripts/fuzz-toolchain.py)"
+          toolchain="$(cargo xtask fuzz-toolchain)"
           rustup toolchain install "$toolchain" --profile minimal
           echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -181,7 +184,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the pinned nightly Rust for fuzzing
         run: |
-          toolchain="$(python3 scripts/fuzz-toolchain.py)"
+          toolchain="$(cargo xtask fuzz-toolchain)"
           rustup toolchain install "$toolchain" --profile minimal
           echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2

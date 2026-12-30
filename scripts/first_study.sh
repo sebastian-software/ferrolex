@@ -3,7 +3,7 @@
 set -euo pipefail
 export root=${1:?study directory}
 export tables=${2:?ferrolex-words frequencies directory}
-python3 -B scripts/first_holdout.py "$root"
+cargo xtask prepare first-holdout "$root"
 mkdir -p "$root/first-holdout/core/recovery"
 for locale in de_DE en_US; do
   target/release/examples/catalog_probes "$root/all35" "$root/first-holdout/core/input" "$locale"

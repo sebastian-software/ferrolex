@@ -89,7 +89,7 @@ target/catalog-study/pilot.candidates and the same words revision. Follow
 Use Bash, Node 24, Java 25, Python, uv, Rust and a C++ compiler.
 
 ```bash
-python3 -B scripts/observed-errors.py target/toefl.tsv target/merlin.zip target/catalog-study/all35
+cargo xtask observed target/toefl.tsv target/merlin.zip target/catalog-study/all35
 cp target/observed.tsv target/catalog-study/
 bash scripts/core_study.sh target/catalog-study target/catalog-check ../ferrolex-words/frequencies >docs/core-results.md
 python3 -B -m unittest discover -s scripts

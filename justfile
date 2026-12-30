@@ -1,6 +1,6 @@
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
-toolchain := `python3 scripts/workspace-rust-version.py`
+toolchain := `cargo xtask msrv`
 
 # Fast feedback for the product crates most commonly changed together.
 quick:
@@ -15,10 +15,10 @@ gate: quick
     cargo +{{toolchain}} test --workspace
     cargo +{{toolchain}} bench --workspace --no-run
     cargo deny check
-    python3 scripts/workspace-rust-version.py --check
-    python3 scripts/check-release-version-contract.py
-    CARGO_NET_OFFLINE=true python3 scripts/publish-crates.py --check
-    python3 scripts/mirror-readme-footer.py --check
+    cargo xtask msrv --check
+    cargo xtask release-check
+    CARGO_NET_OFFLINE=true cargo xtask publish --check
+    cargo xtask footer --check
 
 # The line-coverage gate exactly as CI enforces it. Stays out of `gate` because
 # it needs cargo-llvm-cov and the llvm-tools component.
@@ -35,7 +35,7 @@ public-api base="origin/main":
 readme:
     mise run readme:write
     node scripts/readme-family.mjs --write
-    python3 scripts/mirror-readme-footer.py
+    cargo xtask footer
 
 # Compare with Lucene and Hunspell's test suite. Needs Java 25 and network access.
 # Name locales to compare only their dictionaries, for example `just parity en_US`.
