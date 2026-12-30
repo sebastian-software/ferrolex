@@ -46,6 +46,7 @@ pub(crate) struct SuggestibleEntryCache {
 #[derive(Debug, Default)]
 struct Section {
     initials: rustc_hash::FxHashMap<char, Vec<u16>>,
+    dense: rustc_hash::FxHashMap<u64, Box<[u8]>>,
     postings: rustc_hash::FxHashMap<u64, Vec<u16>>,
     /// The words one after another.
     roots: Vec<char>,
@@ -100,13 +101,17 @@ fn survivors(bounds: [u8; 8], minimum: i32) -> u64 {
 impl Section {
     fn bounds(&self, word: &[char]) -> Option<Vec<u8>> {
         // At most 64 + 63 + 62 hits and 24 prefix points. Longer inputs use the scanner.
-        if self.postings.is_empty() || word.len() > 64 {
+        if (self.postings.is_empty() && self.dense.is_empty()) || word.len() > 64 {
             return None;
         }
         let mut scores = vec![0; self.entries.len().next_multiple_of(8)];
         // Each occurrence in the query counts once if present anywhere in the root.
         for gram in grams(word) {
-            if let Some(ids) = self.postings.get(&gram) {
+            if let Some(row) = self.dense.get(&gram) {
+                for (score, &hit) in scores.iter_mut().zip(row.iter()) {
+                    *score += hit;
+                }
+            } else if let Some(ids) = self.postings.get(&gram) {
                 for &id in ids {
                     scores[usize::from(id)] += 1;
                 }
@@ -177,6 +182,19 @@ impl SuggestibleEntryCache {
                     section.postings = rustc_hash::FxHashMap::default();
                     break;
                 }
+            }
+            // Frequent grams touch much of the section. A contiguous row
+            // lets the compiler vectorize the additions without scattering.
+            let count = section.entries.len();
+            let frequent = section
+                .postings
+                .extract_if(|_, ids| ids.len() >= count.div_ceil(8));
+            for (gram, ids) in frequent {
+                let mut row = vec![0u8; count].into_boxed_slice();
+                for id in ids {
+                    row[usize::from(id)] = 1;
+                }
+                section.dense.insert(gram, row);
             }
         }
     }
@@ -285,6 +303,9 @@ mod tests {
         let dictionary = &loaded.dictionary;
         let mut cache = SuggestibleEntryCache::new(dictionary);
         cache.index(dictionary);
+        let section = &cache.sections[7];
+        assert!(!section.dense.is_empty());
+        assert!(!section.postings.is_empty());
         for input in [
             "äaaa001",
             "Äaaa111",

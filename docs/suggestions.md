@@ -687,6 +687,29 @@ Median latency fell for all three dictionaries. The Austrian German p95
 increased by about 4%. All 2,118 ordered suggestion lists matched the
 baseline. Repeat queries saw little change.
 
+### Adding frequent n-gram hits in parallel
+
+When a sequence occurs in at least one eighth of the roots of a given
+length, the index replaces its list of root IDs with one byte per root.
+Adding the row to the scores uses consecutive memory accesses. The local
+ARM64 release build emitted NEON additions over 16 bytes at a time.
+Rarer sequences keep their lists of IDs.
+
+We compared eight alternating local release runs per version against
+`d1243c0` using the same 150 contextual typos per locale without timeouts.
+The table shows the median first-pass latency across runs and the change
+in live Rust allocations after loading.
+
+| Locale | Median (ms) | Added heap (KiB) |
+| --- | ---: | ---: |
+| de_DE | 2.55 → 2.38 | 262 |
+| de_AT | 2.36 → 2.23 | 291 |
+| en_US | 0.824 → 0.785 | 131 |
+
+All 2,118 ordered lists matched. Repeat queries saw little change.
+German p95 varied widely between runs, so these results do not establish
+a speedup for the slowest requests.
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.
