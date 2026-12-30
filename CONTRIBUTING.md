@@ -140,9 +140,10 @@ To verify all release archives against the catalog, run
 ```sh
 cargo run --release -p ferrolex-dictionaries --example dictionary_archives -- build target/archives
 cargo test --test dictionary_docs
+FERROLEX_ARCHIVES="$PWD/target/archives" cargo test --release -p ferrolex-cli --bin ferrolex installs_catalog_archives -- --ignored
 ```
 
-The test prints the rows that have to change in `docs/dictionary-fetching.md`.
+The documentation test prints the rows that have to change in `docs/dictionary-fetching.md`.
 
 If a dictionary with the GPL or LGPL as its only choice was generated from other files
 and the ZIP does not contain them, add

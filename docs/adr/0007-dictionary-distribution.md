@@ -23,7 +23,7 @@ that ferrolex offers. Every entry pins an immutable upstream revision, paths, SH
 digests of the source bytes, an SPDX license expression, and the license notice.
 
 The catalog offers one dictionary per locale. This keeps the locale sufficient to
-select a dictionary in the CLI and the Rust API. [ferrolex-words v0.4.0](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.4.0)
+select a dictionary in the CLI and the Rust API. [ferrolex-words v0.6.0](https://github.com/sebastian-software/ferrolex-words/releases/tag/v0.6.0)
 supplies all 39 dictionaries, including Estonian and Finnish. The release owns
 the upstream inputs, language-specific additions, and notices. We mirror the
 ZIPs unchanged and pin both the archives and their extracted dictionary pairs.
@@ -58,7 +58,7 @@ that it works. If cached files differ from the catalog, only an explicit
 `dictionary install --replace` may overwrite them. Both new files must pass
 verification before either is written.
 
-New archives may include a frequency table, error weights and a ranking
+Archives may include word frequencies, word pair counts, error weights and a ranking
 notice. The CLI extracts these from the verified ZIP alongside the dictionary.
 The catalog checks the dictionary pair on cache hits. Optional local ranking
 files are trusted like other user-supplied files and do not trigger downloads.
