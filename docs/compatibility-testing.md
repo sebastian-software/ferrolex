@@ -10,13 +10,13 @@ this repository. The complete comparison needs Java and downloads.
 just parity en_US de_DE de_AT hu_HU ar
 ```
 
-This needs Java 25, Python 3, Git, and network access. Without locales, all dictionaries
+This needs Java 25, Git, and network access. Without locales, all dictionaries
 of the [catalog](dictionary-fetching.md) are compared, which takes much longer. The
 command runs `scripts/check-hunspell-compatibility.sh`, which
 
 1. downloads the test suite of Hunspell and the dictionaries,
 2. generates 100 small dictionaries with random directives
-   (`reference/lucene/random-dictionaries.py`),
+   (`cargo xtask random`),
 3. lets Lucene write down what it does with them (`reference/lucene/run.sh`),
 4. runs the tests of `ferrolex-hunspell` with the results, and
 5. measures the [quality of the suggestions](suggestions.md#quality) if the dictionaries
@@ -55,7 +55,7 @@ The random dictionaries combine directives that no real dictionary uses together
 seed always gives the same dictionaries. Others are compared with
 
 ```sh
-python3 reference/lucene/random-dictionaries.py target/random/dictionaries 300 2
+cargo xtask random target/random/dictionaries 300 2
 reference/lucene/run.sh target/random/results "random=$PWD/target/random/dictionaries"
 FERROLEX_LUCENE_PARITY="$PWD/target/random/results" \
   cargo test --release -p ferrolex-hunspell --lib -- --ignored parity

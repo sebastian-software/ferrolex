@@ -80,16 +80,8 @@ settings appear in the report.
 
 ## Reproduce
 
-Use the pinned words revision in a linked worktree, install its dependencies
-and run pnpm build there. Follow the [earlier instructions](multilingual-ranking.md)
-through catalog_ranking.py with both --office and --rules to prepare
-target/catalog-check. Use Java 25, Node 24, uv, Python 3, a C++ compiler
-and Rust. From the ferrolex root, choose a new output directory.
-
-```bash
-bash scripts/catalog_study.sh ../ferrolex-words target/catalog-check target/catalog-study
-python3 scripts/catalog_report.py target/catalog-study >docs/catalog-results.md
-python3 -B -m unittest discover -s scripts
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/catalog-study.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).
 
 The [cross-language follow-up](catalog-transfer.md) measures which gains transfer to held-out languages.

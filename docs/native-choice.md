@@ -48,16 +48,16 @@ They do not establish an improvement on new text or with a time limit.
 
 ## Reproduce from prepared inputs
 
-Use the cases from the [reserve study](reserve-validation.md). Put the two
+Use the [prepared reserve](external-reserve.md#reproduce). Put the two
 affix and dictionary pairs, frequency tables and v2 error files in a clean
 directory named base. Put copies plus the matching pair files in full.
 Without neighbors, omitting pair files reproduces the previous ordering
 for these bundles. We checked every replay row against the previous build.
-The trainer and replay use Rust. The older data preparation scripts still
-use Python.
+The trainer and replay use Rust. The [input preparation](ranking-workflow.md) also
+runs in Rust.
 
 ```bash
-root=target/catalog-study
+root=target/frozen-study
 cargo build --release -p ferrolex-hunspell --example bundle_replay
 replay=target/release/examples/bundle_replay
 for locale in de_DE it_IT; do

@@ -50,14 +50,8 @@ features are unchanged. Keep all intermediate text and model scores local.
 
 ## Reproduce
 
-Run the [recovery study](core-recovery.md#reproduce) first. Use the same
-frozen words revision, local MERLIN archive, Python with uv, Bash and
-the release build of catalog_probes. Use a fresh first-holdout directory.
-
-```bash
-cp target/merlin.zip target/catalog-study/
-bash scripts/first_study.sh target/catalog-study ../ferrolex-words/frequencies >docs/first-choice-results.md
-python3 -B -m unittest discover -s scripts
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/first-choice.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).
 
 The [follow-up evaluation](choice-challenger.md) tests when to replace the first suggestion.

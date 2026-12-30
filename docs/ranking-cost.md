@@ -68,16 +68,8 @@ the corpus and machine. Do not add the traced allocations to RSS.
 
 ## Reproduce
 
-Run the [reserve validation](reserve-validation.md#reproduce) first.
-Use its local feature files and the same MERLIN training inputs. The
-measurement used the cached MERLIN vectors. The command regenerates them
-outside the timed region. The machine was an Apple M1 Ultra with 64 GiB
-of RAM running macOS 27.3.1. Timings are descriptive, not CI thresholds.
-
-```bash
-OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --no-project --python 3.12.13 \
-  --with rapidfuzz==4.0.1 --with scikit-learn==1.7.2 --with numpy==2.6.0 \
-  --with psutil==7.2.2 python -B scripts/ranking_cost.py target/catalog-study ../ferrolex-words/frequencies
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/ranking-cost.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).
 
 [Follow-up measurements with indexed retrieval](form-index.md)

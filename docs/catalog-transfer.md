@@ -64,23 +64,8 @@ The available column counts reachable targets regardless of their position.
 
 ## Reproduce
 
-Use the [frozen study inputs](catalog-study.md#reproduce) including the
-pre-review words checkout and generate target/pilot.candidates with the
-[MERLIN pilot instructions](multilingual-ranking.md). Keep all data local.
-The following Bash commands use Python 3 and uv.
-
-```bash
-export root=target/catalog-study prior=target/catalog-check
-export tables=../ferrolex-words/frequencies
-cp target/pilot.candidates "$root/"
-mkdir "$root/vectors"
-for file in "$root"/bench39/*.cases; do basename "$file" .cases; done |
-  xargs -P 5 -n1 bash -euo pipefail -c '
-    python3 scripts/catalog_vectors.py "$root" "$prior" "$tables" "$0" >"$root/vectors/$0"
-  '
-OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 uv run --no-project --with scikit-learn==1.7.2 \
-  python scripts/catalog_transfer.py "$root/vectors" >"$root/results.tsv"
-python3 scripts/catalog_transfer_report.py <"$root/results.tsv" >docs/catalog-transfer-results.md
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/catalog-transfer.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).
 
 The [core language study](core-ranking.md) tests additional features on 14 dictionaries and compares three engines.

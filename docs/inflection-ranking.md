@@ -44,15 +44,9 @@ No new training data or runtime settings ship.
 
 ## Reproduce
 
-After [the source study](domain-ranking.md#reproduce), use a fresh
-inflection directory. Run from the repository root with the existing
-target/hunspell/check helper. The grid reads only the earlier scores.
-
-```bash
-python3 -B scripts/inflection_report.py target/catalog-study ../ferrolex-words/frequencies --grid
-bash scripts/inflection_study.sh target/catalog-study ../ferrolex-words/frequencies
-python3 -B -m unittest discover -s scripts
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/inflection-ranking.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).
 
 ## Development grid
 

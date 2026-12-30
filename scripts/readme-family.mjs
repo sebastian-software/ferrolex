@@ -8,7 +8,7 @@
  * use headings and tables; this script renders the same registry as plain
  * Markdown lines, which crates.io, docs.rs, and npm all display alike. The
  * company footer below the block is a separate generated surface;
- * scripts/mirror-readme-footer.py handles it.
+ * cargo xtask footer handles it.
  *
  * Needs network access and Node.js 22 or newer, but no installed packages.
  */

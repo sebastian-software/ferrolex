@@ -93,17 +93,6 @@ do not estimate individual request latency or the cost of the full ranker.
 
 ## Reproduce
 
-Run the [reserve validation](reserve-validation.md#reproduce) to populate
-the local inputs. For a comparison with frozen pre-index exports, generate
-them at the revision below first. Extract the baseline module into an
-empty temporary directory so the benchmark can import it as old_search.
-
-```bash
-cargo build --release -p ferrolex-suggest --example form_search
-baseline=$(mktemp -d)
-git show 9c1b7d9c2d72512ed5d5c148883a621d9e232629:scripts/form_candidates.py >"$baseline/old_search.py"
-PYTHONPATH="$baseline" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
-  uv run --no-project --with rapidfuzz==4.0.1 --with scikit-learn==1.7.2 \
-  --with psutil==7.2.2 python -B scripts/index_cost.py target/catalog-study ../ferrolex-words/frequencies
-uv run --no-project --with rapidfuzz==4.0.1 python -B -m unittest discover -s scripts
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/form-index.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).

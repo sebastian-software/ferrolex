@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 
 # Runs every fuzz target for a moment, to see that all of them still work. Needs
-# cargo-fuzz and the nightly Rust that scripts/fuzz-toolchain.py prints.
+# cargo-fuzz and the nightly Rust that cargo xtask fuzz-toolchain prints.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-RUSTUP_TOOLCHAIN=$(python3 scripts/fuzz-toolchain.py)
+RUSTUP_TOOLCHAIN=$(cargo xtask fuzz-toolchain)
 export RUSTUP_TOOLCHAIN
 host_target=$(rustc --version --verbose | sed -n 's/^host: //p')
 # If the list is part of the loop, Bash ignores that the command has failed.

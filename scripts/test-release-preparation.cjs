@@ -59,8 +59,8 @@ async function apply(changes) {
       fs.mkdirSync(path.dirname(path.join(fixture, file)), { recursive: true });
       fs.writeFileSync(path.join(fixture, file), content);
     }
-    execFileSync(process.env.PYTHON || 'python3', ['scripts/check-release-version-contract.py'], { cwd: fixture, stdio: 'inherit' });
-    execFileSync(process.env.PYTHON || 'python3', ['scripts/publish-crates.py', '--check'], { cwd: fixture, stdio: 'inherit' });
+    execFileSync('cargo', ['xtask', 'release-check'], { cwd: fixture, stdio: 'inherit' });
+    execFileSync('cargo', ['xtask', 'publish', '--check'], { cwd: fixture, stdio: 'inherit' });
     assert.deepEqual(Object.keys(JSON.parse(candidateFiles.get('.release-please-manifest.json'))), ['.']);
   } finally { fs.rmSync(fixture, { recursive: true, force: true }); }
 }
