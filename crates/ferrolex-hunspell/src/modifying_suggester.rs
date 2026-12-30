@@ -25,7 +25,7 @@ use crate::MAX_GROWTH;
 use crate::char_set::CharSet;
 use crate::chars::{ShortWord, is_upper, to_upper, to_upper_string};
 use crate::fragment_checker::FragmentChecker;
-use crate::hunspell::Hunspell;
+use crate::hunspell::{CompoundBoundaries, Hunspell};
 use crate::suggester::SuggesterCache;
 use crate::suggestion::{Suggestion, Suggestions};
 use crate::timeout::Checked;
@@ -293,6 +293,10 @@ impl<'s> ModifyingSuggester<'s> {
     }
 
     fn is_possible_beginning(&self, text: &[char]) -> Checked<bool> {
+        self.is_possible_at(text, &mut CompoundBoundaries::default())
+    }
+
+    fn is_possible_at(&self, text: &[char], boundaries: &mut CompoundBoundaries) -> Checked<bool> {
         let Hunspell {
             dictionary,
             time_limit,
@@ -302,7 +306,9 @@ impl<'s> ModifyingSuggester<'s> {
         let beginnings = self.cache.and_then(|cache| cache.beginnings(dictionary));
         beginnings.map_or(Ok(true), |beginnings| {
             Ok(beginnings.might_start_with(dictionary, text, *time_limit)?
-                || self.speller.might_start_compound(text, beginnings)?)
+                || self
+                    .speller
+                    .might_start_compound_at(text, beginnings, boundaries)?)
         })
     }
 
@@ -409,13 +415,14 @@ impl<'s> ModifyingSuggester<'s> {
         let letters = &self.speller.dictionary.directives.try_chars;
         let mut possible = vec![0u128; word.len() + 1];
         let mut candidate = [&['\0'], word].concat();
+        let mut boundaries = CompoundBoundaries::default();
         for (index, mask) in possible.iter_mut().enumerate() {
             if index > 0 {
                 candidate[index - 1] = word[index - 1];
             }
             for (i, &letter) in letters.iter().enumerate() {
                 candidate[index] = letter;
-                if self.is_possible_beginning(&candidate[..=index])? {
+                if self.is_possible_at(&candidate[..=index], &mut boundaries)? {
                     if i < u128::BITS as usize {
                         *mask |= 1 << i;
                     }

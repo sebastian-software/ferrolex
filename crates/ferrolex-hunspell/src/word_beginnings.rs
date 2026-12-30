@@ -396,6 +396,33 @@ mod tests {
     }
 
     #[test]
+    fn insertion_boundaries_match_fresh_checks_across_letters_and_positions() {
+        let (dictionary, beginnings) = beginnings(
+            "SET UTF-8\nCOMPOUNDBEGIN B\nCOMPOUNDMIDDLE M\nCOMPOUNDEND E\nCOMPOUNDMIN 2\nMAP 1\nMAP ab\n",
+            "sun/B\nbeam/M\nlight/E\n",
+        );
+        let beginnings = beginnings.unwrap();
+        let checker = Hunspell::for_batch(&dictionary, None);
+        let mut boundaries = crate::hunspell::CompoundBoundaries::default();
+        for prefix in ["su", "sun", "sunbe", "sunbeam", "sunbeamligh"] {
+            for letter in ['z', 'b', 'l', 't'] {
+                let text = crate::to_chars(&format!("{prefix}{letter}"));
+                let found = checker
+                    .might_start_compound_at(&text, &beginnings, &mut boundaries)
+                    .unwrap();
+                assert_eq!(
+                    found,
+                    checker.might_start_compound(&text, &beginnings).unwrap(),
+                    "{prefix}{letter}"
+                );
+                if prefix == "sunbeam" && letter == 'l' {
+                    assert!(found);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn compound_starts_skip_boundary_changes_and_chained_affixes() {
         for rules in [
             "SIMPLIFIEDTRIPLE\n",
