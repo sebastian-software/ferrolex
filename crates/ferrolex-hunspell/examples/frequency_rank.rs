@@ -407,6 +407,12 @@ fn load_dictionary(directory: &str, locale: &str) -> Result<(HunspellDictionary,
     Ok((dictionary, aff, dic))
 }
 
+fn skip_sample(dictionary: &HunspellDictionary, typo: &str, target: &str) -> bool {
+    let filter = env::var_os("FERROLEX_FILTER_SAMPLES").is_some();
+    (filter && !dictionary.contains(target))
+        || ((filter || env::var_os("FERROLEX_AUGMENT").is_some()) && dictionary.contains(typo))
+}
+
 fn evaluate_locales(
     directory: &str,
     tables: &str,
@@ -459,7 +465,7 @@ fn evaluate_locales(
             .map(|_| Breakdown::default());
         let mut totals: [Metrics; 11] = Default::default();
         for (_, typo, target) in cases.iter().filter(|(l, _, _)| l == locale) {
-            if export && env::var_os("FERROLEX_AUGMENT").is_some() && dictionary.contains(typo) {
+            if export && skip_sample(&dictionary, typo, target) {
                 continue;
             }
             let mut list = suggestions(&dictionary, typo, target)?;
