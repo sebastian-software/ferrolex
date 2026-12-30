@@ -1,7 +1,7 @@
 //! Single-affix expansion for the UTF-8 benchmark dictionaries. The index
 //! proposes spellings. Hunspell itself checks the conditions and derivation.
 use super::Result;
-use super::common::{Matcher, State};
+use super::common::Matcher;
 use super::engine::HunspellDictionary;
 use super::search::{PREFIX, Prefixes, Restricted};
 use rustc_hash::FxHashMap;
@@ -217,19 +217,15 @@ impl<'a> Affixes<'a> {
             let id = id as usize;
             let forms = &self.forms[self.starts[id] as usize..self.starts[id + 1] as usize];
             // All forms in this range begin alike, so align that part once.
-            let mut shared = State::new();
             let (first, second) = self.text(&forms[0]);
-            let mut prefix = first.chars().chain(second.chars()).take(PREFIX);
-            if !prefix.all(|c| matcher.advance::<2>(&mut shared, c)) {
+            let prefix = first.chars().chain(second.chars()).take(PREFIX);
+            let Some(shared) = matcher.beginning::<2>(prefix) else {
                 continue;
-            }
+            };
             for form in forms {
                 let (first, second) = self.text(form);
-                let mut state = shared;
-                let mut rest = first.chars().chain(second.chars()).skip(PREFIX);
-                if rest.all(|c| matcher.advance::<2>(&mut state, c))
-                    && matcher.finish::<2>(&state) <= 2
-                {
+                let rest = first.chars().chain(second.chars()).skip(PREFIX);
+                if matcher.goes_on::<2>(shared, rest) {
                     candidates.push([first, second].concat());
                 }
             }

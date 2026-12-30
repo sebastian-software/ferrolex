@@ -38,7 +38,6 @@ use crate::timeout::{self, Checked, TimeLimit};
 use crate::word_beginnings::CompoundStarts;
 use crate::word_case::WordCase;
 use crate::word_context::WordContext;
-use crate::word_endings::WordEndings;
 use crate::word_storage::Forms;
 
 /// Longer compounds are not searched with `COMPOUNDRULE`.
@@ -47,9 +46,6 @@ const MAX_COMPOUND_RULE_PARTS: usize = 100;
 /// Compounds with more parts and words with more nested breaks are not accepted.
 /// Java reports a stack overflow for absurdly long words, but Rust would abort.
 const MAX_DEPTH: usize = 256;
-
-/// The least amount of work for looking up a word, see [`TimeLimit::spend`].
-const LOOKUP_WORK: usize = 200;
 
 /// The dictionary entry a word or a part of it was found with.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -117,14 +113,6 @@ struct Prefixes {
     other: FxHashMap<Vec<char>, Option<Root>>,
 }
 
-/// Reachable boundaries before an insertion in one word. Advance only
-/// from left to right. The inserted letter is never part of a cached stem.
-#[derive(Default)]
-pub(crate) struct CompoundBoundaries {
-    ends: Vec<usize>,
-    next: usize,
-}
-
 /// The parts found so far in a word with COMPOUNDFLAG/BEGIN/MIDDLE/END compounding.
 struct CompoundPart<'p> {
     previous: Option<&'p CompoundPart<'p>>,
@@ -158,6 +146,9 @@ impl CompoundPart<'_> {
 }
 
 impl<'d> Hunspell<'d> {
+    /// The least amount of work for looking up a word, see [`TimeLimit::spend`].
+    pub(crate) const LOOKUP_WORK: usize = 200;
+
     pub(crate) fn new(dictionary: &'d Dictionary) -> Self {
         Self {
             dictionary,
@@ -227,7 +218,7 @@ impl<'d> Hunspell<'d> {
 
     /// Whether the word's spelling is considered correct.
     pub(crate) fn spell(&self, word: &[char]) -> Checked<bool> {
-        self.spend(LOOKUP_WORK)?;
+        self.spend(Self::LOOKUP_WORK)?;
         if word.is_empty() {
             return Ok(true);
         }
@@ -371,10 +362,7 @@ impl<'d> Hunspell<'d> {
         word: &[char],
         original_case: Option<WordCase>,
     ) -> Checked<bool> {
-        if self.dictionary.directives.compound_rules.is_some()
-            && self
-                .compound_starts
-                .is_none_or(|filter| filter.might_start_rule(word))
+        if self.might_follow_compound_rule(word)
             && self.check_compound_rules(word, &mut Vec::new())?
         {
             return Ok(true);
@@ -391,6 +379,14 @@ impl<'d> Hunspell<'d> {
         Ok(false)
     }
 
+    /// Whether the word can be a compound according to `COMPOUNDRULE`.
+    pub(crate) fn might_follow_compound_rule(&self, word: &[char]) -> bool {
+        self.dictionary.directives.compound_rules.is_some()
+            && self
+                .compound_starts
+                .is_none_or(|filter| filter.might_start_rule(word))
+    }
+
     /// After ruling out a single word, try every reachable compound boundary.
     /// Each completed part needs a stem in its actual position. The unfinished
     /// last part only needs a possible beginning. Leave restrictions on pairs
@@ -399,18 +395,6 @@ impl<'d> Hunspell<'d> {
         &self,
         text: &[char],
         beginnings: &crate::word_beginnings::WordBeginnings,
-    ) -> Checked<bool> {
-        self.might_start_compound_at(text, beginnings, &mut CompoundBoundaries::default())
-    }
-
-    /// All but the final character must be a growing prefix of one word.
-    /// Completed parts never include that character, so their boundaries
-    /// are shared. Only the unfinished part needs a fresh prefix check.
-    pub(crate) fn might_start_compound_at(
-        &self,
-        text: &[char],
-        beginnings: &crate::word_beginnings::WordBeginnings,
-        boundaries: &mut CompoundBoundaries,
     ) -> Checked<bool> {
         let directives = &self.dictionary.directives;
         if !directives.have_compound_flags() || text.len() <= directives.compound_min {
@@ -422,88 +406,42 @@ impl<'d> Hunspell<'d> {
         {
             return Ok(false);
         }
-        let min = directives.compound_min;
-        if boundaries.ends.is_empty() {
-            boundaries.ends.push(0);
-        }
-        for &end in &boundaries.ends[1..] {
-            if beginnings.might_start_with(self.dictionary, &text[end..], self.time_limit)? {
-                return Ok(true);
-            }
-        }
-        for end in boundaries.next.max(min)..text.len() {
-            for &start in &boundaries.ends {
-                if start + min > end {
-                    break;
-                }
-                let context = if start == 0 {
-                    WordContext::CompoundBegin
-                } else {
-                    WordContext::CompoundMiddle
-                };
-                if self.find_stem(&text[start..end], None, context)?.is_some() {
-                    boundaries.ends.push(end);
-                    if beginnings.might_start_with(
-                        self.dictionary,
-                        &text[end..],
-                        self.time_limit,
-                    )? {
-                        boundaries.next = end + 1;
-                        return Ok(true);
-                    }
-                    break;
+        let mut ends = vec![0];
+        for end in directives.compound_min..text.len() {
+            if self.can_end_part(text, end, &ends)? {
+                ends.push(end);
+                if beginnings.might_start_with(self.dictionary, &text[end..], self.time_limit)? {
+                    return Ok(true);
                 }
             }
         }
-        boundaries.next = text.len();
         Ok(false)
     }
 
-    /// Where the longest possible ending of the word begins. No correct word ends
-    /// with more of it, so edits must reach that position.
-    pub(crate) fn longest_ending(&self, word: &[char], endings: &WordEndings) -> Checked<usize> {
-        let directives = &self.dictionary.directives;
-        // The positions from which complete compound parts reach the end.
-        let mut parts = Vec::new();
-        for start in (0..word.len()).rev() {
-            self.spend(LOOKUP_WORK)?;
-            let is_possible = endings.might_end_with(self.dictionary, &word[start..])
-                || parts
-                    .iter()
-                    .any(|&end| endings.might_end_with(self.dictionary, &word[start..end]));
-            if !is_possible {
-                return Ok(start + 1);
+    /// Whether another part can end here if one can begin at each of the positions.
+    pub(crate) fn can_end_part(
+        &self,
+        word: &[char],
+        end: usize,
+        starts: &[usize],
+    ) -> Checked<bool> {
+        for &start in starts {
+            if start + self.dictionary.directives.compound_min > end {
+                break;
             }
-            if directives.have_compound_flags()
-                && start + directives.compound_min <= word.len()
-                && self.is_compound_ending(word, start, &parts)?
-            {
-                parts.push(start);
-            }
-        }
-        Ok(0)
-    }
-
-    fn is_compound_ending(&self, word: &[char], start: usize, parts: &[usize]) -> Checked<bool> {
-        if self
-            .find_stem(&word[start..], None, WordContext::CompoundEnd)?
-            .is_some()
-        {
-            return Ok(true);
-        }
-        for &end in parts {
-            if start + self.dictionary.directives.compound_min <= end
-                && self
-                    .find_stem(&word[start..end], None, WordContext::CompoundMiddle)?
-                    .is_some()
-            {
+            let context = if start == 0 {
+                WordContext::CompoundBegin
+            } else {
+                WordContext::CompoundMiddle
+            };
+            if self.find_stem(&word[start..end], None, context)?.is_some() {
                 return Ok(true);
             }
         }
         Ok(false)
     }
 
-    fn find_stem(
+    pub(crate) fn find_stem(
         &self,
         word: &[char],
         original_case: Option<WordCase>,
@@ -540,11 +478,20 @@ impl<'d> Hunspell<'d> {
         original_case: Option<WordCase>,
         context: WordContext,
     ) -> Checked<Option<Root>> {
-        self.spend(LOOKUP_WORK)?;
+        self.spend(Self::LOOKUP_WORK)?;
         // Almost all words are misses when many candidates are checked.
         if self.compound_cache.is_some() && !might_have_root(self.dictionary, word) {
             return Ok(None);
         }
+        self.search_stem(word, original_case, context)
+    }
+
+    pub(crate) fn search_stem(
+        &self,
+        word: &[char],
+        original_case: Option<WordCase>,
+        context: WordContext,
+    ) -> Checked<Option<Root>> {
         let original_case = match context {
             WordContext::CompoundMiddle | WordContext::CompoundEnd => None,
             _ => original_case,
@@ -827,7 +774,7 @@ impl<'d> Hunspell<'d> {
         if parts.len() >= MAX_COMPOUND_RULE_PARTS {
             return Ok(false);
         }
-        self.spend(LOOKUP_WORK)?;
+        self.spend(Self::LOOKUP_WORK)?;
         let compound_min = self.dictionary.directives.compound_min;
         let limit = (word.len() + 1).saturating_sub(compound_min);
         for length in compound_min..limit {

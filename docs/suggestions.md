@@ -775,6 +775,50 @@ comparison lists from the previous steps, 150 synthetic German compounds and
 dictionaries share the same typos. Random tests with small dictionaries
 compare the search with and without these shortcuts.
 
+### Reading the text around an edit only once
+
+Most candidates of a search share almost all of their text. Before trying edits,
+the search now reads the word once from both sides. For each position, it notes
+which entries and affixes can still go on there, so that it only has to look at
+the new letter to reject an insertion or a replacement. It also notes how the
+stem can begin and end around the edit once affixes are removed, and where
+complete compound parts end. For most edits, only a few combinations of these
+beginnings and endings are left to look up. This matters because almost all of
+them fail: for 3,155 German typos, the search checked about 880 word parts per
+query, and 4 of them were real. Edits where an affix can overlap the changed
+letters still go through the complete check.
+
+The filter that rejects unknown words uses four bits per word instead of two,
+in the same amount of memory. The similarity search collects the roots that can
+reach the best scores in a list and sorts it once, and adds the rows of four
+frequent sequences to the scores in one pass. The ranking prepares the letters
+of the typo once for all candidates and first aligns words close to the
+diagonal. It repeats the alignment in full if the result does not rule out a
+cheaper one.
+
+We compared the same 550 queries per locale against `bfe7b5f` in the same way
+as in the previous step.
+
+| Locale | Median (ms) | p95 (ms) | Instructions per query (million) |
+| --- | ---: | ---: | ---: |
+| de_DE | 0.63 → 0.46 | 1.83 → 0.93 | 7.6 → 4.9 |
+| de_AT | 0.66 → 0.46 | 1.93 → 0.96 | 7.6 → 5.0 |
+| en_US | 0.25 → 0.19 | 0.56 → 0.47 | 3.0 → 2.2 |
+
+On the 150 synthetic German compound queries, median latency dropped from
+0.99 to 0.55 ms. For 120 typos each, it dropped from 4.4 to 3.5 ms with the
+Hungarian dictionary and from 5.9 to 3.0 ms with the Arabic one, both without
+ranking. Loading time and live heap did not change.
+
+All 11,660 ordered lists from the previous step matched, and so did the 240
+Hungarian and Arabic ones. Random tests check that no edit to a correct word is
+rejected and that the shared text leads to the same roots as a fresh check.
+
+Two other ideas did not pay off. Counting single letters only for the roots
+that could still make it took more instructions than adding their rows. Rows
+for sequences in at least one sixteenth of the roots saved 1 to 2% of the
+instructions, but were not faster and needed 5 to 9 MB more memory.
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.

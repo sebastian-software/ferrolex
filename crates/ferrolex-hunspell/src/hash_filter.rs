@@ -36,11 +36,12 @@ impl HashFilter {
         self.blocks[block] & bits == bits
     }
 
-    /// The block for a hash and its two bits there.
+    /// The block for a hash and its bits there, up to four of them.
     fn place(&self, hash: WordHash) -> (usize, u64) {
         let mixed = hash.mixed();
-        let block = (mixed >> 12) as usize % self.blocks.len();
-        (block, 1 << (mixed & 63) | 1 << (mixed >> 6 & 63))
+        let block = ((mixed >> 32) * self.blocks.len() as u64) >> 32;
+        let bits = (0..4).fold(0, |bits, i| bits | 1 << (mixed >> (6 * i) & 63));
+        (block as usize, bits)
     }
 }
 
@@ -54,7 +55,7 @@ mod tests {
         let filter = HashFilter::new((0..1000).map(hash).collect::<Vec<_>>().into_iter());
         assert!((0..1000).all(|number| filter.might_contain(hash(number))));
         let others = (1000..11_000).filter(|&number| filter.might_contain(hash(number)));
-        assert!(others.count() < 500);
+        assert!(others.count() < 200);
         assert!(!HashFilter::with_capacity(0).might_contain(hash(0)));
     }
 }

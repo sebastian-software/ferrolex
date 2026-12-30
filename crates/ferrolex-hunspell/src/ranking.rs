@@ -9,7 +9,8 @@ use crate as engine;
 use crate::HunspellDictionary;
 use crate::explanation::Derivations;
 use crate::suggester::SuggesterCache;
-use ferrolex_suggest::{LearnedRanker, error_model};
+use ferrolex_suggest::{LearnedRanker, error_model::Costs};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -60,7 +61,7 @@ struct Indexes<'a> {
     candidates: Mutex<Candidates>,
     model: LearnedRanker,
     pairs: Option<pairs::Pairs>,
-    counts: HashMap<&'a str, u64>,
+    counts: FxHashMap<&'a str, u64>,
     expansion: Option<Expansion<'a>>,
 }
 
@@ -308,8 +309,10 @@ impl Ranking {
                 let forms = background(scope, data.dic.len() >= LARGE, || {
                     affix::Affixes::new(&data.aff, &data.dic).map_err(|e| e.to_string())
                 });
-                let mut counts =
-                    HashMap::with_capacity(data.frequencies.lines().count().min(100_000));
+                let mut counts = FxHashMap::with_capacity_and_hasher(
+                    data.frequencies.lines().count().min(100_000),
+                    FxBuildHasher,
+                );
                 for row in data.frequencies.lines().filter(|s| !s.starts_with('#')) {
                     let (word, n) = row.split_once('\t').ok_or("missing count")?;
                     let count = n.parse()?;
@@ -390,17 +393,25 @@ impl Ranking {
             if expired() {
                 return false;
             }
+            let costs = Costs::new(&data.locale, typo);
+            let mut key = String::new();
             let mut scored: Vec<_> = words
                 .drain(..)
                 .enumerate()
                 .map(|(position, word)| {
-                    let key = word.replace('’', "'").to_lowercase();
-                    let count = indexes.counts.get(key.as_str());
+                    let count = if word.is_ascii() {
+                        key.clear();
+                        key.push_str(&word);
+                        key.make_ascii_lowercase();
+                        indexes.counts.get(key.as_str())
+                    } else {
+                        let key = word.replace('’', "'").to_lowercase();
+                        indexes.counts.get(key.as_str())
+                    };
                     let order = if position < original { position } else { 2 };
-                    let score = error_model::cost(&data.locale, typo, &word)
-                        + common::prior(typo, &word, order, count.is_some())
-                        + 12
-                        - count.copied().unwrap_or(1).ilog2().min(12) as usize;
+                    let score =
+                        costs.of(&word) + common::prior(typo, &word, order, count.is_some()) + 12
+                            - count.copied().unwrap_or(1).ilog2().min(12) as usize;
                     (score, word)
                 })
                 .collect();

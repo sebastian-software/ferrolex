@@ -6,10 +6,13 @@
 use proptest::prelude::*;
 
 use crate::dictionary::Dictionary;
+use crate::edit_filter::{EditFilter, longest_ending};
 use crate::hunspell::Hunspell;
 use crate::loading::{ImportOptions, load};
+use crate::root_filter::{RootsAround, might_have_root};
 use crate::suggester::{Suggester, SuggesterCache};
 use crate::word_beginnings::WordBeginnings;
+use crate::word_storage::common_prefix;
 
 /// Affix rules with few letters and flags, so that they often apply together.
 fn affix_rules() -> impl Strategy<Value = String> {
@@ -106,7 +109,87 @@ proptest! {
             let fast = Hunspell::for_batch(&dictionary, starts);
             prop_assert_eq!(fast.check_word(&word), Ok(expected), "{:?}", word);
             if let Some(endings) = cache.endings.as_ref().filter(|_| expected) {
-                prop_assert_eq!(fast.longest_ending(&word, endings), Ok(0), "{:?}", word);
+                let ending = longest_ending(&fast, &word, endings).map(|(tail, _)| tail);
+                prop_assert_eq!(ending, Ok(0), "{:?}", word);
+            }
+        }
+    }
+
+    // What is known about the text around an edit must not reject a correct word either.
+    #[test]
+    fn edits_to_correct_words_are_possible(
+        directives in WORD_FORMATION,
+        rules in affix_rules(),
+        letters in prop::sample::select(vec![['a', 'b'], ['a', '1']]),
+        entries in prop::collection::vec("[ab]{1,4}/[A-D]{1,4}", 1..5),
+        words in prop::collection::vec("[ab]{1,7}", 4),
+    ) {
+        let with_letters = |text: &String| text.replace('b', &letters[1].to_string());
+        let entries: Vec<_> = entries.iter().map(with_letters).collect();
+        let dictionary = load_dictionary(&(directives + &rules), &entries);
+        let cache = SuggesterCache::prepared(&dictionary, false);
+        let speller = Hunspell::for_batch(&dictionary, cache.compound_starts.as_ref());
+        for word in words {
+            let word = crate::to_chars(&with_letters(&word));
+            let filter = EditFilter::new(&speller, Some(&cache), &word).unwrap();
+            for candidate in all_words(letters) {
+                if !speller.check_word(&candidate).unwrap() {
+                    continue;
+                }
+                let longest = word.len().min(candidate.len());
+                for start in 0..=common_prefix(&word, &candidate) {
+                    let endings = word.iter().rev().zip(candidate.iter().rev());
+                    let same = endings.take_while(|(a, b)| a == b).count();
+                    for rest in 0..=same.min(longest - start) {
+                        let changed = start..candidate.len() - rest;
+                        prop_assert!(word.len() - rest >= filter.tail);
+                        prop_assert_eq!(
+                            filter.might_accept(&candidate, changed.clone()),
+                            Ok(true),
+                            "{:?} in {:?} from {:?}", changed, candidate, word
+                        );
+                    }
+                    if let Some(&next) = candidate.get(start) {
+                        prop_assert_eq!(filter.might_follow(start, next), Ok(true));
+                    }
+                }
+            }
+        }
+    }
+
+    // Reading the text around an edit only once must lead to the same roots.
+    #[test]
+    fn roots_around_edits_are_the_same(
+        rules in affix_rules(),
+        entries in prop::collection::vec("[ab]{1,4}/[A-D]{1,4}", 1..5),
+        word in "[ab]{4,7}",
+        changed in "[abc]{0,2}",
+    ) {
+        let dictionary = load_dictionary(&rules, &entries);
+        let (word, changed) = (crate::to_chars(&word), crate::to_chars(&changed));
+        let (starts, rests) = ([0, 2], [0, 1]);
+        let roots = RootsAround::new(&dictionary, &word, &starts, &rests);
+        let all_starts = starts.iter().enumerate().map(|(index, &start)| (Some(index), start));
+        for (first, start) in all_starts {
+            for (last, rest) in rests.iter().enumerate().map(|(index, &rest)| (Some(index), rest)) {
+                for before in 0..=word.len() - start - rest {
+                    for after in 0..=word.len() - start - rest - before {
+                        let (left, right) = (&word[start..][..before], &word[..word.len() - rest]);
+                        let right = &right[right.len() - after..];
+                        // The text can also begin or end between the changed characters.
+                        for (text, parts, sides) in [
+                            ([left, &changed, right].concat(), (first, last), (before, after)),
+                            ([&changed, right].concat(), (None, last), (0, after)),
+                            ([left, &changed].concat(), (first, None), (before, 0)),
+                        ] {
+                            prop_assert_eq!(
+                                roots.might_have_root(&text, parts, sides),
+                                might_have_root(&dictionary, &text),
+                                "{:?}", text
+                            );
+                        }
+                    }
+                }
             }
         }
     }

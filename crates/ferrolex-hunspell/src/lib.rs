@@ -39,6 +39,7 @@ mod conv_table;
 mod decoding;
 mod dictionary;
 mod directives;
+mod edit_filter;
 mod error;
 mod explanation;
 mod flag_enumerator;
