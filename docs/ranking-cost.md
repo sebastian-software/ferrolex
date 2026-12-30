@@ -79,3 +79,5 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 uv run --no-project --python 3.12.13 \
   --with rapidfuzz==4.0.1 --with scikit-learn==1.7.2 --with numpy==2.6.0 \
   --with psutil==7.2.2 python -B scripts/ranking_cost.py target/catalog-study ../ferrolex-words/frequencies
 ```
+
+[Follow-up measurements with indexed retrieval](form-index.md)

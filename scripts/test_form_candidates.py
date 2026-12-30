@@ -3,6 +3,7 @@ from collections import Counter
 from importlib.util import find_spec
 
 from form_candidates import index_docs, promote, retrieve
+from form_index import FormIndex
 
 
 class FormTests(unittest.TestCase):
@@ -23,7 +24,13 @@ class RetrievalTests(unittest.TestCase):
         docs = index_docs([[["tast", "task"]], [["test", "taste"]]], {"tast"})
         vocab = ["tast", "task", "test", "taste"]
         items, _ = retrieve(
-            "tast", ["test"], "test", {w: [w] for w in vocab}, vocab, Counter(), docs
+            "tast",
+            ["test"],
+            "test",
+            {w: [w] for w in vocab},
+            FormIndex(vocab),
+            Counter(),
+            docs,
         )
         self.assertEqual([w for _, w in items], ["taste"])
 
@@ -34,7 +41,7 @@ class RetrievalTests(unittest.TestCase):
             [],
             "",
             {w: [w] for w in vocab},
-            vocab[::-1],
+            FormIndex(vocab[::-1]),
             Counter(vocab),
             index_docs([], {"form"}),
         )
@@ -49,3 +56,31 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(promote("tast", "test", [(3, "taste")], 0), "test")
         self.assertEqual(promote("tast", "test", [(4, "taste")], 0), "taste")
         self.assertEqual(promote("tast", "test", [(4, "taster")], 0), "test")
+
+
+class IndexTests(unittest.TestCase):
+    def test_duplicates_and_block_boundaries(self):
+        keys = ["xyz"] * 255 + ["abb", "bba", "bbb", "aab"]
+        self.assertEqual(list(FormIndex(keys).candidates("abb", 0)), ["abb", "bba"])
+        self.assertEqual(list(FormIndex(keys).candidates("abb", 1)), keys[255:])
+
+    def test_length_penalty(self):
+        index = FormIndex(["", "a", "ax", "abx", "abxy", "axyz", "abaa"])
+        self.assertEqual(list(index.candidates("ab", 1)), ["a", "ax", "abx"])
+        self.assertEqual(list(index.candidates("", 1)), ["", "a"])
+
+    @unittest.skipUnless(find_spec("rapidfuzz"), "requires RapidFuzz")
+    def test_no_valid_edit_pruned(self):
+        from itertools import product
+
+        from rapidfuzz.distance import Levenshtein
+
+        keys = ["".join(chars) for n in range(6) for chars in product("aß猫", repeat=n)]
+        index = FormIndex(keys)
+        for query in keys:
+            distances = [Levenshtein.distance(query, w) for w in keys]
+            for radius in range(5):
+                allowed = set(index.candidates(query, radius))
+                self.assertTrue(
+                    all(w in allowed for w, d in zip(keys, distances) if d <= radius)
+                )
