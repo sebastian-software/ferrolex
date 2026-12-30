@@ -13,7 +13,8 @@ def source(locale, kind):
         return "github"
     return (
         locale
-        if kind in {"merlin", "learner", "holdout"} and locale in {"de_DE", "it_IT"}
+        if kind in {"merlin", "learner", "holdout", "inflection"}
+        and locale in {"de_DE", "it_IT"}
         else ""
     )
 

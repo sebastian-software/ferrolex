@@ -22,7 +22,7 @@ def english(path):
                 yield row["Misspelling"], row["Correction"]
 
 
-def merlin(path, language):
+def merlin(path, language, category_filter="O_Graph"):
     verify(path, "9113f045f28c07420c09e39ae8e3f4cf02ad27f22c57640e7a421cefb4476b8b")
     with ZipFile(path) as archive:
         for name in archive.namelist():
@@ -40,7 +40,7 @@ def merlin(path, language):
                         span = event.get("start"), event.get("end")
                         tiers[category][span].add(event.text or "")
             for span, labels in tiers["markable_scheme"].items():
-                if "O_Graph" in labels:
+                if category_filter in labels:
                     original, target = tiers["tok"][span], tiers["TH1"][span]
                     if len(original) == len(target) == 1:
                         yield next(iter(original)), next(iter(target))

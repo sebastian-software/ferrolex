@@ -33,7 +33,7 @@ def relative(typo, words, features, old):
     ]
 
 
-def experiment(root, challenger=None, second=False):
+def experiment(root, challenger=None, second=False, inflection=False):
     import numpy as np
 
     extra = []
@@ -61,6 +61,12 @@ def experiment(root, challenger=None, second=False):
                 .read_text()
                 .splitlines()
                 if json.loads(line)[0] == "fresh"
+            )
+        if inflection and locale in ("de_DE", "it_IT"):
+            lines.extend(
+                line
+                for line in (root / "inflection" / locale).read_text().splitlines()
+                if json.loads(line)[0] == "inflection"
             )
         for line in lines:
             kind, n, target, features, old, typo, words = json.loads(line)
@@ -90,6 +96,8 @@ def experiment(root, challenger=None, second=False):
     original, targets, groups, _ = load(root)
     original, targets, groups = map(np.asarray, (original, targets, groups))
     for code in sorted({l[:2] for l in LOCALES}):
+        if inflection and code not in ("de", "it"):
+            continue
         if second and code != "en":
             continue
         mask = (train != "") & (train != code)
@@ -109,6 +117,8 @@ def experiment(root, challenger=None, second=False):
             model.fit(extra[other], y[other])
             candidate = model.decision_function(extra[start:end])
         for locale, kind, n, target, old, typo, words, pos in held:
+            if inflection and kind != "inflection":
+                continue
             if second and kind != "fresh":
                 continue
             print(

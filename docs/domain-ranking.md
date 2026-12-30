@@ -63,3 +63,5 @@ bash scripts/domain_study.sh target/catalog-study ../ferrolex-words/frequencies 
 python3 -B scripts/domain_report.py target/catalog-study ../ferrolex-words/frequencies --mixed >docs/domain-mixed-results.md
 python3 -B -m unittest discover -s scripts
 ```
+
+[Follow-up on unseen German and Italian inflections](inflection-ranking.md)
