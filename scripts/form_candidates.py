@@ -92,9 +92,11 @@ def evaluate(root, tables):
     yield from expand_rows(root, tables, rows, learner_documents, targets)
 
 
-def expand_rows(root, tables, rows, documents, labels_for):
+def expand_rows(root, tables, rows, documents, labels_for, valid=None):
     for locale in ("de_DE", "it_IT"):
         group = [r for r in rows if r[0] == locale]
+        if not group:
+            continue
         docs = index_docs(
             (seq for lang, seq in documents(root) if lang == locale),
             {r[2] for r in group},
@@ -108,7 +110,12 @@ def expand_rows(root, tables, rows, documents, labels_for):
         }
         vocab.update(w.capitalize() for w in list(vocab))
         index = defaultdict(list)
-        for w in sorted(accepted_words(root, locale, sorted(vocab))):
+        accepted = (
+            accepted_words(root, locale, sorted(vocab))
+            if valid is None
+            else valid.intersection(vocab)
+        )
+        for w in sorted(accepted):
             index[fold(w)].append(w)
         keys = list(index)
         labels = labels_for(root, locale)

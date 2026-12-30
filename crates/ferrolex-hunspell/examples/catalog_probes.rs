@@ -5,7 +5,8 @@ use std::{env, fs, path::Path, time::Duration};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let [dictionaries, directory, locale] = args.as_slice() else {
+    let audit = args.last().is_some_and(|s| s == "--audit-external");
+    let [dictionaries, directory, locale] = &args[..args.len() - usize::from(audit)] else {
         return Err("expected dictionary directory, probe directory and locale".into());
     };
     let path = Path::new(dictionaries).join(locale);
@@ -30,6 +31,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let input = fields.next().ok_or("missing input")?;
             let target = fields.next().ok_or("missing correction")?;
             if dict.contains(input) || !target.split_whitespace().all(|w| dict.contains(w)) {
+                if split == "cases" && audit {
+                    let reason = if dict.contains(input) {
+                        "AcceptedInput"
+                    } else {
+                        "RejectedTarget"
+                    };
+                    writeln!(out, "{input}\t{target}\t\t\t{reason}")?;
+                    continue;
+                }
                 if split == "cases" {
                     return Err(format!("invalid regression input {input}").into());
                 }

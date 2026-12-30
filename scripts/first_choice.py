@@ -71,7 +71,13 @@ def experiment(root, challenger=None, second=False, inflection=False, validation
         if validation and locale in ("de_DE", "it_IT"):
             lines.extend(
                 line
-                for line in (root / validation / locale).read_text().splitlines()
+                for line in (
+                    root
+                    / ("reserve-run" if validation == "external" else validation)
+                    / locale
+                )
+                .read_text()
+                .splitlines()
                 if json.loads(line)[0] == validation
             )
         for line in lines:
