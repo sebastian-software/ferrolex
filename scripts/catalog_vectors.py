@@ -82,7 +82,7 @@ def vector(typo, item, original, size):
     ]
 
 
-def prepare(root, prior, tables, locale):
+def prepare(root, prior, tables, locale, core=False):
     groups = {}
     for kind in ("dev", "devtest", "cases"):
         path = root / "bench39" / f"{locale}.{kind}.out"
@@ -92,7 +92,17 @@ def prepare(root, prior, tables, locale):
         sparse_limit = -1
     else:
         sparse_limit = 2
-    for kind in ("office", "rules", "reserve", "merlin"):
+    if core:
+        from core_features import Evidence, initials
+
+        directory = root / "core/input"
+        sources = (directory / f"{locale}.sources").read_text().splitlines()
+        probes = (directory / f"{locale}.cases.out").read_text().splitlines()
+        if len(probes) != len(sources):
+            raise ValueError(f"{locale}: missing reference probes")
+        for source, line in zip(sources, probes):
+            groups.setdefault(source, []).append(line.split("\t"))
+    for kind in () if core else ("office", "rules", "reserve", "merlin"):
         path = prior / f"{locale}.{kind}.out"
         if kind == "merlin":
             path = root / "pilot.candidates"
@@ -105,6 +115,8 @@ def prepare(root, prior, tables, locale):
             if rows:
                 groups[kind] = [[r[1], r[2], "", "", "", *r[3::3]] for r in rows]
     freq, pairs = counts(root, tables, locale[:2])
+    if core:
+        evidence = Evidence(locale[:2], freq)
     inputs = {r[0] for rows in groups.values() for r in rows}
     sparse = {
         r[0] for rows in groups.values() for r in rows if len(r) <= 5 + sparse_limit
@@ -112,7 +124,9 @@ def prepare(root, prior, tables, locale):
     letters = Counter(c for word in freq for c in units(word) if c[0].isalpha())
     alphabet = sorted(letters, key=lambda c: (-letters[c], c))[:32]
     around = (
-        neighbors(freq) if locale in {"ko_KR", "ar", "bn_BD", "hi_IN", "et_EE"} else {}
+        neighbors(freq)
+        if core or locale in {"ko_KR", "ar", "bn_BD", "hi_IN", "et_EE"}
+        else {}
     )
     marks = {}
     for c in letters:
@@ -124,6 +138,8 @@ def prepare(root, prior, tables, locale):
             choices.update(restore(typo, around, marks))
         if typo in sparse:
             choices.update(forms(typo, alphabet))
+        if core:
+            choices.update(list(initials(typo, choices, alphabet, freq)))
         if typo[:1].isupper() or locale.startswith("de"):
             choices.update(w.capitalize() for w in list(choices))
 
@@ -141,6 +157,9 @@ def prepare(root, prior, tables, locale):
                 vector(typo, item, i < len(plain), len(plain))
                 for i, item in enumerate(items)
             ]
+            if core:
+                for vec, item in zip(vectors, items):
+                    vec.extend(evidence(typo, item[0]))
             if locale == "vi_VN":
                 for vec, item in zip(vectors, items):
                     vec[3] = int(vietnamese_key(typo) == vietnamese_key(item[0]))
@@ -158,4 +177,6 @@ def prepare(root, prior, tables, locale):
 
 
 if __name__ == "__main__":
-    prepare(*(Path(a) for a in sys.argv[1:4]), sys.argv[4])
+    prepare(
+        *(Path(a) for a in sys.argv[1:4]), sys.argv[4], core=sys.argv[5:] == ["--core"]
+    )

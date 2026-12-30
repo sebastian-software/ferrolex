@@ -82,3 +82,5 @@ OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 uv run --no-project --with scikit-learn
   python scripts/catalog_transfer.py "$root/vectors" >"$root/results.tsv"
 python3 scripts/catalog_transfer_report.py <"$root/results.tsv" >docs/catalog-transfer-results.md
 ```
+
+The [core language study](core-ranking.md) tests additional features on 14 dictionaries and compares three engines.
