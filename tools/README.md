@@ -17,6 +17,8 @@ workspace with its own lockfile. Its dependencies stay out of product builds.
 | `cargo xtask learn INPUT` | Fit and cross-validate spelling models. Use `--test`, `--version`, `--export`, `--reference` and `--augment` for the held-out comparison. |
 | `cargo xtask augment INPUT` | Generate training-only spelling errors. |
 | `cargo xtask context MERLIN CASES [EXTRA] --locale CODE --pairs TABLE` | Compare context scores without counting the query document. |
+| `cargo xtask report DIR` | Compare plain and bundled results across the catalog, with Hunspell and Lucene on regression pairs. |
+| `cargo xtask coverage-report DIR` | Count exact hits and shortlist coverage in unranked exports. |
 | `cargo xtask wordfreq ROOT` | Read up to 50,000 words per language from the pinned wordfreq archive. |
 | `cargo xtask catalog prepare WORDS OUTPUT [--office DIR] [--rules DIR] [--jobs N]` | Prepare multilingual probes and fit models. Use `--stage inputs` to stop before candidate export. |
 | `cargo xtask catalog fit DIR` | Train models from existing exported candidate lists. |
@@ -34,7 +36,8 @@ workspace with its own lockfile. Its dependencies stay out of product builds.
 | `cargo xtask prepare reserve-run ROOT` | Verify the eight frozen reserve files before creating probe inputs. |
 
 The corpus tools use the existing native Hunspell checker. See the input
-instructions in [suggestions](../docs/suggestions.md). The historical model
-experiments have additional dependencies documented alongside their results.
-
-Run `cargo test --locked --manifest-path tools/Cargo.toml` for tool tests.
+instructions in [suggestions](../docs/suggestions.md). The optional
+`datasets` feature adds `github FILE` and `wiki ROOT` for the
+[reserve workflow](../docs/ranking-workflow.md). Run
+`cargo test --locked --manifest-path tools/Cargo.toml --all-features`
+to include the data import tests.

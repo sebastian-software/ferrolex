@@ -63,12 +63,8 @@ need a new independent test.
 
 ## Reproduce
 
-Build the [reserve](external-reserve.md#reproduce) first and use a fresh
-reserve-run subdirectory. Keep all intermediate data local.
-
-```bash
-bash scripts/reserve_study.sh target/catalog-study ../ferrolex-words/frequencies
-uv run --no-project --with rapidfuzz==4.0.1 --with scikit-learn==1.7.2 python -B -m unittest discover -s scripts
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/reserve-validation.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).
 
 [Runtime and memory measurements](ranking-cost.md)

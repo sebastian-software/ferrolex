@@ -18,6 +18,9 @@ installation, the command line, and the Rust API.
 
 ## The Hunspell engine
 
+- [Rebuild the ranking comparison and test reserve](ranking-workflow.md)
+- [Historical ranking studies](ranking-history.md)
+
 - [Hunspell dictionaries](hunspell-format.md): how the files are read and which
   directives have an effect.
 - [Suggestions](suggestions.md): order, time limit, several sources, and quality.

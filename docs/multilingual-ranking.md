@@ -117,7 +117,7 @@ and 3,244 for plain suggestions. Only the full fit is used below.
 
 ### Reproduce the screen
 
-Use Python 3.10 or later and Bash. Build ferrolex-words with `pnpm build`
+Use Rust and Bash. Build ferrolex-words with `pnpm build`
 in the adjacent checkout first. Use a fresh output directory to avoid
 mixing different runs. Keep the downloaded XML, exported lists and
 experimental weights local. See the frequency file headers for attribution.

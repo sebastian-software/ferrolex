@@ -5,7 +5,7 @@ words=$(cd "${1:?ferrolex-words checkout}" && pwd)
 prior=$(cd "${2:?catalog output}" && pwd)
 root=${3:-target/catalog-study}
 mkdir "$root"
-mkdir "$root"/{bench39,all35,wf39,ud39,score,external}
+mkdir "$root"/{bench39,all35,wf39,ud39}
 source reference/hunspell/common.sh
 source reference/lucene/common.sh
 ln -s "$hunspell_build" "$root/hunspell"
@@ -32,7 +32,7 @@ while read -r code checksum url; do
 done <scripts/catalog_ud.tsv
 curl -fsSL --retry 3 https://files.pythonhosted.org/packages/4c/cd/9581ff0ea2c581012d0caae4bba024f3ff6b46e030a55ddec1ce545e2caf/wordfreq-3.1.1.tar.gz -o "$root/wordfreq-3.1.1.tar.gz"
 cargo xtask wordfreq "$root"
-cargo build --release -p ferrolex-hunspell --example catalog_probes
+cargo build --release -p ferrolex-hunspell --example catalog_probes --example catalog_bundle
 java -Djava.util.concurrent.ForkJoinPool.common.parallelism=4 -Xmx2g -cp "$classpath" \
   org.apache.lucene.analysis.hunspell.CatalogSuggestions "$root/all35" "$root/bench39"
 export root prior words hunspell_check
@@ -43,7 +43,6 @@ for path in "$root"/bench39/*.cases; do basename "$path" .cases; done |
     dict="$root/all35/$locale"
     cut -f1 "$base.cases" | "$hunspell_check" all "$dict.aff" "$dict.dic" >"$base.hunspell"
     target/release/examples/catalog_probes "$root/all35" "$root/bench39" "$locale"
-    python3 scripts/catalog_study.py "$root" "$words/frequencies" "$locale" >"$root/score/$locale"
-    python3 scripts/catalog_external.py "$root" "$prior" "$words/frequencies" "$locale" >"$root/external/$locale"
+    target/release/examples/catalog_bundle "$words/dist" "$root/bench39" "$locale"
   '
-python3 scripts/catalog_report.py "$root"
+cargo xtask report "$root/bench39"

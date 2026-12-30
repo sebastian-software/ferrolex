@@ -55,13 +55,8 @@ runtime costs still need review. This study ships no model or word lists.
 
 ## Reproduce
 
-Run the [baseline](choice-challenger.md#reproduce) first. Use the same
-inputs and an unused target/catalog-study/domain-test path.
-
-```bash
-bash scripts/domain_study.sh target/catalog-study ../ferrolex-words/frequencies >docs/domain-results.md
-python3 -B scripts/domain_report.py target/catalog-study ../ferrolex-words/frequencies --mixed >docs/domain-mixed-results.md
-python3 -B -m unittest discover -s scripts
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/domain-ranking.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).
 
 [Follow-up on unseen German and Italian inflections](inflection-ranking.md)

@@ -6,7 +6,7 @@ use unicode_normalization::UnicodeNormalization;
 type Group = (&'static str, &'static str);
 type Doc = Vec<String>;
 const LANGS: [&str; 2] = ["de_DE", "it_IT"];
-fn tokens(s: &str) -> Doc {
+pub(super) fn tokens(s: &str) -> Doc {
     static TOKEN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]").unwrap());
     TOKEN
@@ -16,7 +16,7 @@ fn tokens(s: &str) -> Doc {
 }
 // Recurse around the earliest longest common block, as in the original
 // SequenceMatcher alignment with autojunk disabled. Only take 1:1 gaps.
-fn changes(a: &[String], b: &[String], out: &mut Pairs) {
+pub(super) fn changes(a: &[String], b: &[String], out: &mut Pairs) {
     if a.is_empty() || b.is_empty() {
         return;
     }
@@ -190,7 +190,7 @@ fn eligible(x: &str, y: &str) -> bool {
             .any(|w| w[0] == w[1] && w[1] == w[2])
         && strsim::damerau_levenshtein(&lower, &y.to_lowercase()) <= 2
 }
-fn exclusions(root: &Path) -> Result<Words> {
+pub(super) fn exclusions(root: &Path) -> Result<Words> {
     let mut seen = Words::new();
     let mut add = |p: PathBuf, start: usize| -> Result {
         for row in rows(p)? {
@@ -468,6 +468,29 @@ mod tests {
         let mut p = Pairs::new();
         changes(&tokens("uno due tre."), &tokens("uno duè tre."), &mut p);
         assert_eq!(p, vec![("due".into(), "duè".into())]);
+    }
+    #[test]
+    fn wiki_edits() {
+        assert_eq!(tokens("caffe\u{300}!"), ["caffè", "!"]);
+        let mut edits = Pairs::new();
+        changes(
+            &tokens("ciao, qui sta."),
+            &tokens("Ciao, lui vive."),
+            &mut edits,
+        );
+        assert!(edits.is_empty());
+        changes(
+            &tokens("Die Blume blüt. Sie ist rot."),
+            &tokens("Die Blume blüht. Sie ist rosa."),
+            &mut edits,
+        );
+        assert_eq!(
+            edits,
+            vec![
+                ("blüt".into(), "blüht".into()),
+                ("rot".into(), "rosa".into())
+            ]
+        );
     }
     #[test]
     fn filtering() {

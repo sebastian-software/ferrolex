@@ -7,6 +7,7 @@ mod corpus;
 mod learn;
 mod random;
 mod release;
+mod report;
 mod samples;
 mod wordfreq;
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -20,6 +21,12 @@ fn main() -> Result {
     let args: Vec<_> = env::args().skip(1).collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
+        ["coverage-report", dir] => report::coverage(dir),
+        ["report", dir] => report::report(dir),
+        #[cfg(feature = "datasets")]
+        ["github", path] => corpus::datasets::github(path),
+        #[cfg(feature = "datasets")]
+        ["wiki", root] => corpus::datasets::wiki(root),
         ["wordfreq", root] => wordfreq::extract(root),
         ["reserve", root, words] => corpus::reserve::run(root, words, false),
         ["reserve-context", root, tables] => corpus::reserve::run(root, tables, true),

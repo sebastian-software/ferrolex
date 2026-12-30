@@ -50,20 +50,9 @@ Overlap with dictionary vocabularies and unlabeled frequency data is expected.
 
 ## Reproduce
 
-Complete [the WikiEdits study](wiki-validation.md#reproduce) first.
-Use ferrolex-words at 1766f627ff807edd2d97b89849353d5434cae0b9.
-The manifest pins all ten inputs and the expected file records each
-output name, pair count, distinct target count and SHA-256 digest.
-
-```bash
-set -euo pipefail
-root=target/catalog-study
-while IFS=$'\t' read -r digest file url; do
-  curl -fsSL "$url" -o "$root/$file"
-done <scripts/reserve_sources.tsv
-cargo xtask reserve "$root" ../ferrolex-words >"$root/reserve.txt"
-cmp scripts/reserve_expected.txt "$root/reserve.txt"
-cargo test --locked --manifest-path tools/Cargo.toml
-```
+Use the [current ranking workflow](ranking-workflow.md) to prepare the
+catalog, learner samples and earlier exclusions. The reserve script
+checks all ten snapshot digests, rebuilds the eight groups and verifies
+their counts and hashes before exporting the final probes.
 
 [First paired evaluation of the reserve](reserve-validation.md)

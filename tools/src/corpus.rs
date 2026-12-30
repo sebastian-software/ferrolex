@@ -1,4 +1,6 @@
 //! Prepare fixed spelling probes without distributing the original documents.
+#[cfg(feature = "datasets")]
+pub mod datasets;
 pub mod reserve;
 use super::{Command, Result, Value, fs};
 use sha2::{Digest, Sha256};

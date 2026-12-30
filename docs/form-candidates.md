@@ -47,13 +47,9 @@ and review of redistribution rights for derived data.
 
 ## Reproduce
 
-Run the [inflection study](inflection-ranking.md#reproduce) first with
-the same frozen inputs. The earlier ranking is evaluated unchanged.
-
-```bash
-uv run --no-project --with rapidfuzz==4.0.1 python -B scripts/form_candidates.py target/catalog-study ../ferrolex-words/frequencies
-uv run --no-project --with rapidfuzz==4.0.1 python -B -m unittest discover -s scripts
-```
+The [original instructions](https://github.com/sebastian-software/ferrolex/blob/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b/docs/form-candidates.md#reproduce)
+use the [archived research code](ranking-history.md). For current dictionary
+measurements, use the [Rust workflow](ranking-workflow.md).
 
 ## Paired counts
 
