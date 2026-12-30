@@ -181,10 +181,9 @@ impl<'d> Hunspell<'d> {
         }
     }
 
-    pub(crate) fn take_findings(&mut self) -> Vec<Finding> {
-        self.findings
-            .as_mut()
-            .map_or_default(|findings| std::mem::take(findings.get_mut()))
+    /// How it has found the words since the list was last cleared.
+    pub(crate) fn findings_mut(&mut self) -> &mut Vec<Finding> {
+        self.findings.get_or_insert_default().get_mut()
     }
 
     fn record(&self, finding: impl FnOnce() -> Finding) {
@@ -236,6 +235,29 @@ impl<'d> Hunspell<'d> {
             return self.spell_with_trailing_dots(word);
         }
         self.spell_clean(word)
+    }
+
+    /// Whether the word is correct because it is a dictionary entry without a flag that
+    /// restricts it. This is faster than [`Self::spell`], but there can be other reasons
+    /// why the word is correct.
+    pub(crate) fn is_plain_entry(&self, word: &[char]) -> bool {
+        let dictionary = self.dictionary;
+        let directives = &dictionary.directives;
+        let restrictions = [
+            Some(HIDDEN_FLAG),
+            directives.need_affix,
+            directives.only_in_compound,
+            directives.forbidden_word,
+        ];
+        !dictionary.needs_input_cleaning(word)
+            && !word.ends_with(&['.'])
+            && dictionary
+                .lookup_word(word)
+                .and_then(|forms| forms.iter().next())
+                .is_some_and(|form| {
+                    let is_restricted = |flag| dictionary.has_flag(form.flag_set, flag);
+                    !restrictions.into_iter().any(is_restricted)
+                })
     }
 
     fn spell_clean(&self, word: &[char]) -> Checked<bool> {
@@ -956,13 +978,14 @@ fn is_same_root(a: &Root, b: &Root) -> bool {
 
 /// The first occurrence of `text` in `word` from `start` on.
 pub(crate) fn find(word: &[char], text: &[char], start: usize) -> Option<usize> {
-    if text.is_empty() {
-        return Some(start.min(word.len()));
-    }
-    word.get(start..)?
-        .windows(text.len())
-        .position(|window| window == text)
-        .map(|position| start + position)
+    let rest = word.get(start..);
+    let position = match text {
+        [] => return Some(start.min(word.len())),
+        // Most word breaks are a single character.
+        [c] => rest?.iter().position(|other| other == c),
+        _ => rest?.windows(text.len()).position(|window| window == text),
+    };
+    position.map(|position| start + position)
 }
 
 /// Whether the word consists of nothing but digits with single separators between them.

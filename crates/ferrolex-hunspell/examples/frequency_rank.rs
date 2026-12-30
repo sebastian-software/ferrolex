@@ -3,9 +3,14 @@
 
 #[path = "../src/ranking/affix.rs"]
 mod affix;
+#[path = "../src/ranking/beginnings.rs"]
+mod beginnings;
 #[path = "../src/ranking/common.rs"]
 mod common;
-use common::{distance, expand, prior};
+#[path = "../src/ranking/expansion.rs"]
+mod expansion;
+use common::{Matcher, distance, prior};
+use expansion::Expansion;
 use ferrolex_hunspell as engine;
 #[path = "../src/ranking/multi.rs"]
 mod multi;
@@ -14,7 +19,8 @@ mod search;
 
 use ferrolex_core::Completeness;
 use ferrolex_hunspell::{
-    AcceptedPiece, Explanation, HunspellDictionary, ImportOptions, import_with_options,
+    AcceptedPiece, AppliedAffix, Explanation, HunspellDictionary, ImportOptions,
+    import_with_options,
 };
 use ferrolex_suggest::error_model;
 use std::collections::HashMap;
@@ -34,24 +40,69 @@ fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&[char]) -> bool
     |word| dictionary.contains(&word.iter().collect::<String>())
 }
 
-fn part_finder(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> Vec<common::Part> {
-    |word| {
-        let Explanation::Accepted(pieces) = dictionary.explain(word) else {
-            return Vec::new();
+fn entry_checker(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> bool {
+    |word| dictionary.contains(word)
+}
+
+struct Root {
+    word: Vec<char>,
+    affixes: Vec<AppliedAffix>,
+}
+
+struct Part {
+    root: Root,
+}
+
+struct Derivations<'a> {
+    dictionary: &'a HunspellDictionary,
+    parts: Vec<Part>,
+}
+
+fn derivations(dictionary: &HunspellDictionary) -> Derivations<'_> {
+    Derivations {
+        dictionary,
+        parts: Vec::new(),
+    }
+}
+
+impl Derivations<'_> {
+    fn parts(&mut self, word: &str) -> &[Part] {
+        let pieces = match self.dictionary.explain(word) {
+            Explanation::Accepted(pieces) => pieces,
+            _ => Vec::new(),
         };
         let parts = match <[AcceptedPiece; 1]>::try_from(pieces) {
             Ok([AcceptedPiece::Word(part)]) => vec![part],
             Ok([AcceptedPiece::Compound(parts)]) => parts,
             _ => Vec::new(),
         };
-        parts
-            .into_iter()
-            .map(|part| common::Part {
-                stem: part.stem,
-                has_affixes: !part.affixes.is_empty(),
-            })
-            .collect()
+        let roots = parts.into_iter().map(|part| Root {
+            word: part.stem.chars().collect(),
+            affixes: part.affixes,
+        });
+        self.parts = roots.map(|root| Part { root }).collect();
+        &self.parts
     }
+}
+
+/// Indexes the roots, and for the wider search also their forms and the corpus words.
+fn load_index<'a>(
+    aff: &'a str,
+    dic: &'a str,
+    counts: &'a Counts,
+    is_wide: bool,
+) -> Result<Expansion<'a>> {
+    let roots = search::Index::new(aff, dic)?;
+    let (forms, multiple) = if is_wide {
+        let corpus = counts.keys().map(String::as_str);
+        let forms = affix::Affixes::new(aff, dic)?;
+        (forms, multi::Multi::new(&roots.0, corpus))
+    } else {
+        let forms = affix::Affixes::new("", "")?;
+        let no_roots = search::Index::default();
+        (forms, multi::Multi::new(&no_roots, std::iter::empty()))
+    };
+    Expansion::new(roots, forms, multiple)
 }
 
 fn load(path: &Path, language: &str) -> Result<Counts> {
@@ -279,36 +330,30 @@ impl Data<'_> {
             dictionary,
             counts,
         } = self;
+        let is_wide = matches!(mode, "expanded" | "geometry");
         let index = match mode {
             "default" => None,
             "roots" | "forms" | "ranked" | "expanded" | "geometry" => {
-                Some(search::Index::new(aff, dic)?)
+                Some(load_index(aff, dic, counts, is_wide)?)
             }
             _ => return Err("unknown benchmark mode".into()),
-        };
-        let extra = if matches!(mode, "expanded" | "geometry") {
-            Some((
-                affix::Affixes::new(aff, dic)?,
-                multi::Multi::new(
-                    index.as_ref().ok_or("missing index")?,
-                    counts.keys().map(String::as_str),
-                ),
-            ))
-        } else {
-            None
         };
         let setup = started.elapsed();
         let run = |typo: &str| {
             let mut words = dictionary.suggest_within(typo, None).words;
             if let Some(index) = &index {
                 let original_len = words.len();
-                expand(index, dictionary, typo, &mut words);
+                let input: Vec<_> = typo.chars().collect();
+                let (roots, forms) = index.near(&Matcher::new(&input));
+                Expansion::add_roots(dictionary, roots, &mut words);
+                let roots = original_len..words.len();
                 if mode != "roots" {
-                    index.add_forms(dictionary, locale, typo, &mut words);
+                    index.roots.add_forms(dictionary, locale, typo, &mut words);
                 }
-                if let Some((affixes, multi)) = &extra {
-                    multi.add(index, dictionary, typo, &mut words);
-                    affixes.add(dictionary, typo, &mut words);
+                if is_wide {
+                    let multiple = &index.multiple;
+                    multiple.add(&index.roots, dictionary, typo, &mut words);
+                    index.add_forms(dictionary, forms, roots, &mut words);
                 }
                 let scoring = if mode == "geometry" {
                     Scoring::Geometry(locale)
@@ -474,17 +519,8 @@ fn evaluate_locales(
             continue;
         }
         let index = supports_index
-            .then(|| search::Index::new(&aff, &dic))
+            .then(|| load_index(&aff, &dic, &counts, true))
             .transpose()?;
-        let models = if let Some(index) = &index {
-            Some((
-                index,
-                affix::Affixes::new(&aff, &dic)?,
-                multi::Multi::new(index, counts.keys().map(String::as_str)),
-            ))
-        } else {
-            None
-        };
         let mut breakdown = env::var_os("FERROLEX_ERROR_BREAKDOWN")
             .filter(|_| supports_index)
             .map(|_| Breakdown::default());
@@ -508,21 +544,25 @@ fn evaluate_locales(
             let baseline = evaluate(&list, Scoring::Frequency);
             totals[0].record(place(&list), baseline);
             totals[1].record(baseline, baseline);
-            let Some((index, affixes, multi)) = &models else {
+            let Some(index) = &index else {
                 continue;
             };
             totals[2].record(evaluate(&list, Scoring::Model(locale)), baseline);
-            expand(index, &dictionary, typo, &mut list);
+            let input: Vec<_> = typo.chars().collect();
+            let (roots, forms) = index.near(&Matcher::new(&input));
+            Expansion::add_roots(&dictionary, roots, &mut list);
+            let roots = original_len..list.len();
             totals[3].record(evaluate(&list, Scoring::Frequency), baseline);
             totals[4].record(evaluate(&list, Scoring::Model(locale)), baseline);
-            index.add_forms(&dictionary, locale, typo, &mut list);
+            index.roots.add_forms(&dictionary, locale, typo, &mut list);
             totals[5].record(evaluate(&list, Scoring::Model(locale)), baseline);
             let ranked = evaluate(&list, Scoring::Ranked(locale));
             totals[6].record(ranked, baseline);
             let mut inflected = list.clone();
-            affixes.add(&dictionary, typo, &mut inflected);
+            index.add_forms(&dictionary, forms, roots, &mut inflected);
             totals[7].record(evaluate(&inflected, Scoring::Ranked(locale)), baseline);
-            multi.add(index, &dictionary, typo, &mut list);
+            let multiple = &index.multiple;
+            multiple.add(&index.roots, &dictionary, typo, &mut list);
             totals[8].record(evaluate(&list, Scoring::Ranked(locale)), baseline);
             merge_forms(&mut list, inflected);
             totals[9].record(evaluate(&list, Scoring::Ranked(locale)), baseline);

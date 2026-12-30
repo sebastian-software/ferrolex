@@ -83,9 +83,9 @@ pub(crate) fn explain(dictionary: &Dictionary, word: &[char]) -> Explanation {
     let mut speller = Hunspell::new(dictionary).recording();
     // There is no time limit, so the check cannot be stopped.
     if speller.spell(word) == Ok(true) {
-        let findings = speller.take_findings();
         return Explanation::Accepted(
-            findings
+            speller
+                .findings_mut()
                 .iter()
                 .map(|finding| piece_of(dictionary, finding))
                 .collect(),
@@ -95,23 +95,32 @@ pub(crate) fn explain(dictionary: &Dictionary, word: &[char]) -> Explanation {
 }
 
 /// Finds the dictionary entries behind related words, without describing the affixes.
-pub(crate) struct Derivations<'d>(Hunspell<'d>);
+pub(crate) struct Derivations<'d> {
+    speller: Hunspell<'d>,
+    word: Vec<char>,
+}
 
 impl<'d> Derivations<'d> {
     pub(crate) fn new(
         dictionary: &'d Dictionary,
         compound_starts: Option<&'d CompoundStarts>,
     ) -> Self {
-        Self(Hunspell::for_batch(dictionary, compound_starts).recording())
+        Self {
+            speller: Hunspell::for_batch(dictionary, compound_starts).recording(),
+            word: Vec::new(),
+        }
     }
 
     /// The parts of a correct word. There are several if it is a compound, and none if
     /// the word was split, for example at a hyphen.
-    pub(crate) fn parts(&mut self, word: &[char]) -> Vec<FoundPart> {
-        let is_correct = self.0.spell(word) == Ok(true);
-        match <[Finding; 1]>::try_from(self.0.take_findings()) {
-            Ok([Finding::Word(parts)]) if is_correct => parts,
-            _ => Vec::new(),
+    pub(crate) fn parts(&mut self, word: &str) -> &[FoundPart] {
+        self.word.clear();
+        self.word.extend(word.chars());
+        self.speller.findings_mut().clear();
+        let is_correct = self.speller.spell(&self.word) == Ok(true);
+        match &self.speller.findings_mut()[..] {
+            [Finding::Word(parts)] if is_correct => parts,
+            _ => &[],
         }
     }
 }

@@ -115,6 +115,30 @@ proptest! {
         }
     }
 
+    // Entries can be restricted, and their spelling can change before they are looked up.
+    #[test]
+    fn plain_entries_are_correct(
+        directives in "(NEEDAFFIX A\n)?(ONLYINCOMPOUND B\n)?(FORBIDDENWORD C\n)?(KEEPCASE D\n)?\
+            (IGNORE b\n|ICONV 2\nICONV a b\nICONV b 1\n|CHECKSHARPS\n)?",
+        entries in prop::collection::vec("[abABß.1-]{1,3}(/[A-E]{1,2})?", 1..8),
+    ) {
+        let dictionary = load_dictionary(&format!("SET UTF-8\n{directives}"), &entries);
+        let hunspell = Hunspell::new(&dictionary);
+        for entry in &entries {
+            let entry = crate::to_chars(entry.split('/').next().unwrap_or(entry));
+            for word in [
+                dictionary.to_lower_case(&entry),
+                dictionary.to_title_case(&entry),
+                [&entry[..], &['.']].concat(),
+                entry,
+            ] {
+                if hunspell.is_plain_entry(&word) {
+                    prop_assert_eq!(hunspell.spell(&word), Ok(true), "{:?}", word);
+                }
+            }
+        }
+    }
+
     // What is known about the text around an edit must not reject a correct word either.
     #[test]
     fn edits_to_correct_words_are_possible(
