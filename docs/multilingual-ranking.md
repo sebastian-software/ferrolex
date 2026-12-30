@@ -203,3 +203,5 @@ cmp "$run/calibrated/order" "$run/rust-order"
 The grid prints `(8, 1, 4)`. The second command uses the frozen setting
 regardless of the grid output. Check for 14,842 replay rows. Only models
 marked `pass` are candidates for the new standalone downloads.
+
+See the [35-language study](catalog-study.md) for the next round of candidate retrieval and ranking experiments.
