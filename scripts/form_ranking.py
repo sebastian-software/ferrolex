@@ -110,7 +110,7 @@ def predict(rows):
         yield from score_rows(train, held)
 
 
-def score_rows(train, test):
+def fit_ranker(train):
     from sklearn.ensemble import HistGradientBoostingClassifier
 
     model = HistGradientBoostingClassifier(
@@ -121,6 +121,11 @@ def score_rows(train, test):
         random_state=0,
     )
     model.fit(*zip(*train))
+    return model
+
+
+def score_rows(train, test):
+    model = fit_ranker(train)
     held = [r[:-1] for r in test]
     scores = iter(model.decision_function([v for *_, vs in held for v in vs]))
     for locale, kind, goal, prior, split, words, features in held:

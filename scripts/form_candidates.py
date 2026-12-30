@@ -92,6 +92,23 @@ def evaluate(root, tables):
     yield from expand_rows(root, tables, rows, learner_documents, targets)
 
 
+def search_index(root, locale, freq, docs, valid):
+    vocab = {
+        w for pool in (freq, docs[0]) for w in pool if w.isalpha() and 2 <= len(w) <= 24
+    }
+    vocab.update(w.capitalize() for w in list(vocab))
+    index = defaultdict(list)
+    accepted = (
+        accepted_words(root, locale, sorted(vocab))
+        if valid is None
+        else valid.intersection(vocab)
+    )
+    for w in sorted(accepted):
+        index[fold(w)].append(w)
+    keys = list(index)
+    return index, keys
+
+
 def expand_rows(root, tables, rows, documents, labels_for, valid=None):
     for locale in ("de_DE", "it_IT"):
         group = [r for r in rows if r[0] == locale]
@@ -102,22 +119,7 @@ def expand_rows(root, tables, rows, documents, labels_for, valid=None):
             {r[2] for r in group},
         )
         freq, _ = counts(root, tables, locale[:2])
-        vocab = {
-            w
-            for pool in (freq, docs[0])
-            for w in pool
-            if w.isalpha() and 2 <= len(w) <= 24
-        }
-        vocab.update(w.capitalize() for w in list(vocab))
-        index = defaultdict(list)
-        accepted = (
-            accepted_words(root, locale, sorted(vocab))
-            if valid is None
-            else valid.intersection(vocab)
-        )
-        for w in sorted(accepted):
-            index[fold(w)].append(w)
-        keys = list(index)
+        index, keys = search_index(root, locale, freq, docs, valid)
         labels = labels_for(root, locale)
         for _, kind, typo, words, target, _, _, current, *_ in group:
             winner = words[current] if current >= 0 else ""
