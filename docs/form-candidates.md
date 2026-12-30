@@ -67,3 +67,5 @@ recovered targets. Prior and current count first hits.
 | de_DE | learner | 500 | 437 | 30 | 348 | 354 | 6 | 0 | 8 |
 | it_IT | inflection | 121 | 81 | 25 | 44 | 46 | 2 | 0 | 6 |
 | it_IT | merlin | 979 | 907 | 51 | 769 | 773 | 4 | 0 | 10 |
+
+[Follow-up ranking both pools together](form-ranking.md)
