@@ -23,7 +23,7 @@ def collect(tokens, wanted, found):
             )
 
 
-def prepare(root):
+def prepare(root, fresh=False):
     import pyarrow.parquet as pq
 
     sources = defaultdict(set)
@@ -38,6 +38,11 @@ def prepare(root):
         (root / "first-holdout/core/input/de_DE.cases").read_text().splitlines()
     ):
         sources["de_DE"].add(line.split("\t")[0])
+    if fresh:
+        for line in (
+            (root / "choice-test/core/input/en_US.cases").read_text().splitlines()
+        ):
+            sources["github"].add(line.split("\t")[0])
     found = defaultdict(lambda: defaultdict(set))
     for line in (
         pq.read_table(root / "core/github.parquet", columns=["text"])
@@ -67,4 +72,4 @@ def prepare(root):
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]))
+    prepare(Path(sys.argv[1]), fresh=sys.argv[2:] == ["--fresh"])

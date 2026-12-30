@@ -33,9 +33,11 @@ def relative(typo, words, features, old):
     ]
 
 
-def experiment(root):
+def experiment(root, challenger=None):
     import numpy as np
 
+    extra = []
+    extra_train = []
     rows = []
     vectors = []
     labels = []
@@ -50,10 +52,25 @@ def experiment(root):
                 .splitlines()
                 if json.loads(line)[0] == "holdout"
             )
+        if challenger and locale == "en_US":
+            lines.extend(
+                line
+                for line in (root / "choice-test/vectors").read_text().splitlines()
+                if json.loads(line)[0] == "fresh"
+            )
         for line in lines:
             kind, n, target, features, old, typo, words = json.loads(line)
             start = len(vectors)
-            vectors.extend(relative(typo, words, features, old))
+            base_features = relative(typo, words, features, old)
+            vectors.extend(base_features)
+            if challenger:
+                extra.extend(challenger(typo, words, base_features))
+                eligible = (
+                    kind in TRAIN | {"learner", "merlin", "github"}
+                    and len(words) > 1
+                    and target >= 0
+                )
+                extra_train.extend([locale[:2] if eligible else ""] * len(words))
             for i in range(len(words)):
                 labels.append(i == target)
                 training.append(
@@ -64,6 +81,8 @@ def experiment(root):
             if kind != "dev":
                 rows.append((locale, kind, n, target, old, typo, words, start))
     x, y, train = map(np.asarray, (vectors, labels, training))
+    if challenger:
+        extra, extra_train = map(np.asarray, (extra, extra_train))
     original, targets, groups, _ = load(root)
     original, targets, groups = map(np.asarray, (original, targets, groups))
     for code in sorted({l[:2] for l in LOCALES}):
@@ -78,6 +97,11 @@ def experiment(root):
         known = (groups != "") & (groups != code)
         baseline.fit(original[known], targets[known])
         raw = baseline.decision_function(x[start:end, : original.shape[1]])
+        if challenger:
+            other = (extra_train != "") & (extra_train != code)
+            model = classifier()
+            model.fit(extra[other], y[other])
+            candidate = model.decision_function(extra[start:end])
         for locale, kind, n, target, old, typo, words, pos in held:
             print(
                 json.dumps(
@@ -91,6 +115,11 @@ def experiment(root):
                         words,
                         raw[pos - start : pos - start + len(words)].tolist(),
                         pred[pos - start : pos - start + len(words)].tolist(),
+                        *(
+                            [candidate[pos - start : pos - start + len(words)].tolist()]
+                            if challenger
+                            else []
+                        ),
                     ]
                 )
             )

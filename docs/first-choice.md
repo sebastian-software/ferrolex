@@ -59,3 +59,5 @@ cp target/merlin.zip target/catalog-study/
 bash scripts/first_study.sh target/catalog-study ../ferrolex-words/frequencies >docs/first-choice-results.md
 python3 -B -m unittest discover -s scripts
 ```
+
+The [follow-up evaluation](choice-challenger.md) tests when to replace the first suggestion.
