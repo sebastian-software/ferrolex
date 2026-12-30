@@ -3,7 +3,6 @@
 import sys
 from collections import Counter, defaultdict
 from math import log2
-from os.path import commonprefix
 from pathlib import Path
 
 from catalog_report import table
@@ -11,6 +10,7 @@ from catalog_study import accepted_words, counts
 from catalog_vectors import fold
 from domain_counts import terms
 from first_context import collect, learner_documents
+from form_index import FormIndex
 from inflection_report import decisions, weighted
 
 
@@ -40,35 +40,59 @@ def retrieve(typo, words, winner, index, vocab, freq, docs):
     skip = excluded.get(typo.lower(), ())
 
     def count(k):
-        return totals[k] - sum(d[k] for d in skip)
+        value = totals[k]
+        for doc in skip:
+            value -= doc[k]
+        return value
 
-    def score(w):
-        low = w.lower()
-        stem = fold(w)
-        d = Levenshtein.distance(key, stem)
-        shared = len(commonprefix((key, stem)))
+    title = typo.istitle()
+
+    def score(w, low, d, shared):
         evidence = weighted(
-            (count(low), count(left + " " + low), count(low + " " + right)), 0.6, 1
+            (
+                count(low),
+                count(left + " " + low) if left else 0,
+                count(low + " " + right) if right else 0,
+            ),
+            0.6,
+            1,
         )
         return (
             evidence
             + 0.2 * log2(1 + freq[low])
-            + min(shared, 4) * 0.5
+            + shared * 0.5
             - 2 * d
-            - int(w.istitle() != typo.istitle())
+            - int(w.istitle() != title)
         )
+
+    def prefix(stem):
+        for i, (a, b) in enumerate(zip(key, stem)):
+            if i == 4 or a != b:
+                return i
+        return min(4, len(key), len(stem))
 
     limit = min(4, max(2, len(key) // 2))
     skip_words = set(words) | {typo}
     candidates = []
-    for stem, _, _ in process.extract_iter(
-        key, vocab, scorer=Levenshtein.distance, score_cutoff=limit
+    for stem, distance, _ in process.extract_iter(
+        key,
+        list(vocab.candidates(key, limit)),
+        scorer=Levenshtein.distance,
+        score_cutoff=limit,
     ):
+        shared = prefix(stem)
         for w in index[stem]:
-            if w not in skip_words and (freq[w.lower()] or count(w.lower())):
-                candidates.append((score(w), w))
+            low = w.lower()
+            if w not in skip_words and (freq[low] or count(low)):
+                candidates.append((score(w, low, distance, shared), w))
     candidates.sort(key=lambda t: (-t[0], t[1]))
-    return candidates[:12], score(winner) if winner else float("-inf")
+    base = float("-inf")
+    if winner:
+        stem = fold(winner)
+        base = score(
+            winner, winner.lower(), Levenshtein.distance(key, stem), prefix(stem)
+        )
+    return candidates[:12], base
 
 
 def targets(root, locale):
@@ -105,7 +129,7 @@ def search_index(root, locale, freq, docs, valid):
     )
     for w in sorted(accepted):
         index[fold(w)].append(w)
-    keys = list(index)
+    keys = FormIndex(index)
     return index, keys
 
 
