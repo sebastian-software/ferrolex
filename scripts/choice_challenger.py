@@ -42,4 +42,6 @@ def enriched(typo, words, base_features):
 
 
 if __name__ == "__main__":
-    experiment(Path(sys.argv[1]), challenger=enriched)
+    experiment(
+        Path(sys.argv[1]), challenger=enriched, second=sys.argv[2:] == ["--second"]
+    )

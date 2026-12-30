@@ -79,12 +79,14 @@ def measure(root, tables):
     return stats
 
 
-def report(stats):
-    print("# First-place decisions\n")
+def report(stats, domain=False):
+    methods = "domain-ranking" if domain else "choice-challenger"
+    print("# Source-text results\n" if domain else "# First-place decisions\n")
     print(
-        "See [methods and limits](choice-challenger.md). Changed includes switches between two incorrect suggestions."
+        f"See [methods and limits]({methods}.md). Changed includes switches between two incorrect suggestions."
     )
     for kind in (
+        *(["final", "pilot"] if domain else []),
         "fresh",
         "external",
         "holdout",

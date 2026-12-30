@@ -10,8 +10,8 @@ from core_inputs import rows
 from learn_errors import edits
 
 
-def prepare(root):
-    folder = root / "choice-test"
+def prepare(root, second=False):
+    folder = root / ("domain-test" if second else "choice-test")
     inputs = folder / "core/input"
     inputs.mkdir(parents=True)
     for name in ("all35", "bench39", "ud39", "wf39", "hunspell"):
@@ -30,6 +30,9 @@ def prepare(root):
     for lang, x, y in rows(root / "observed.tsv"):
         if lang == "en_US":
             excluded.update([x.casefold(), y.casefold()])
+    if second:
+        for x, y in rows(root / "choice-test/core/input/en_US.cases"):
+            excluded.update([x.casefold(), y.casefold()])
     pairs = defaultdict(set)
     for code, x, y in rows(root / "core/github.tsv"):
         if code == "en":
@@ -46,12 +49,25 @@ def prepare(root):
     valid = accepted_words(
         root, "en_US", sorted({w for pair in eligible for w in pair})
     )
-    selected = sorted(
+    ordered = sorted(
         ((x, y) for x, y in eligible if x not in valid and y in valid),
         key=lambda p: sha256("\t".join(p).encode()).digest(),
-    )[:2000]
+    )
+    selected = ordered[:2000]
+    if second:
+        seen = {w.casefold() for pair in selected for w in pair}
+        final = [
+            (x, y)
+            for x, y in ordered[2000:]
+            if x.casefold() not in seen and y.casefold() not in seen
+        ]
+        if not final:
+            raise ValueError("Incomplete final sample")
+        (folder / "final.txt").write_text("".join(x + "\n" for x, y in final))
     if len(selected) != 2000:
         raise ValueError("Incomplete reserve")
+    if second:
+        selected.extend(final)
     (inputs / "en_US.cases").write_text("".join(f"{x}\t{y}\n" for x, y in selected))
     (inputs / "en_US.sources").write_text("fresh\n" * len(selected))
     for k in ("dev", "devtest"):
@@ -59,4 +75,4 @@ def prepare(root):
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]))
+    prepare(Path(sys.argv[1]), second=sys.argv[2:] == ["--second"])
