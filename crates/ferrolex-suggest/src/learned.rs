@@ -1,5 +1,6 @@
 use crate::error_model::Costs;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 
 const V2_LIMIT: usize = 24;
 
@@ -30,7 +31,7 @@ pub struct LearnedRanker {
     tatoeba_context: bool,
     weights: [f64; 10],
     context: Option<[f64; 3]>,
-    edits: HashMap<Edit, f64>,
+    edits: FxHashMap<Edit, f64>,
 }
 
 fn weight(s: &str) -> Option<f64> {
@@ -66,7 +67,7 @@ impl LearnedRanker {
         if fields.next().is_some() {
             return None;
         }
-        let mut edits = HashMap::new();
+        let mut edits = FxHashMap::default();
         for row in lines {
             let (source, rest) = row.split_once('\t')?;
             let (typed, value) = rest.split_once('\t')?;
@@ -171,9 +172,14 @@ impl LearnedRanker {
         let next = next.map(normalize);
         let costs = Costs::new(&self.locale, typo);
         let mut scores = [0.; V2_LIMIT];
+        let (mut candidate, mut distances) = (Vec::new(), Vec::new());
         for (i, word) in head.iter().enumerate() {
             let lower = word.to_lowercase();
-            let key = lower.replace('’', "'");
+            let key = if lower.contains('’') {
+                Cow::Owned(lower.replace('’', "'"))
+            } else {
+                Cow::Borrowed(&lower[..])
+            };
             let count = frequency(&key).max(1);
             let cost = costs.of(word);
             let w = &self.weights;
@@ -194,9 +200,10 @@ impl LearnedRanker {
             if let Some(right) = &next {
                 scores[i] += self.pair_score(pair_count(&key, right), count);
             }
-            let candidate: Vec<_> = lower.chars().collect();
+            candidate.clear();
+            candidate.extend(lower.chars());
             let mut vowels = 0_u32;
-            align(&candidate, &input, |edit| {
+            align(&candidate, &input, &mut distances, |edit| {
                 if self.context.is_some()
                     && let Edit::Replace(x, y) = edit
                     && "aeiouyäöü".contains(x)
@@ -250,13 +257,14 @@ impl LearnedRanker {
 }
 
 // Trace the same minimum-edit path as the trainer, including tie order.
-fn align(a: &[char], b: &[char], mut emit: impl FnMut(Edit)) {
+fn align(a: &[char], b: &[char], distance: &mut Vec<usize>, mut emit: impl FnMut(Edit)) {
     // The path starts with all letters that match at the end.
     let pairs = a.iter().rev().zip(b.iter().rev());
     let matching = pairs.take_while(|(x, y)| x == y).count();
     let (a, b) = (&a[..a.len() - matching], &b[..b.len() - matching]);
     let width = b.len() + 1;
-    let mut distance = vec![0; (a.len() + 1) * width];
+    distance.clear();
+    distance.resize((a.len() + 1) * width, 0);
     for (j, v) in distance[..width].iter_mut().enumerate() {
         *v = j;
     }

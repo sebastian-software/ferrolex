@@ -864,6 +864,46 @@ All 11,660 ordered lists from the previous steps matched, and so did the 240
 Hungarian and Arabic ones. Random tests compare the suggestions with and
 without the index for dictionaries with many homonyms.
 
+### Scoring candidates in the ranking with less work
+
+After the search, the ranking adds roots, forms and corpus words within two or
+three edits of the typo and scores all of them. Most of this time went into
+comparing words, so these comparisons now share more and stop sooner.
+
+Roots and forms with one affix are now in one index, sorted by their first
+seven letters. The alignment with the typo continues from one beginning to the
+next where they share letters. The index no longer stores each form. It keeps
+the entry and a list of affix rules that many entries share, which saves about
+11 MB for German. The part of an entry after its beginning is aligned once for
+all its suffixes.
+
+The search for words with three edits compares a summary of the letters of each
+word with that of the typo. One count per word is now enough, because the
+longer of two words always has more letters that the other one lacks. Words
+that pass must also begin alike before the search reads their text. Roots
+without restricting flags are accepted without the full spelling check.
+
+The edit costs of each letter in the typo are now in a table. Equal letters at
+both ends of the words are aligned without a search, except where another
+alignment could be cheaper, as with doubled letters or `ss` and `ß`.
+
+We compared the same 550 queries per locale against `2784a7d` in the same way
+as in the previous step. The load on the machine varied, so only compare the
+values within a row.
+
+| Locale | Median (ms) | p95 (ms) | Instructions per query (million) | Live heap (MB) |
+| --- | ---: | ---: | ---: | ---: |
+| de_DE | 0.40 → 0.33 | 0.79 → 0.70 | 4.0 → 3.6 | 89.9 → 78.4 |
+| de_AT | 0.35 → 0.28 | 0.69 → 0.58 | 4.1 → 3.6 | 90.9 → 79.4 |
+| en_US | 0.14 → 0.12 | 0.43 → 0.33 | 1.8 → 1.5 | 28.7 → 28.8 |
+
+On the 150 synthetic German compound queries, median latency dropped from
+0.44 to 0.39 ms. Loading time did not change noticeably.
+
+All 11,660 ordered lists from the previous steps matched. Tests compare the
+shared index and the filters with exhaustive searches, and the shortcuts for
+edit costs with complete alignments.
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.

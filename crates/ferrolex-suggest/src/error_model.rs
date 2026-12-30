@@ -1,29 +1,60 @@
 //! Weighted edit costs used by the spelling ranker.
 
-const EDIT: usize = 8;
+use std::str::Chars;
+
+const EDIT: u32 = 8;
+
+/// The cost of most letters in place of another one.
+const OTHER: u8 = 8;
 
 /// The least that a letter costs if only one of the words has it.
-const LEAST_GAP: usize = 3;
+const LEAST_GAP: u32 = 3;
 
 /// How far the alignment of similar words can be from the diagonal.
 const BAND: usize = 2;
 
-/// Longer words need memory from the heap.
-const STACK: usize = 32;
+/// Words need to be longer than this for the band to save time.
+const SHORT: usize = 8;
 
-/// A letter with everything about it that does not depend on the other word.
-#[derive(Clone, Copy, Debug, Default)]
-struct Letter {
-    char: char,
-    lower: char,
-    /// The cost if the other word does not have it.
-    gap: usize,
-    /// A letter that can stand for this one and the one before it.
-    merged: Option<char>,
+/// Longer parts of words need memory from the heap.
+const STACK: usize = 12;
+
+/// The cost of a letter that the other word does not have.
+fn gap(previous: Option<char>, letter: char, german: bool) -> u32 {
+    if !german && matches!(letter, '\'' | '’') {
+        LEAST_GAP
+    } else if previous == Some(letter) {
+        4
+    } else {
+        EDIT
+    }
 }
 
-/// Prepares the letters of a word in one of the buffers.
+/// The cost of letters that the other word does not have.
+fn gaps(mut previous: Option<char>, letters: Chars<'_>, german: bool) -> u32 {
+    letters
+        .map(|letter| gap(previous.replace(letter), letter, german))
+        .sum()
+}
+
+fn to_lower_case(letter: char) -> char {
+    if letter.is_ascii() {
+        letter.to_ascii_lowercase()
+    } else {
+        letter.to_lowercase().next().unwrap_or(letter)
+    }
+}
+
+/// A letter of a candidate.
+#[derive(Clone, Copy, Default)]
+struct Letter {
+    char: char,
+    gap: u32,
+}
+
+/// Prepares the letters that follow `previous` in a word, in one of the buffers.
 fn letters<'b>(
+    mut previous: Option<char>,
     word: &str,
     german: bool,
     stack: &'b mut [Letter; STACK],
@@ -36,26 +67,9 @@ fn letters<'b>(
         heap.resize(length, Letter::default());
         &mut heap[..]
     };
-    let mut previous = None;
-    for (slot, letter) in letters.iter_mut().zip(word.chars()) {
-        let gap = if !german && matches!(letter, '\'' | '’') {
-            3
-        } else if previous == Some(letter) {
-            4
-        } else {
-            EDIT
-        };
-        *slot = Letter {
-            char: letter,
-            lower: if letter.is_ascii() {
-                letter.to_ascii_lowercase()
-            } else {
-                letter.to_lowercase().next().unwrap_or(letter)
-            },
-            gap,
-            merged: previous.and_then(|previous| merged(previous, letter, german)),
-        };
-        previous = Some(letter);
+    for (slot, char) in letters.iter_mut().zip(word.chars()) {
+        let gap = gap(previous.replace(char), char, german);
+        *slot = Letter { char, gap };
     }
     letters
 }
@@ -76,9 +90,9 @@ fn center(key: char, german: bool) -> Option<(i32, i32)> {
     None
 }
 
-fn spatial(a: char, b: char, german: bool) -> usize {
+fn spatial(a: char, b: char, german: bool) -> u8 {
     let (Some((x, y)), Some((other_x, other_y))) = (center(a, german), center(b, german)) else {
-        return EDIT;
+        return OTHER;
     };
     // A clipped quadratic penalty approximates a Gaussian negative log
     // likelihood. Keep horizontal neighbors at the original six points.
@@ -86,22 +100,65 @@ fn spatial(a: char, b: char, german: bool) -> usize {
     match squared {
         0..=20 => 6,
         21..=32 => 7,
-        _ => EDIT,
+        _ => OTHER,
     }
 }
 
-/// The lowercase letters that cost less than others in place of a letter.
-#[derive(Clone, Copy, Debug)]
-struct Substitutes {
+/// A letter of the typo with everything about it that does not depend on the other word.
+#[derive(Clone, Debug)]
+struct TypoLetter {
     char: char,
-    lower: char,
-    umlaut: Option<char>,
-    neighbors: [Option<char>; 2],
+    gap: u32,
+    /// A letter that can stand for this one and the one before it.
+    merged: Option<char>,
+    /// Whether it can stand for two letters.
+    is_merged: bool,
+    /// The costs of the letters in Latin-1 in its place.
+    costs: [u8; 256],
 }
 
-impl Substitutes {
-    fn of(letter: Letter, german: bool) -> Self {
-        let Letter { char, lower, .. } = letter;
+impl TypoLetter {
+    fn new(previous: Option<char>, char: char, german: bool, geometry: bool) -> Self {
+        Self {
+            char,
+            gap: gap(previous, char, german),
+            merged: previous.and_then(|previous| merged(previous, char, german)),
+            is_merged: matches!(
+                char,
+                'f' | 'F' | 'ß' | 'ẞ' | 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü'
+            ),
+            costs: Self::costs(char, german, geometry),
+        }
+    }
+
+    fn costs(char: char, german: bool, geometry: bool) -> [u8; 256] {
+        let mut costs = [OTHER; 256];
+        let mut set = |letter: char, cost| {
+            for variant in letter.to_uppercase().chain([letter]) {
+                if let Some(slot) = costs.get_mut(variant as usize) {
+                    *slot = cost;
+                }
+            }
+        };
+        let lower = to_lower_case(char);
+        let rows = if german {
+            "qwertzuiopü asdfghjklöä yxcvbnm"
+        } else {
+            "qwertyuiop asdfghjkl zxcvbnm"
+        };
+        if geometry {
+            for key in rows.chars().filter(|&key| key != lower) {
+                set(key, spatial(lower, key, german));
+            }
+        } else if lower != ' '
+            && let Some((before, after)) = rows.split_once(lower)
+        {
+            for key in [before.chars().next_back(), after.chars().next()] {
+                if let Some(key) = key.filter(|&key| key != ' ') {
+                    set(key, 6);
+                }
+            }
+        }
         let umlaut = match lower {
             'a' => Some('ä'),
             'o' => Some('ö'),
@@ -111,40 +168,37 @@ impl Substitutes {
             'ü' => Some('u'),
             _ => None,
         };
-        let rows = if german {
-            "qwertzuiopü asdfghjklöä yxcvbnm"
+        if let Some(umlaut) = umlaut.filter(|_| german) {
+            set(umlaut, 4);
+        }
+        if let Some(slot) = costs.get_mut(char as usize) {
+            *slot = 0;
+        }
+        costs
+    }
+
+    /// The cost of another letter in its place.
+    fn cost(&self, other: char) -> u32 {
+        let cost = self.costs.get(other as usize).copied();
+        cost.unwrap_or_else(|| self.cost_after_latin(other)).into()
+    }
+
+    #[cold]
+    fn cost_after_latin(&self, other: char) -> u8 {
+        let lower = to_lower_case(other);
+        if other == self.char {
+            0
+        } else if lower == self.char {
+            OTHER
         } else {
-            "qwertyuiop asdfghjkl zxcvbnm"
-        };
-        let neighbors = match rows.find(lower) {
-            Some(index) if lower != ' ' => [
-                rows[..index].chars().next_back(),
-                rows[index + lower.len_utf8()..].chars().next(),
-            ],
-            _ => [None; 2],
-        };
-        Self {
-            char,
-            lower,
-            umlaut: umlaut.filter(|_| german),
-            neighbors: neighbors.map(|key| key.filter(|&key| key != ' ')),
+            self.costs.get(lower as usize).copied().unwrap_or(OTHER)
         }
     }
 
-    fn cost(&self, other: Letter, german: bool, geometry: bool) -> usize {
-        if self.char == other.char {
-            0
-        } else if self.lower == other.lower {
-            EDIT
-        } else if self.umlaut == Some(other.lower) {
-            4
-        } else if geometry {
-            spatial(self.lower, other.lower, german)
-        } else if self.neighbors.contains(&Some(other.lower)) {
-            6
-        } else {
-            EDIT
-        }
+    /// Whether nothing is cheaper than aligning it with the same letter at the same end
+    /// of the other word, see [`Costs::of`].
+    fn is_anchor(&self) -> bool {
+        self.gap == EDIT && !self.is_merged
     }
 }
 
@@ -176,8 +230,7 @@ pub fn cost(locale: &str, typo: &str, candidate: &str) -> usize {
 /// As [`cost`], optionally discounting diagonal keyboard neighbors.
 #[must_use]
 pub fn weighted_cost(locale: &str, typo: &str, candidate: &str, geometry: bool) -> usize {
-    let costs = Costs::new(locale, typo);
-    Costs { geometry, ..costs }.of(candidate)
+    Costs::prepare(locale, typo, geometry).of(candidate)
 }
 
 /// The costs of one typo for any number of candidates.
@@ -191,93 +244,142 @@ pub fn weighted_cost(locale: &str, typo: &str, candidate: &str, geometry: bool) 
 #[derive(Clone, Debug)]
 pub struct Costs {
     german: bool,
-    geometry: bool,
-    typo: Vec<(Letter, Substitutes)>,
+    typo: Vec<TypoLetter>,
 }
 
 impl Costs {
     /// Prepares the letters of the typo.
     #[must_use]
     pub fn new(locale: &str, typo: &str) -> Self {
+        Self::prepare(locale, typo, false)
+    }
+
+    fn prepare(locale: &str, typo: &str, geometry: bool) -> Self {
         let german = matches!(locale, "de_DE" | "de_AT");
-        let (mut stack, mut heap) = ([Letter::default(); STACK], Vec::new());
-        let letters = letters(typo, german, &mut stack, &mut heap);
+        let mut previous = None;
+        let letters = typo
+            .chars()
+            .map(|letter| TypoLetter::new(previous.replace(letter), letter, german, geometry));
         Self {
             german,
-            geometry: false,
-            typo: letters
-                .iter()
-                .map(|&letter| (letter, Substitutes::of(letter, german)))
-                .collect(),
+            typo: letters.collect(),
         }
     }
 
     /// The same as [`cost`] for the candidate.
+    ///
+    /// Equal letters at the beginnings of both words, and then those at the ends, are
+    /// aligned without a search. If they were not aligned, at least one of them would be
+    /// a gap that costs a full edit. Nothing else that changes when they are aligned
+    /// after all costs more than that, unless the letter can stand for two others.
     #[must_use]
     pub fn of(&self, candidate: &str) -> usize {
-        let (mut stack, mut heap) = ([Letter::default(); STACK], Vec::new());
-        let candidate = letters(candidate, self.german, &mut stack, &mut heap);
-        // Similar words align near the diagonal. Each letter that only one of the words
-        // has costs at least this much, so a cheap alignment cannot have left the band.
-        let difference = self.typo.len().abs_diff(candidate.len());
-        let cost = self.within(candidate, BAND);
-        if cost <= LEAST_GAP * (difference + 2 * BAND + 2) {
-            return cost;
+        let mut typo = &self.typo[..];
+        let mut rest = candidate.chars();
+        let mut before = None;
+        while let Some((first, others)) = typo.split_first()
+            && first.is_anchor()
+            && let mut after = rest.clone()
+            && after.next() == Some(first.char)
+        {
+            before = Some(first.char);
+            typo = others;
+            rest = after;
         }
-        self.within(candidate, self.typo.len().max(candidate.len()))
+        while let Some((last, others)) = typo.split_last()
+            && last.is_anchor()
+            && let mut ahead = rest.clone()
+            && ahead.next_back() == Some(last.char)
+            && ahead.clone().next_back().or(before) != Some(last.char)
+        {
+            typo = others;
+            rest = ahead;
+        }
+        if typo.is_empty() {
+            return gaps(before, rest, self.german) as usize;
+        }
+        if rest.as_str().is_empty() {
+            return typo.iter().map(|letter| letter.gap).sum::<u32>() as usize;
+        }
+        let (mut stack, mut heap) = ([Letter::default(); STACK], Vec::new());
+        let candidate = letters(before, rest.as_str(), self.german, &mut stack, &mut heap);
+        let (length, longest) = (
+            typo.len().min(candidate.len()),
+            typo.len().max(candidate.len()),
+        );
+        if length > SHORT {
+            // Similar words align near the diagonal. Each letter that only one of the words
+            // has costs at least this much, so a cheap alignment cannot have left the band.
+            let cost = self.within(typo, candidate, BAND);
+            if cost <= LEAST_GAP as usize * (longest - length + 2 * BAND + 2) {
+                return cost;
+            }
+        }
+        self.within(typo, candidate, longest)
     }
 
     /// The cost of the best alignment in which the positions in the words differ by at
     /// most `band` more than the lengths of the words.
-    fn within(&self, b: &[Letter], band: usize) -> usize {
-        const NEVER: usize = usize::MAX / 2;
-        let a = &self.typo[..];
+    fn within(&self, a: &[TypoLetter], b: &[Letter], band: usize) -> usize {
+        const NEVER: u32 = u32::MAX / 2;
         let before = band + a.len().saturating_sub(b.len());
         let after = band + b.len().saturating_sub(a.len());
         let width = b.len() + 1;
-        let mut stack = [NEVER; 3 * (STACK + 1)];
+        let mut stack = [0; 3 * (STACK + 1)];
         let mut heap = Vec::new();
         let rows = stack.get_mut(..3 * width).unwrap_or_else(|| {
-            heap.resize(3 * width, NEVER);
+            heap.resize(3 * width, 0);
             &mut heap
         });
         let (mut prev, rows) = rows.split_at_mut(width);
         let (mut older, mut row) = rows.split_at_mut(width);
-        prev[0] = 0;
-        for (j, y) in b.iter().enumerate().take(after) {
-            prev[j + 1] = prev[j] + y.gap;
+        let mut left = 0;
+        for (cell, y) in prev[1..].iter_mut().zip(b).take(after) {
+            left += y.gap;
+            *cell = left;
         }
-        for (i, &(x, ref substitutes)) in a.iter().enumerate() {
+        if let Some(outside) = prev.get_mut(after + 1) {
+            *outside = NEVER;
+        }
+        let mut last_x = None;
+        for (i, x) in a.iter().enumerate() {
             // The cells next to the band can still have the costs of an earlier row.
-            let first = (i + 1).saturating_sub(before);
-            let last = (i + 1 + after).min(b.len());
-            match first.checked_sub(1) {
-                Some(outside) => row[outside] = NEVER,
-                None => row[0] = prev[0] + x.gap,
-            }
-            if let Some(outside) = row.get_mut(last + 1) {
+            let start = i.saturating_sub(before);
+            let end = (i + 1 + after).min(b.len());
+            let mut left = if i < before { prev[0] + x.gap } else { NEVER };
+            row[start] = left;
+            if let Some(outside) = row.get_mut(end + 1) {
                 *outside = NEVER;
             }
-            for j in first.max(1) - 1..last {
-                let y = b[j];
-                let mut best = (prev[j + 1] + x.gap)
-                    .min(row[j] + y.gap)
-                    .min(prev[j] + substitutes.cost(y, self.german, self.geometry));
-                if i > 0 && j > 0 && x.char == b[j - 1].char && y.char == a[i - 1].0.char {
+            let mut last_y = start.checked_sub(1).map(|j| b[j].char);
+            let above = prev[start..=end].array_windows();
+            let cells = row[start + 1..=end].iter_mut().zip(above);
+            for (j, (y, (cell, &[diagonal, up]))) in (start..).zip(b[start..end].iter().zip(cells))
+            {
+                let mut best = (up + x.gap)
+                    .min(left + y.gap)
+                    .min(diagonal + x.cost(y.char));
+                if last_y == Some(x.char) && last_x == Some(y.char) {
                     best = best.min(older[j - 1] + 4);
                 }
-                if x.merged == Some(y.char) {
+                if x.merged == Some(y.char) && i > 0 {
                     best = best.min(older[j] + 3);
                 }
-                if y.merged == Some(x.char) {
+                if x.is_merged
+                    && let Some(other) = last_y
+                    && merged(other, y.char, self.german) == Some(x.char)
+                {
                     best = best.min(prev[j - 1] + 3);
                 }
-                row[j + 1] = best;
+                *cell = best;
+                left = best;
+                last_y = Some(y.char);
             }
+            last_x = Some(x.char);
             std::mem::swap(&mut older, &mut prev);
             std::mem::swap(&mut prev, &mut row);
         }
-        prev[b.len()]
+        prev[b.len()] as usize
     }
 }
 
@@ -302,26 +404,66 @@ mod tests {
     }
 
     #[test]
+    fn shortcuts_do_not_change_the_costs() {
+        // Repeated letters, apostrophes and pairs like "ss" and "ß" have the cheapest gaps.
+        for (locale, alphabet) in [
+            ("de_DE", ['s', 'ß', 'p', 'h']),
+            ("de_DE", ['a', 'e', 'ä', 'x']),
+            ("en_US", ['f', 'p', 'h', '\'']),
+            ("en_US", ['a', 's', 'x', '’']),
+        ] {
+            let words: Vec<String> = (0..=6)
+                .flat_map(|length| (0..4_usize.pow(length)).map(move |bits| (length, bits)))
+                .step_by(7)
+                .map(|(length, mut bits)| {
+                    let letters = (0..length).map(|_| {
+                        let letter = alphabet[bits % 4];
+                        bits /= 4;
+                        letter
+                    });
+                    letters.collect()
+                })
+                .collect();
+            for typo in words.iter().step_by(5) {
+                let costs = Costs::new(locale, typo);
+                for word in &words {
+                    let (mut stack, mut heap) = ([Letter::default(); STACK], Vec::new());
+                    let letters = letters(None, word, costs.german, &mut stack, &mut heap);
+                    let expected = costs.within(&costs.typo, letters, 6);
+                    assert_eq!(costs.of(word), expected, "{typo} {word}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_band_does_not_change_the_costs() {
-        // Repeated letters and pairs like "ss" and "ß" have the cheapest gaps.
-        let words: Vec<String> = (0..=6)
-            .flat_map(|length| (0..4_usize.pow(length)).map(move |bits| (length, bits)))
-            .step_by(7)
-            .map(|(length, mut bits)| {
-                let letters = (0..length).map(|_| {
-                    let letter = ['s', 'ß', 'p', 'h'][bits % 4];
-                    bits /= 4;
-                    letter
+        for (locale, alphabet) in [("en_US", ["'", "f", "x"]), ("de_DE", ["s", "ä", "e"])] {
+            let mut ends = vec![String::new()];
+            for letter in alphabet {
+                ends.extend((1..=3).map(|n| letter.repeat(n)));
+                ends.extend(alphabet.map(|other| [letter, other].concat()));
+            }
+            ends.sort_unstable();
+            ends.dedup();
+            let typos = ends.iter().flat_map(|end| {
+                let middle = "acegikmoq";
+                [[end, middle].concat(), [middle, end].concat()]
+            });
+            for typo in typos {
+                let costs = Costs::new(locale, &typo);
+                // Swaps can be next to the edge of the band.
+                let words = ends.iter().flat_map(|start| {
+                    ends.iter().flat_map(move |end| {
+                        ["caegikmoq", "acegikmqo"].map(|middle| [start, middle, end].concat())
+                    })
                 });
-                letters.collect()
-            })
-            .collect();
-        for typo in words.iter().step_by(5) {
-            let costs = Costs::new("de_DE", typo);
-            for word in &words {
-                let (mut stack, mut heap) = ([Letter::default(); STACK], Vec::new());
-                let letters = letters(word, true, &mut stack, &mut heap);
-                assert_eq!(costs.of(word), costs.within(letters, 6), "{typo} {word}");
+                for word in words {
+                    let (mut stack, mut heap) = ([Letter::default(); STACK], Vec::new());
+                    let letters = letters(None, &word, costs.german, &mut stack, &mut heap);
+                    let expected = costs.within(&costs.typo, letters, 15);
+                    assert_eq!(costs.of(&word), expected, "{typo} {word}");
+                }
             }
         }
     }
@@ -357,6 +499,8 @@ mod tests {
             ("en_US", "ty", "tt", 6),
             ("de_AT", "ty", "tt", 8),
             ("en_US", "", "猫", 8),
+            ("en_US", "k", "\u{212a}", 8),
+            ("en_US", "l", "\u{212a}", 6),
             ("de_DE", "über", "üebr", 4),
             ("de_DE", "Gruesse", "Grüße", 6),
             ("de_DE", "UEBER", "ÜBER", 3),

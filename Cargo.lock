@@ -639,6 +639,7 @@ dependencies = [
  "criterion",
  "ferrolex-core",
  "proptest",
+ "rustc-hash",
 ]
 
 [[package]]

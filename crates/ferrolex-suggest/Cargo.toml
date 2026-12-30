@@ -18,6 +18,7 @@ all-features = true
 
 [dependencies]
 ferrolex-core.workspace = true
+rustc-hash.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true

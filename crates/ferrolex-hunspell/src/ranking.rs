@@ -1,6 +1,8 @@
 //! Optional ranking for the reviewed UTF-8 dictionary bundles.
 mod affix;
+mod beginnings;
 mod common;
+mod expansion;
 mod multi;
 mod pairs;
 mod search;
@@ -9,6 +11,8 @@ use crate as engine;
 use crate::HunspellDictionary;
 use crate::explanation::Derivations;
 use crate::suggester::SuggesterCache;
+use common::Matcher;
+use expansion::Expansion;
 use ferrolex_suggest::{LearnedRanker, error_model::Costs};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::collections::{HashMap, VecDeque};
@@ -63,12 +67,6 @@ struct Indexes<'a> {
     pairs: Option<pairs::Pairs>,
     counts: FxHashMap<&'a str, u64>,
     expansion: Option<Expansion<'a>>,
-}
-
-struct Expansion<'a> {
-    roots: search::Index<'a>,
-    forms: affix::Affixes<'a>,
-    multiple: multi::Multi<'a>,
 }
 
 self_cell::self_cell!(
@@ -227,23 +225,23 @@ fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&[char]) -> bool
     move |word| checker.spell(word) == Ok(true)
 }
 
-// The same for the dictionary entries behind correct words. There are none if a
-// word is not correct or was split, for example at a hyphen.
-fn part_finder(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> Vec<common::Part> {
-    let mut derivations = Derivations::new(
+// The same for words that most likely are dictionary entries themselves.
+fn entry_checker(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> bool {
+    let speller = crate::hunspell::Hunspell::new(&dictionary.dictionary);
+    let mut letters = Vec::new();
+    move |word| {
+        letters.clear();
+        letters.extend(word.chars());
+        speller.is_plain_entry(&letters) || speller.spell(&letters) == Ok(true)
+    }
+}
+
+// The same for the dictionary entries behind correct words.
+fn derivations(dictionary: &HunspellDictionary) -> Derivations<'_> {
+    Derivations::new(
         &dictionary.dictionary,
         dictionary.suggester_cache.compound_starts.as_ref(),
-    );
-    move |word| {
-        let parts = derivations.parts(&crate::to_chars(word));
-        parts
-            .into_iter()
-            .map(|part| common::Part {
-                stem: part.root.word.into_iter().collect(),
-                has_affixes: !part.root.affixes.is_empty(),
-            })
-            .collect()
-    }
+    )
 }
 
 impl Ranking {
@@ -325,12 +323,8 @@ impl Ranking {
                 }
                 let expansion = if expand {
                     let roots = search::Index::new(&data.aff, &data.dic)?;
-                    let multiple = multi::Multi::new(&roots, counts.keys().copied());
-                    Some(Expansion {
-                        roots,
-                        multiple,
-                        forms: forms()?,
-                    })
+                    let multiple = multi::Multi::new(&roots.0, counts.keys().copied());
+                    Some(Expansion::new(roots, forms()?, multiple)?)
                 } else {
                     None
                 };
@@ -373,7 +367,10 @@ impl Ranking {
             return false;
         }
         if let Some(expansion) = &indexes.expansion {
-            common::expand(&expansion.roots, dictionary, typo, words);
+            let input: Vec<_> = typo.chars().collect();
+            let (roots, forms) = expansion.near(&Matcher::new(&input));
+            Expansion::add_roots(dictionary, roots, words);
+            let roots = original..words.len();
             if expired() {
                 return false;
             }
@@ -389,7 +386,7 @@ impl Ranking {
             if expired() {
                 return false;
             }
-            expansion.forms.add(dictionary, typo, words);
+            expansion.add_forms(dictionary, forms, roots, words);
             if expired() {
                 return false;
             }

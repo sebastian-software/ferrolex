@@ -1,10 +1,4 @@
-use super::{engine, search};
-
-/// A dictionary entry behind a correct word, or behind a part of a compound.
-pub(super) struct Part {
-    pub(super) stem: String,
-    pub(super) has_affixes: bool,
-}
+use super::beginnings::Beginning;
 
 // Optimal string alignment distance. One adjacent swap costs one edit.
 pub(super) fn distance(a: &[char], b: &[char]) -> usize {
@@ -27,31 +21,49 @@ pub(super) fn distance(a: &[char], b: &[char]) -> usize {
     prev[b.len()]
 }
 
+/// The code of all letters that do not have their own.
+const OTHER: u8 = 1;
+
+/// A byte for a letter. Only letters after Latin-1 share a code. It is never zero.
+pub(super) fn code(c: char) -> u8 {
+    u8::try_from(c).unwrap_or(OTHER).max(OTHER)
+}
+
 /// A bit per input position, with bit zero representing the empty prefix.
 /// The query is shared by all candidates in a search stage.
 pub(super) struct Matcher<'a> {
     input: &'a [char],
-    latin: [u32; 256],
+    /// The positions of the letters by their codes.
+    positions: [u32; 256],
 }
 
 impl<'a> Matcher<'a> {
     pub(super) fn new(input: &'a [char]) -> Self {
-        let mut latin = [0; 256];
-        for (i, &ch) in input.iter().take(31).enumerate() {
-            if let Some(mask) = latin.get_mut(ch as usize) {
-                *mask |= 1 << i;
-            }
+        let mut positions = [0; 256];
+        for (i, &c) in input.iter().take(31).enumerate() {
+            positions[usize::from(code(c))] |= 1 << i;
         }
-        Self { input, latin }
+        Self { input, positions }
     }
 
-    fn positions(&self, ch: char) -> u32 {
-        self.latin.get(ch as usize).copied().unwrap_or_else(|| {
-            self.input
-                .iter()
-                .enumerate()
-                .fold(0, |bits, (i, &x)| bits | (u32::from(x == ch) << i))
-        })
+    pub(super) fn letters(&self) -> impl Iterator<Item = char> {
+        self.input.iter().copied()
+    }
+
+    /// Whether the codes of the letters are enough to compare them.
+    pub(super) fn has_unique_codes(&self) -> bool {
+        self.positions[usize::from(OTHER)] == 0
+    }
+
+    fn positions(&self, c: char) -> u32 {
+        let code = code(c);
+        if code != OTHER || self.has_unique_codes() {
+            return self.positions[usize::from(code)];
+        }
+        self.input
+            .iter()
+            .enumerate()
+            .fold(0, |bits, (i, &x)| bits | (u32::from(x == c) << i))
     }
 
     /// Return the exact distance up to the search radius, or radius + 1.
@@ -72,15 +84,11 @@ impl<'a> Matcher<'a> {
         }
     }
 
-    /// Reads the beginning of a word, unless every continuation needs more than `R` edits.
-    pub(super) fn beginning<const R: usize>(
-        &self,
-        mut chars: impl Iterator<Item = char>,
-    ) -> Option<State> {
+    /// Whether a word with this beginning can be within `R` edits.
+    pub(super) fn might_begin_with<const R: usize>(&self, beginning: Beginning) -> bool {
         let mut state = State::new();
-        chars
-            .all(|c| self.advance::<R>(&mut state, c))
-            .then_some(state)
+        let mut codes = beginning.codes().into_iter().take_while(|&code| code != 0);
+        codes.all(|code| self.advance_by_code::<R>(&mut state, code))
     }
 
     /// Whether a word that goes on like this after its beginning is within `R` edits.
@@ -95,8 +103,17 @@ impl<'a> Matcher<'a> {
     /// Reads one more character of a word. Returns false once every
     /// continuation needs more than `R` edits. Inputs are limited to 31 characters.
     pub(super) fn advance<const R: usize>(&self, state: &mut State, ch: char) -> bool {
+        Self::advance_to::<R>(state, self.positions(ch))
+    }
+
+    /// The same for a letter that is only known by its code. Letters with the same code
+    /// are treated as equal.
+    pub(super) fn advance_by_code<const R: usize>(&self, state: &mut State, code: u8) -> bool {
+        Self::advance_to::<R>(state, self.positions[usize::from(code)])
+    }
+
+    fn advance_to<const R: usize>(state: &mut State, matching: u32) -> bool {
         const { assert!(R <= 3) }
-        let matching = self.positions(ch);
         let State { prev, older, last } = state;
         let mut row = [0; 4];
         row[0] = (prev[0] & matching) << 1;
@@ -149,20 +166,6 @@ pub(super) fn prior(typo: &str, word: &str, index: usize, seen: bool) -> usize {
     let initial = usize::from(typo.chars().next() != word.chars().next());
     let ending = usize::from(typo.chars().next_back() != word.chars().next_back());
     index.min(2) + 3 * initial + 2 * ending + usize::from(!seen)
-}
-
-pub(super) fn expand(
-    index: &search::Index<'_>,
-    dictionary: &engine::HunspellDictionary,
-    typo: &str,
-    words: &mut Vec<String>,
-) {
-    let original_len = words.len();
-    for word in index.nearby(typo) {
-        if !words[..original_len].iter().any(|w| w == word) && dictionary.contains(word) {
-            words.push(word.to_owned());
-        }
-    }
 }
 
 #[cfg(test)]
