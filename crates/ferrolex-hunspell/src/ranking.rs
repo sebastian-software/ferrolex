@@ -181,6 +181,18 @@ fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> bool {
     }
 }
 
+// Reranking can handle internal apostrophes. The expanded index expects letters only.
+fn eligible_word(word: &str, expanded: bool) -> bool {
+    if expanded {
+        return word.chars().all(char::is_alphabetic);
+    }
+    word.starts_with(char::is_alphabetic)
+        && word.ends_with(char::is_alphabetic)
+        && word
+            .chars()
+            .all(|c| c.is_alphabetic() || matches!(c, '\'' | '’'))
+}
+
 impl Ranking {
     pub(super) fn uses_context(&self) -> bool {
         self.borrow_dependent().pairs.is_some()
@@ -293,7 +305,7 @@ impl Ranking {
         neighbors: (Option<&str>, Option<&str>),
     ) -> bool {
         if !(2..=24).contains(&typo.chars().count())
-            || !typo.chars().all(char::is_alphabetic)
+            || !eligible_word(typo, self.borrow_dependent().expansion.is_some())
             || dictionary.contains(typo)
         {
             return true;
@@ -397,6 +409,17 @@ mod tests {
     const DIC: &[u8] = b"3\ncat\ncut\ncot/!\n";
     const FREQ: &str = "# ferrolex-frequency-v1 en\ncat\t5\ncut\t100\ncot\t500\n";
     const MODEL: &str = "ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0";
+
+    #[test]
+    fn apostrophes_are_internal_and_only_for_reranking() {
+        for word in ["Georg'a", "Georg’a", "s''étendit"] {
+            assert!(super::eligible_word(word, false));
+            assert!(!super::eligible_word(word, true));
+        }
+        for word in ["'word", "word’", "abc2", "a b"] {
+            assert!(!super::eligible_word(word, false));
+        }
+    }
 
     #[test]
     fn synthetic_pilots_load_without_uncalibrated_context() {

@@ -19,13 +19,15 @@ pub(crate) struct RankingFiles {
     pub(crate) weights: Vec<u8>,
     pub(crate) frequencies: Vec<u8>,
     pub(crate) notice: Vec<u8>,
+    pub(crate) pairs: Option<Vec<u8>>,
 }
 
 /// Unpacks the affix file and the dictionary file.
 pub(crate) fn unpack(archive: &[u8], dictionary: CatalogDictionary) -> io::Result<DictionaryFiles> {
     let read = |file_name: &str| read_file(archive, file_name, MAX_FILE_BYTES);
     let ranking = match dictionary.locale() {
-        locale @ ("de_AT" | "de_DE" | "en_US") => {
+        locale
+        @ ("de_AT" | "de_DE" | "en_US" | "es_ES" | "fr_FR" | "pl_PL" | "ru_RU" | "tr_TR") => {
             let code = &locale[..2];
             let weights = match read(&format!("{code}.errors-v2.tsv")) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -38,6 +40,11 @@ pub(crate) fn unpack(archive: &[u8], dictionary: CatalogDictionary) -> io::Resul
                     weights,
                     frequencies: read(&format!("{code}.freq.tsv"))?,
                     notice: read("RANKING.md")?,
+                    pairs: match read(&format!("{code}.pairs.tsv")) {
+                        Ok(data) => Some(data),
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                        Err(error) => return Err(error),
+                    },
                 }),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => None,
                 Err(error) => return Err(error),
@@ -141,6 +148,31 @@ mod tests {
         both.push(("de.errors-v2.tsv", b"context"));
         let selected = unpack(&archive(&both), german()).unwrap().ranking.unwrap();
         assert_eq!(selected.weights, b"context");
+        assert!(selected.pairs.is_none());
+        both.push(("de.pairs.tsv", b"neighbors"));
+        let selected = unpack(&archive(&both), german()).unwrap().ranking.unwrap();
+        assert_eq!(selected.pairs.unwrap(), b"neighbors");
+    }
+
+    #[test]
+    fn extracts_single_model_archives() {
+        for locale in [
+            "es_ES", "fr_FR", "pl_PL", "ru_RU", "tr_TR", "sk_SK", "cs_CZ", "it_IT",
+        ] {
+            let code = &locale[..2];
+            let zip = archive(&[
+                (&format!("{locale}.aff"), b"SET UTF-8"),
+                (&format!("{locale}.dic"), b"1\ntest"),
+                (&format!("{code}.errors-v2.tsv"), b"weights"),
+                (&format!("{code}.freq.tsv"), b"counts"),
+                ("RANKING.md", b"credits"),
+            ]);
+            let files = unpack(&zip, find_locale(locale).unwrap()).unwrap();
+            assert_eq!(
+                files.ranking.is_some(),
+                !matches!(locale, "sk_SK" | "cs_CZ" | "it_IT")
+            );
+        }
     }
 
     #[test]

@@ -11,13 +11,9 @@ The frequency and weight headers must match the language. Outside `en_US`,
 `de_DE` and `de_AT`, it only reorders ordinary candidates. It leaves spelling
 acceptance and Lucene compatibility mode unchanged.
 
-To try the Italian or Czech pilot with `with_bundle`, put the matching
-`it.freq.tsv` and `it.errors-v2.tsv` beside `it_IT.dic` and `it_IT.aff`,
-or use `cs` and `cs_CZ` respectively. The pilot weights ship separately
-in [ferrolex-words](https://github.com/sebastian-software/ferrolex-words).
-For context, supply matching pair counts to the context API and use
-`with_tatoeba_context`. Italian and Czech use weight 0.75 and scale 10.
-Other languages without calibration retain the raw score.
+See [dictionary bundles](suggestions.md#dictionary-bundles-with-learned-ranking)
+for the shipping policy. Italian and Czech remain research models. The
+experiments below document how the production choices were made.
 
 ## Learner writing and independent regression tests
 
@@ -80,11 +76,8 @@ the exporter supplies the plain list because neither uses the expanded index.
 
 The experiment covers 32 locales. Both Portuguese dictionaries contribute
 to one model. Only Polish, Slovak and Turkish passed the initial screen.
-See [the second screen](#calibration-and-fresh-examples) for current pilots. To opt in,
-put the matching v2 model and frequency file beside the dictionary before
-calling `with_bundle`. For example, use `pl.errors-v2.tsv`, `pl.freq.tsv`,
-`pl_PL.aff` and `pl_PL.dic`. These pilots use ordinary suggestions and
-no context calibration. The default archives contain no pilot weights.
+The [second screen](#calibration-and-fresh-examples) determines which
+synthetic models qualify for distribution.
 
 We generated up to 800 examples per locale from Tatoeba counts in
 [ferrolex-words at 1c075a5](https://github.com/sebastian-software/ferrolex-words/tree/1c075a5).
@@ -169,9 +162,8 @@ share words. These are replay scores, not estimates of user traffic.
 We then selected pilots using these results. In addition to the initial
 criteria, each locale needs at least 50 fresh cases, a net first-place gain
 and no top-one or top-three regression on either fresh source. Spanish,
-French, Polish, Russian and Turkish qualify. Slovak retains its initial
-uncalibrated pilot because no fresh examples survived filtering. No model
-is added to the default archives.
+French, Polish, Russian and Turkish qualify. Slovak keeps dictionary order because no fresh examples survived filtering.
+The five qualifying models ship inside their locale archives.
 
 ### Repeat both rounds
 
