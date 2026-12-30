@@ -47,6 +47,12 @@ pub(crate) struct Affixes {
     pub(crate) inner_suffix: Option<AffixId>,
 }
 
+impl Affixes {
+    pub(crate) fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+}
+
 /// A dictionary entry that a word can be derived from.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FoundRoot<'w> {

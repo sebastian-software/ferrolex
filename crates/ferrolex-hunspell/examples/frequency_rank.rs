@@ -34,6 +34,26 @@ fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&[char]) -> bool
     |word| dictionary.contains(&word.iter().collect::<String>())
 }
 
+fn part_finder(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> Vec<common::Part> {
+    |word| {
+        let Explanation::Accepted(pieces) = dictionary.explain(word) else {
+            return Vec::new();
+        };
+        let parts = match <[AcceptedPiece; 1]>::try_from(pieces) {
+            Ok([AcceptedPiece::Word(part)]) => vec![part],
+            Ok([AcceptedPiece::Compound(parts)]) => parts,
+            _ => Vec::new(),
+        };
+        parts
+            .into_iter()
+            .map(|part| common::Part {
+                stem: part.stem,
+                has_affixes: !part.affixes.is_empty(),
+            })
+            .collect()
+    }
+}
+
 fn load(path: &Path, language: &str) -> Result<Counts> {
     let data = fs::read_to_string(path.join(format!("{language}.freq.tsv")))?;
     let mut lines = data.lines();

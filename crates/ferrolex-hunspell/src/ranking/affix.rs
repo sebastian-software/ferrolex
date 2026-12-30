@@ -1,8 +1,11 @@
 //! Single-affix expansion for the UTF-8 benchmark dictionaries. The index
 //! proposes spellings. Hunspell itself checks the conditions and derivation.
-use super::engine::{AcceptedPiece, Explanation, HunspellDictionary};
-use super::{Result, common::Matcher};
-use std::collections::{HashMap, HashSet};
+use super::Result;
+use super::common::{Matcher, State};
+use super::engine::HunspellDictionary;
+use super::search::{PREFIX, Prefixes, Restricted};
+use rustc_hash::FxHashMap;
+use std::collections::HashMap;
 
 const MAX_INPUT: usize = 24;
 const MAX_FORM: usize = MAX_INPUT + 2;
@@ -24,78 +27,50 @@ impl<'a> Rule<'a> {
     }
 }
 
-// One bit per character, toggled on every occurrence. Each edit changes
-// at most two bits. Collisions only admit extra candidates for verification.
-fn parity(chars: impl Iterator<Item = char>) -> u64 {
-    chars.fold(0, |bits, c| bits ^ (1 << (u32::from(c) % 64)))
-}
-
 struct Form {
     start: u32,
     bytes: u16,
     rule: u16,
 }
 
-// Append in fixed blocks so growing common lengths never copies
-// an entire bucket or leaves a half-empty allocation behind.
-#[derive(Default)]
-struct Forms {
-    blocks: Vec<Block>,
-}
-
-// Scan the parity masks together and only read metadata for surviving forms.
-struct Block {
-    masks: Vec<u64>,
-    forms: Vec<Form>,
-}
-
-impl Forms {
-    fn push(&mut self, bits: u64, form: Form) {
-        const BLOCK: usize = 1024;
-        if self.blocks.last().is_none_or(|b| b.forms.len() == BLOCK) {
-            self.blocks.push(Block {
-                masks: Vec::with_capacity(BLOCK),
-                forms: Vec::with_capacity(BLOCK),
-            });
-        }
-        let block = self.blocks.last_mut().expect("nonempty bucket");
-        block.masks.push(bits);
-        block.forms.push(form);
-    }
-
-    fn for_each_match(&self, bits: u64, limit: usize, mut visit: impl FnMut(&Form)) {
-        const LANES: usize = 8;
-        for block in &self.blocks {
-            let (groups, tail) = block.masks.as_chunks::<LANES>();
-            for (i, group) in groups.iter().enumerate() {
-                let mut matches = 0u8;
-                for (j, &mask) in group.iter().enumerate() {
-                    matches |= u8::from((bits ^ mask).count_ones() as usize <= limit) << j;
-                }
-                while matches != 0 {
-                    let offset = matches.trailing_zeros() as usize;
-                    matches &= matches - 1;
-                    visit(&block.forms[i * LANES + offset]);
-                }
-            }
-            for (&mask, form) in tail.iter().zip(&block.forms[groups.len() * LANES..]) {
-                if (bits ^ mask).count_ones() as usize <= limit {
-                    visit(form);
-                }
-            }
-        }
-    }
-}
-
 pub(super) struct Affixes<'a> {
     dic: &'a str,
     rules: Vec<Rule<'a>>,
-    by_length: Vec<Forms>,
-    restricted: HashSet<String>,
+    // Each distinct beginning of a form points to a range of forms.
+    prefixes: Prefixes,
+    starts: Vec<u32>,
+    forms: Vec<Form>,
+    restricted: Restricted,
+}
+
+type Beginning = [char; PREFIX];
+
+fn beginning(text: impl Iterator<Item = char>) -> Beginning {
+    let mut result = ['\0'; PREFIX];
+    for (slot, c) in result.iter_mut().zip(text) {
+        *slot = c;
+    }
+    result
 }
 
 fn literal(field: &str) -> &str {
     if field == "0" { "" } else { field }
+}
+
+/// The flags of entries and rules that must not be used for suggestions.
+fn restriction_flags(aff: &str) -> Result<Vec<&str>> {
+    let mut blocked = Vec::new();
+    for line in aff.lines() {
+        let mut fields = line.split_whitespace();
+        match fields.next() {
+            Some("FLAG" | "AF") => return Err("unsupported flag encoding or alias".into()),
+            Some("NOSUGGEST" | "SUBSTANDARD" | "FORBIDDENWORD") => {
+                blocked.push(fields.next().ok_or("missing restriction flag")?);
+            }
+            _ => {}
+        }
+    }
+    Ok(blocked)
 }
 
 impl<'a> Affixes<'a> {
@@ -103,20 +78,12 @@ impl<'a> Affixes<'a> {
         let mut result = Self {
             dic,
             rules: Vec::new(),
-            by_length: (0..=MAX_FORM).map(|_| Forms::default()).collect(),
-            restricted: HashSet::new(),
+            prefixes: Prefixes::default(),
+            starts: Vec::new(),
+            forms: Vec::new(),
+            restricted: Restricted::default(),
         };
-        let mut blocked = Vec::new();
-        for line in aff.lines() {
-            let mut fields = line.split_whitespace();
-            match fields.next() {
-                Some("FLAG" | "AF") => return Err("unsupported flag encoding or alias".into()),
-                Some("NOSUGGEST" | "SUBSTANDARD" | "FORBIDDENWORD") => {
-                    blocked.push(fields.next().ok_or("missing restriction flag")?);
-                }
-                _ => {}
-            }
-        }
+        let blocked = restriction_flags(aff)?;
         let restricted = |flags: &str| blocked.iter().any(|flag| flags.contains(flag));
         let mut groups: HashMap<char, Vec<u16>> = HashMap::new();
         for line in aff.lines() {
@@ -142,19 +109,17 @@ impl<'a> Affixes<'a> {
                 result.rules.push(rule);
             }
         }
-        // Strip and add are constant per rule. XOR removes a stripped
-        // character just as it adds one, independent of prefix/suffix order.
-        let deltas: Vec<_> = result
+        let lengths: Vec<_> = result
             .rules
             .iter()
-            .map(|rule| {
-                (
-                    rule.strip.chars().count(),
-                    rule.add.chars().count(),
-                    parity(rule.strip.chars().chain(rule.add.chars())),
-                )
-            })
+            .map(|rule| (rule.strip.chars().count(), rule.add.chars().count()))
             .collect();
+        let mut ids: FxHashMap<Beginning, u32> = FxHashMap::default();
+        let mut id_of = |key: Beginning| -> Result<u32> {
+            let next = u32::try_from(ids.len())?;
+            Ok(*ids.entry(key).or_insert(next))
+        };
+        let mut unsorted = Vec::new();
         u32::try_from(dic.len())?;
         // Bound the cross product of flags and rules for custom dictionaries.
         let mut remaining = 8_000_000_usize;
@@ -167,7 +132,7 @@ impl<'a> Affixes<'a> {
                 continue;
             };
             if restricted(flags) {
-                result.restricted.insert(stem.to_lowercase());
+                result.restricted.insert(stem);
                 continue;
             }
             if !stem.chars().all(char::is_alphabetic) {
@@ -175,7 +140,8 @@ impl<'a> Affixes<'a> {
             }
             let start = u32::try_from(stem.as_ptr() as usize - dic.as_ptr() as usize)?;
             let stem_len = stem.chars().count();
-            let stem_bits = parity(stem.chars());
+            // Most suffixes leave the indexed beginning of the stem intact.
+            let mut stem_id = None;
             for flag in flags.chars() {
                 let Some(ids) = groups.get(&flag) else {
                     continue;
@@ -183,26 +149,61 @@ impl<'a> Affixes<'a> {
                 remaining = remaining
                     .checked_sub(ids.len())
                     .ok_or("too many affix expansions")?;
-                for &rule in ids {
-                    if result.rules[usize::from(rule)].apply(stem).is_none() {
+                for &id in ids {
+                    let rule = result.rules[usize::from(id)];
+                    let Some((first, second)) = rule.apply(stem) else {
+                        continue;
+                    };
+                    let (strip, add) = lengths[usize::from(id)];
+                    if stem_len - strip + add > MAX_FORM {
                         continue;
                     }
-                    let (strip, add, bits) = deltas[usize::from(rule)];
-                    let len = stem_len - strip + add;
-                    if len <= MAX_FORM {
-                        result.by_length[len].push(
-                            stem_bits ^ bits,
-                            Form {
-                                start,
-                                bytes: u16::try_from(stem.len())?,
-                                rule,
-                            },
-                        );
-                    }
+                    let text = first.chars().chain(second.chars());
+                    let prefix = if rule.prefix || stem_len - strip < PREFIX {
+                        id_of(beginning(text))?
+                    } else if let Some(prefix) = stem_id {
+                        prefix
+                    } else {
+                        *stem_id.insert(id_of(beginning(text))?)
+                    };
+                    let form = Form {
+                        start,
+                        bytes: u16::try_from(stem.len())?,
+                        rule: id,
+                    };
+                    unsorted.push((prefix, form));
                 }
             }
         }
+        result.group(unsorted)?;
         Ok(result)
+    }
+
+    /// Stores the forms by the IDs of their beginnings and indexes those.
+    fn group(&mut self, mut unsorted: Vec<(u32, Form)>) -> Result<()> {
+        // Prefix IDs follow the dictionary order, so most of this is presorted.
+        unsorted.sort_by_key(|&(prefix, _)| prefix);
+        for (i, &(prefix, _)) in unsorted.iter().enumerate() {
+            if prefix as usize == self.starts.len() {
+                self.starts.push(u32::try_from(i)?);
+            }
+        }
+        self.forms = unsorted.into_iter().map(|(_, form)| form).collect();
+        self.forms.shrink_to_fit();
+        self.prefixes = Prefixes::new(self.starts.len(), |id| {
+            let (first, second) = self.text(&self.forms[self.starts[id] as usize]);
+            first.chars().chain(second.chars())
+        })?;
+        self.starts.push(u32::try_from(self.forms.len())?);
+        Ok(())
+    }
+
+    /// The two parts of the spelling of a form.
+    fn text(&self, form: &Form) -> (&str, &str) {
+        let start = form.start as usize;
+        self.rules[usize::from(form.rule)]
+            .apply(&self.dic[start..start + usize::from(form.bytes)])
+            .expect("only forms with a matching rule are stored")
     }
 
     pub(super) fn add(&self, dictionary: &HunspellDictionary, typo: &str, words: &mut Vec<String>) {
@@ -210,73 +211,86 @@ impl<'a> Affixes<'a> {
         if !(4..=MAX_INPUT).contains(&input.len()) {
             return;
         }
-        let bits = parity(input.iter().copied());
-        let mut candidates = HashSet::new();
+        let mut candidates = Vec::new();
         let matcher = Matcher::new(&input);
-        let mut word = String::with_capacity(MAX_FORM);
-        for n in input.len() - 2..=input.len() + 2 {
-            // Every required insertion/deletion consumes one edit and changes one bit.
-            let limit = 4 - n.abs_diff(input.len());
-            self.by_length[n].for_each_match(bits, limit, |form| {
-                let start = form.start as usize;
-                let stem = &self.dic[start..start + usize::from(form.bytes)];
-                let Some((a, b)) = self.rules[usize::from(form.rule)].apply(stem) else {
-                    return;
-                };
-                word.clear();
-                word.push_str(a);
-                word.push_str(b);
-                if matcher.bounded::<2>(&word) <= 2 {
-                    candidates.insert(word.clone());
+        for id in self.prefixes.near(&input) {
+            let id = id as usize;
+            let forms = &self.forms[self.starts[id] as usize..self.starts[id + 1] as usize];
+            // All forms in this range begin alike, so align that part once.
+            let mut shared = State::new();
+            let (first, second) = self.text(&forms[0]);
+            let mut prefix = first.chars().chain(second.chars()).take(PREFIX);
+            if !prefix.all(|c| matcher.advance::<2>(&mut shared, c)) {
+                continue;
+            }
+            for form in forms {
+                let (first, second) = self.text(form);
+                let mut state = shared;
+                let mut rest = first.chars().chain(second.chars()).skip(PREFIX);
+                if rest.all(|c| matcher.advance::<2>(&mut state, c))
+                    && matcher.finish::<2>(&state) <= 2
+                {
+                    candidates.push([first, second].concat());
                 }
-            });
-        }
-        let mut additions = Vec::new();
-        for word in candidates {
-            if words.contains(&word) || self.restricted.contains(&word.to_lowercase()) {
-                continue;
-            }
-            let Explanation::Accepted(parts) = dictionary.explain(&word) else {
-                continue;
-            };
-            if let [AcceptedPiece::Word(d)] = parts.as_slice()
-                && !d.affixes.is_empty()
-                && !self.restricted.contains(&d.stem.to_lowercase())
-            {
-                additions.push(word);
             }
         }
-        additions.sort_unstable();
-        words.extend(additions);
+        candidates.sort_unstable();
+        candidates.dedup();
+        let mut parts_of = super::part_finder(dictionary);
+        candidates.retain(|word| {
+            !words.contains(word)
+                && !self.restricted.contains(word)
+                && matches!(
+                    &parts_of(word)[..],
+                    [part] if part.has_affixes && !self.restricted.contains(&part.stem)
+                )
+        });
+        words.extend(candidates);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::common::distance;
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
-    fn grouped_filter_matches_a_scalar_scan_across_blocks_and_tails() {
-        let mut forms = Forms::default();
-        for start in 0..1037 {
-            forms.push(
-                u64::from(start),
-                Form {
-                    start,
-                    bytes: 1,
-                    rule: 0,
-                },
-            );
-        }
-        for bits in [0_u64, 255, 1024, 1036] {
-            for limit in 2..=4 {
-                let mut actual = Vec::new();
-                forms.for_each_match(bits, limit, |form| actual.push(form.start));
-                let expected: Vec<u32> = (0..1037)
-                    .filter(|&i| (bits ^ u64::from(i)).count_ones() as usize <= limit)
-                    .collect();
-                assert_eq!(actual, expected);
-            }
+    fn shared_beginnings_find_all_forms_within_two_edits() {
+        let words = |length: u32| {
+            (0_u32..1 << length).map(move |bits| -> String {
+                (0..length)
+                    .map(|i| if bits >> i & 1 == 0 { 'a' } else { 'ü' })
+                    .collect()
+            })
+        };
+        let aff = "SET UTF-8\nSFX S Y 2\nSFX S a üaa a\nSFX S 0 aüaüa .\n\
+                   PFX P Y 1\nPFX P a bü a\nSFX T Y 1\nSFX T üa 0 üa\n";
+        let stems: Vec<_> = (3..=8).flat_map(words).collect();
+        let dic = format!("{}\n{}/SPT\n", stems.len(), stems.join("/SPT\n"));
+        let dictionary =
+            super::super::engine::import(aff.as_bytes(), dic.as_bytes()).expect("fixture");
+        let index = Affixes::new(aff, &dic).expect("fixture");
+        let forms: HashSet<String> = index
+            .forms
+            .iter()
+            .map(|form| index.text(form))
+            .map(|(first, second)| [first, second].concat())
+            .collect();
+        for typo in ["aaaa", "büaaüa", "xaüaüaü", "aüaüaüaüa", "aaaüaüaaüüab"] {
+            let input: Vec<_> = typo.chars().collect();
+            let mut expected: Vec<_> = forms
+                .iter()
+                .filter(|form| distance(&input, &form.chars().collect::<Vec<_>>()) <= 2)
+                // Hunspell prefers the entry to a derivation with the same spelling.
+                .filter(|form| !stems.contains(form))
+                .cloned()
+                .collect();
+            expected.sort_unstable();
+            assert!(!expected.is_empty(), "{typo}");
+            let mut words = Vec::new();
+            index.add(&dictionary, typo, &mut words);
+            assert_eq!(words, expected, "{typo}");
         }
     }
 

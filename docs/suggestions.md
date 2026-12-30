@@ -724,6 +724,57 @@ typos per locale changed little (de_DE 2.26 to 2.24 ms, de_AT 2.13 to
 2.15 ms, en_US 0.77 to 0.75 ms). All 2,118 ordered lists matched without
 timeouts. Live Rust allocations after dictionary loading were unchanged.
 
+### Ruling out impossible endings and sharing work between forms
+
+An edit leaves the rest of the word unchanged. Before trying edits, the
+search now finds the longest part at the end of the input with which a
+correct word could end. It considers entries, suffixes, prefixes and compound
+parts, and skips every edit that would keep an impossible ending. Candidates
+that remain first go through one pass over the affix texts. It rejects a word
+when no combination of affixes leads to an entry, before any flags or
+conditions are checked. Both checks can let impossible words through, but
+never reject a correct one. Dictionaries with directives that change letters
+at the boundaries of compounds, and a few others, do without the check of
+endings.
+
+The entries of each length are now sorted. Those with a common beginning are
+next to each other, so the index knows the exact score of every entry
+without comparing beginnings one by one. The search first counts scores to
+find the one that 100 roots reach, and then collects only those. If the last
+of them are homonyms, it repeats the search in the order of the dictionary
+to keep the same ones.
+
+The search for inflected forms groups them by their first seven letters. It
+looks up similar groups and aligns the common beginning only once. This
+replaces the masks from an earlier step. The edit cost of the ranking no
+longer allocates memory for ordinary words.
+
+We compared 550 queries per locale against `c79a674` without timeouts,
+alternating the build order over four local release runs. They are the 150
+contextual typos from the previous steps and 400 typos from the
+[independent sources](core-ranking.md). The table uses the fastest of the four runs for each
+query and for loading, because other programs were using the machine. It
+cannot be compared directly with the medians in the previous tables.
+
+| Locale | Median (ms) | p95 (ms) | Load (ms) | Live heap (MB) |
+| --- | ---: | ---: | ---: | ---: |
+| de_DE | 1.63 → 0.56 | 4.15 → 1.68 | 293 → 216 | 92.5 → 93.7 |
+| de_AT | 1.60 → 0.56 | 4.16 → 1.73 | 291 → 215 | 94.0 → 94.8 |
+| en_US | 0.60 → 0.22 | 1.09 → 0.50 | 59 → 44 | 27.4 → 29.2 |
+
+On the 150 synthetic German compound queries, median latency dropped from
+2.81 to 1.02 ms. The new indexes take longer to build, but loading now builds
+them on several threads while it reads the ranking data. In return, the peak
+memory grew by 19 to 27 MB for the German dictionaries and by 11 MB for
+en_US. Without threads, loading a German dictionary takes about a third
+longer than before.
+
+All 11,660 ordered lists matched. They cover the queries above, the
+comparison lists from the previous steps, 150 synthetic German compounds and
+9,542 queries with typos from the independent sources, where both German
+dictionaries share the same typos. Random tests with small dictionaries
+compare the search with and without these shortcuts.
+
 ### Learning from observed spelling errors
 
 The offline experiment reranks the first ten candidates from `expanded`.

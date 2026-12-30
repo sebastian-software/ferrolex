@@ -27,14 +27,19 @@ use crate::fragment_checker::{EverythingPossible, FragmentChecker};
 use crate::generating_suggester::GeneratingSuggester;
 use crate::hunspell::Hunspell;
 use crate::modifying_suggester::ModifyingSuggester;
+use crate::ranking::background;
 use crate::suggestible_entry_cache::SuggestibleEntryCache;
 use crate::suggestion::{Suggestion, Suggestions};
 use crate::timeout::{Checked, TimeLimit};
 use crate::word_beginnings::{CompoundStarts, WordBeginnings};
 use crate::word_case::WordCase;
+use crate::word_endings::WordEndings;
 
 /// Longer words get no suggestions.
 pub(crate) const MAX_WORD_LENGTH: usize = 100;
+
+/// Fewer words of the same length are cheap to scan.
+const MIN_INDEXED_WORDS: usize = 256;
 
 /// How often a word is split at its dashes, and then the parts again. They only have
 /// dashes if `ICONV` adds some.
@@ -63,18 +68,40 @@ pub(crate) struct Suggester<'d> {
 #[derive(Debug, Default)]
 pub(crate) struct SuggesterCache {
     pub(crate) compound_starts: Option<CompoundStarts>,
+    pub(crate) endings: Option<WordEndings>,
     entries: OnceLock<SuggestibleEntryCache>,
     beginnings: OnceLock<Option<WordBeginnings>>,
 }
 
 impl SuggesterCache {
-    pub(crate) fn prepare(&mut self, dictionary: &Dictionary) {
-        self.compound_starts = CompoundStarts::new(dictionary);
-        self.entries.get_or_init(|| {
-            let mut entries = SuggestibleEntryCache::new(dictionary);
-            entries.index(dictionary);
-            entries
-        });
+    /// Collects all data at once, also what is too expensive to collect for only a few
+    /// words.
+    pub(crate) fn prepared(dictionary: &Dictionary, use_threads: bool) -> Self {
+        std::thread::scope(|scope| {
+            let endings = background(scope, use_threads, || WordEndings::new(dictionary));
+            let entries = background(scope, use_threads, || {
+                let mut entries = SuggestibleEntryCache::new(dictionary);
+                entries.index(dictionary, MIN_INDEXED_WORDS);
+                entries
+            });
+            Self {
+                compound_starts: Some(CompoundStarts::new(dictionary)),
+                endings: endings(),
+                entries: OnceLock::from(entries()),
+                beginnings: OnceLock::new(),
+            }
+        })
+    }
+
+    /// Uses the index even for the few entries of a test.
+    #[cfg(test)]
+    pub(crate) fn prepared_with_small_index(dictionary: &Dictionary) -> Self {
+        let mut entries = SuggestibleEntryCache::new(dictionary);
+        entries.index(dictionary, 1);
+        Self {
+            entries: OnceLock::from(entries),
+            ..Self::prepared(dictionary, false)
+        }
     }
 
     /// The dictionary entries, stored as fast-to-iterate plain words.

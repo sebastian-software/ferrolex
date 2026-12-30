@@ -45,6 +45,7 @@ mod flag_enumerator;
 mod flags;
 mod fragment_checker;
 mod generating_suggester;
+mod hash_filter;
 mod hunspell;
 mod loading;
 #[cfg(test)]
@@ -62,6 +63,7 @@ mod priority_queue;
 mod random_tests;
 mod ranking;
 mod rep_entry;
+mod root_filter;
 mod stemmer;
 mod suggester;
 mod suggestible_entry_cache;
@@ -71,6 +73,7 @@ mod trigram_scorer;
 mod word_beginnings;
 mod word_case;
 mod word_context;
+mod word_endings;
 #[cfg(test)]
 mod word_form_generator;
 mod word_storage;

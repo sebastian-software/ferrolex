@@ -22,6 +22,7 @@
 use std::borrow::Cow;
 
 use crate::flag_enumerator::FlagSetId;
+use crate::hash_filter::HashFilter;
 
 const OFFSET_BITS: u32 = 25;
 const OFFSET_MASK: u32 = (1 << OFFSET_BITS) - 1;
@@ -35,7 +36,7 @@ const INVERSE_31: u32 = 0xbdef_7bdf;
 
 /// Java's hash of a string: a polynomial in 31, so that it can follow changes at both
 /// ends of the word.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub(crate) struct WordHash(u32);
 
 impl WordHash {
@@ -68,11 +69,10 @@ impl WordHash {
         (hash ^ hash >> 12).wrapping_mul(0x297a_2d39) ^ hash >> 15
     }
 
-    /// The index in a hash table, and one of eight bits that is independent of it.
-    fn place(self, table_length: usize) -> (usize, u8) {
+    /// The index in a hash table.
+    fn place(self, table_length: usize) -> usize {
         // Java's remainder has the sign of the hash, which Lucene then drops.
-        let hash = self.0.cast_signed().unsigned_abs() as usize;
-        (hash % table_length, 1 << (hash / table_length % 8))
+        self.0.cast_signed().unsigned_abs() as usize % table_length
     }
 }
 
@@ -104,9 +104,8 @@ pub(crate) struct WordStorage {
     ///   whether the entry makes sense in suggestions, and the length of the entry
     ///   or [`MAX_STORED_LENGTH`] if it is longer
     hash_table: Box<[u32]>,
-    /// For every place in the hash table the bits of the entries there, to rule out
-    /// most of the words that are not in the dictionary.
-    bits: Box<[u8]>,
+    /// Rules out most of the words that are not in the dictionary.
+    filter: HashFilter,
     /// The word entries, with all numbers in a variable-length format:
     ///
     /// - the word's last character
@@ -205,20 +204,22 @@ pub(crate) struct Entry<'e> {
 impl WordStorage {
     /// Whether there can be a word with this hash.
     pub(crate) fn might_contain(&self, hash: WordHash) -> bool {
-        let (index, bit) = hash.place(self.hash_table.len());
-        self.bits[index] & bit != 0
+        self.filter.might_contain(hash)
     }
 
     pub(crate) fn lookup(&self, word: Joined<'_>) -> Option<Forms<'_>> {
-        let (index, bit) = word.hash.place(self.hash_table.len());
-        if self.bits[index] & bit == 0 {
+        if !self.filter.might_contain(word.hash) {
             return None;
         }
-        let entry_code = self.hash_table[index];
+        let entry_code = self.hash_table[word.hash.place(self.hash_table.len())];
         let length = word.first.len() + word.second.len();
         let mut prefix = word.chars();
         let last_char = prefix.next_back()?;
         let mut position = entry_code & OFFSET_MASK;
+        if position == 0 {
+            // The filter can be wrong, no word has such a hash.
+            return None;
+        }
         let mut mask = entry_code >> OFFSET_BITS;
         loop {
             let mut reader = self.reader(position);
@@ -444,7 +445,7 @@ pub(crate) struct EntryFlags {
 pub(crate) struct Builder {
     has_custom_morph_data: bool,
     hash_table: Vec<u32>,
-    bits: Vec<u8>,
+    filter: HashFilter,
     chain_lengths: Vec<u8>,
     word_data: Vec<u8>,
     current_entry: Vec<char>,
@@ -463,7 +464,7 @@ impl Builder {
         Self {
             has_custom_morph_data,
             hash_table: vec![0; word_count.max(1)],
-            bits: vec![0; word_count.max(1)],
+            filter: HashFilter::with_capacity(word_count),
             chain_lengths: vec![0; word_count.max(1)],
             // The zero position is the root and contains nothing.
             word_data: vec![0],
@@ -537,8 +538,9 @@ impl Builder {
         }
 
         let position = self.position()?;
-        let (index, bit) = WordHash::of(&entry).place(self.hash_table.len());
-        self.bits[index] |= bit;
+        let hash = WordHash::of(&entry);
+        self.filter.add(hash);
+        let index = hash.place(self.hash_table.len());
         let previous_code = self.hash_table[index];
         let mask = if previous_code == 0 {
             0
@@ -596,7 +598,7 @@ impl Builder {
             max_entry_length: self.max_entry_length,
             has_custom_morph_data: self.has_custom_morph_data,
             hash_table: self.hash_table.into_boxed_slice(),
-            bits: self.bits.into_boxed_slice(),
+            filter: self.filter,
             word_data: self.word_data.into_boxed_slice(),
         })
     }

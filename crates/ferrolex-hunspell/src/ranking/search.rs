@@ -1,17 +1,43 @@
 //! Candidate expansion for the three UTF-8 benchmark dictionaries only.
 //! Their flags occupy one character. Never treat corpus tokens as dictionary entries.
-use super::engine::{AcceptedPiece, Explanation, HunspellDictionary};
-use super::{Result, common::Matcher};
+use super::engine::HunspellDictionary;
+use super::{
+    Result,
+    common::{Matcher, Part},
+};
+use rustc_hash::FxHashSet;
 use std::collections::HashSet;
 
-const PREFIX: usize = 7;
+/// The length of the indexed beginnings of words.
+pub(super) const PREFIX: usize = 7;
+
+/// Dictionary entries that must not be suggested, in lower case.
+#[derive(Default)]
+pub(super) struct Restricted(FxHashSet<String>);
+
+impl Restricted {
+    pub(super) fn insert(&mut self, word: &str) {
+        self.0.insert(word.to_lowercase());
+    }
+
+    pub(super) fn contains(&self, word: &str) -> bool {
+        !self.0.is_empty() && self.0.contains(&word.to_lowercase())
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
     pub(super) roots: Vec<&'a str>,
-    restricted: HashSet<String>,
+    restricted: Restricted,
     // Each distinct prefix points to a range of sorted roots.
     starts: Vec<u32>,
+    prefixes: Prefixes,
+}
+
+/// Finds the distinct word beginnings that a word within two edits can have.
+/// The IDs are the positions in the order in which the prefixes were added.
+#[derive(Default)]
+pub(super) struct Prefixes {
     // Bucket offsets into a flat array of prefix IDs. Hash collisions
     // only add candidates to the final distance check.
     offsets: Vec<u32>,
@@ -20,10 +46,10 @@ pub(super) struct Index<'a> {
 
 // For two edits, both prefixes can reach a common subsequence by dropping
 // at most two characters each. Use a short prefix to bound index size.
-fn signatures(word: &str, mask: usize, mut visit: impl FnMut(usize)) {
+fn signatures(word: impl Iterator<Item = char>, mask: usize, mut visit: impl FnMut(usize)) {
     let mut chars = [0u32; PREFIX];
     let mut n = 0;
-    for ch in word.chars().take(PREFIX) {
+    for ch in word.take(PREFIX) {
         chars[n] = u32::from(ch);
         n += 1;
     }
@@ -49,6 +75,61 @@ fn signatures(word: &str, mask: usize, mut visit: impl FnMut(usize)) {
     }
     if n <= PREFIX - 2 {
         emit(prefix);
+    }
+}
+
+impl Prefixes {
+    /// Indexes the beginnings of `count` texts, which should be distinct.
+    pub(super) fn new<I: Iterator<Item = char>>(
+        count: usize,
+        text: impl Fn(usize) -> I,
+    ) -> Result<Self> {
+        // Count first, then fill backwards so the same offsets double as
+        // write cursors. No global sort or temporary array of (key, id) pairs.
+        // At most (PREFIX + 1) * (PREFIX + 2) / 2 pairs per prefix,
+        // even when all signatures collide in one bucket.
+        let max_keys = (PREFIX + 1) * (PREFIX + 2) / 2;
+        // Each prefix generates up to 21 postings. A 16 MiB dictionary
+        // cannot contain more than 2^24 distinct nonempty prefixes.
+        if count > (u32::MAX as usize / max_keys).min(1 << 24) {
+            return Err("too many prefixes".into());
+        }
+        let buckets = count.next_power_of_two().min(1 << 19) * 4;
+        let mask = buckets - 1;
+        let mut offsets = vec![0_u32; buckets + 1];
+        for id in 0..count {
+            signatures(text(id), mask, |bucket| offsets[bucket] += 1);
+        }
+        let mut size = 0;
+        for offset in &mut offsets {
+            size += *offset;
+            *offset = size;
+        }
+        let mut entries = vec![[0; 3]; size as usize];
+        for id in 0..count {
+            let [a, b, c, _] = u32::try_from(id)?.to_le_bytes();
+            signatures(text(id), mask, |bucket| {
+                offsets[bucket] -= 1;
+                entries[offsets[bucket] as usize] = [a, b, c];
+            });
+        }
+        Ok(Self { offsets, entries })
+    }
+
+    /// The IDs in ascending order. Some of them are too different.
+    pub(super) fn near(&self, input: &[char]) -> Vec<u32> {
+        let mut ids = Vec::new();
+        signatures(input.iter().copied(), self.offsets.len() - 2, |bucket| {
+            let range = self.offsets[bucket] as usize..self.offsets[bucket + 1] as usize;
+            ids.extend(
+                self.entries[range]
+                    .iter()
+                    .map(|&[a, b, c]| u32::from_le_bytes([a, b, c, 0])),
+            );
+        });
+        ids.sort_unstable();
+        ids.dedup();
+        ids
     }
 }
 
@@ -87,7 +168,7 @@ impl<'a> Index<'a> {
             if excluded.iter().any(|flag| flags.contains(flag)) {
                 blocked.insert(word);
                 if restricted.iter().any(|flag| flags.contains(flag)) {
-                    index.restricted.insert(word.to_lowercase());
+                    index.restricted.insert(word);
                 }
             } else if word
                 .chars()
@@ -111,40 +192,9 @@ impl<'a> Index<'a> {
             }
             index.starts.push(u32::try_from(id)?);
         }
-        // Count first, then fill backwards so the same offsets double as
-        // write cursors. No global sort or temporary array of (key, id) pairs.
-        // At most (PREFIX + 1) * (PREFIX + 2) / 2 pairs per prefix,
-        // even when all signatures collide in one bucket.
-        let max_keys = (PREFIX + 1) * (PREFIX + 2) / 2;
-        if index.starts.len() > u32::MAX as usize / max_keys {
-            return Err("too many prefixes".into());
-        }
-        let buckets = index.starts.len().next_power_of_two().min(1 << 19) * 4;
-        let mask = buckets - 1;
-        index.offsets = vec![0; buckets + 1];
-        let mut size = 0_u32;
-        for &start in &index.starts {
-            signatures(index.roots[start as usize], mask, |bucket| {
-                index.offsets[bucket] += 1;
-            });
-        }
-        for offset in &mut index.offsets {
-            size += *offset;
-            *offset = size;
-        }
-        // Each prefix generates up to 21 postings. A 16 MiB dictionary
-        // cannot contain more than 2^24 distinct nonempty prefixes.
-        if index.starts.len() > 1 << 24 {
-            return Err("too many prefix IDs".into());
-        }
-        index.entries = vec![[0; 3]; size as usize];
-        for (id, &start) in index.starts.iter().enumerate() {
-            let [a, b, c, _] = u32::try_from(id)?.to_le_bytes();
-            signatures(index.roots[start as usize], mask, |bucket| {
-                index.offsets[bucket] -= 1;
-                index.entries[index.offsets[bucket] as usize] = [a, b, c];
-            });
-        }
+        index.prefixes = Prefixes::new(index.starts.len(), |id| {
+            index.roots[index.starts[id] as usize].chars()
+        })?;
         index.starts.push(u32::try_from(index.roots.len())?);
         Ok(index)
     }
@@ -152,18 +202,9 @@ impl<'a> Index<'a> {
     pub(super) fn nearby(&self, typo: &str) -> Vec<&str> {
         let input: Vec<_> = typo.chars().collect();
         let matcher = Matcher::new(&input);
-        let mut ids = Vec::new();
-        signatures(typo, self.offsets.len() - 2, |bucket| {
-            let range = self.offsets[bucket] as usize..self.offsets[bucket + 1] as usize;
-            ids.extend(
-                self.entries[range]
-                    .iter()
-                    .map(|&[a, b, c]| u32::from_le_bytes([a, b, c, 0])),
-            );
-        });
-        ids.sort_unstable();
-        ids.dedup();
-        ids.into_iter()
+        self.prefixes
+            .near(&input)
+            .into_iter()
             .flat_map(|id| {
                 let i = id as usize;
                 self.starts[i] as usize..self.starts[i + 1] as usize
@@ -175,19 +216,20 @@ impl<'a> Index<'a> {
 
     // Check an inflection or compound with the real affix rules. A stem
     // restricted to compounds or requiring an affix is valid in that role.
-    pub(super) fn derived(&self, dictionary: &HunspellDictionary, word: &str) -> bool {
-        if self.restricted.contains(&word.to_lowercase()) {
+    pub(super) fn derived(&self, mut parts_of: impl FnMut(&str) -> Vec<Part>, word: &str) -> bool {
+        if self.restricted.contains(word) {
             return false;
         }
-        let Explanation::Accepted(parts) = dictionary.explain(word) else {
-            return false;
+        let parts = parts_of(word);
+        let is_derived = match &parts[..] {
+            [] => false,
+            [part] => part.has_affixes,
+            _ => true,
         };
-        let allowed = |stem: &str| !self.restricted.contains(&stem.to_lowercase());
-        match parts.as_slice() {
-            [AcceptedPiece::Word(d)] => !d.affixes.is_empty() && allowed(&d.stem),
-            [AcceptedPiece::Compound(parts)] => parts.iter().all(|d| allowed(&d.stem)),
-            _ => false,
-        }
+        is_derived
+            && !parts
+                .iter()
+                .any(|part| self.restricted.contains(&part.stem))
     }
 
     pub(super) fn add_forms(
@@ -214,10 +256,11 @@ impl<'a> Index<'a> {
         let mut candidate = Vec::with_capacity(chars.len() + 3);
         let possible = super::prefix_checker(dictionary, &chars, letters);
         let mut contains = super::batch_checker(dictionary);
+        let mut parts_of = super::part_finder(dictionary);
         let mut check = |value: &[char]| {
             if contains(value) {
                 let word: String = value.iter().collect();
-                if !words.contains(&word) && self.derived(dictionary, &word) {
+                if !words.contains(&word) && self.derived(&mut parts_of, &word) {
                     words.push(word);
                 }
             }
@@ -279,7 +322,7 @@ mod tests {
             index.add_forms(&dictionary, "en_US", typo, &mut words);
             assert!(words.iter().any(|w| w == target), "{typo}: {words:?}");
         }
-        assert!(!index.derived(&dictionary, "planets"));
+        assert!(!index.derived(super::super::part_finder(&dictionary), "planets"));
         let mut words = vec!["plants".to_owned()];
         index.add_forms(&dictionary, "en_US", "plnts", &mut words);
         assert_eq!(words, ["plants"]);
@@ -308,7 +351,7 @@ mod tests {
                     expected.insert((key ^ (key >> 16)) as usize);
                 }
                 let mut actual = HashSet::new();
-                signatures(&word, usize::MAX, |key| {
+                signatures(word.chars(), usize::MAX, |key| {
                     actual.insert(key);
                 });
                 assert_eq!(actual, expected, "{word}");

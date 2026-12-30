@@ -418,7 +418,9 @@ fn the_time_limit_stops_the_check_of_conditions() {
         let prefixes = affixes("PFX", 'A', 10, |flag| format!("0 x/{flag} {condition}"));
         let long = repeated(127);
         let affix = format!("SET UTF-8\nFLAG UTF-8\nICONV 1\nICONV q {long}\n{prefixes}");
-        assert_is_stopped(&load(&affix, "1\nz/A\n"), "xq");
+        // The conditions only matter if an entry remains without the prefix.
+        let words = format!("2\nz/A\n{long}\n");
+        assert_is_stopped(&load(&affix, &words), "xq");
     }
 }
 

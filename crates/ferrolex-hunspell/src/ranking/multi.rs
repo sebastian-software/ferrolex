@@ -84,6 +84,7 @@ impl<'a> Multi<'a> {
         let mask = inventory(input.iter().copied());
         let title = input[0].is_uppercase();
         let mut added = Vec::new();
+        let mut parts_of = super::part_finder(dictionary);
         let mut titled = String::new();
         for len in n - RADIUS..=n + RADIUS {
             let bucket = &self.lengths[len];
@@ -124,7 +125,7 @@ impl<'a> Multi<'a> {
                 }
                 // Frequencies are evidence of usage only. Require a real
                 // derivation for tokens that did not come from the root index.
-                if !corpus || index.derived(dictionary, word) {
+                if !corpus || index.derived(&mut parts_of, word) {
                     added.push(word.to_owned());
                 }
             }

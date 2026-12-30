@@ -1,4 +1,11 @@
 use super::{engine, search};
+
+/// A dictionary entry behind a correct word, or behind a part of a compound.
+pub(super) struct Part {
+    pub(super) stem: String,
+    pub(super) has_affixes: bool,
+}
+
 // Optimal string alignment distance. One adjacent swap costs one edit.
 pub(super) fn distance(a: &[char], b: &[char]) -> usize {
     let mut prev: Vec<_> = (0..=b.len()).collect();
@@ -57,30 +64,60 @@ impl<'a> Matcher<'a> {
         if n.abs_diff(word.chars().count()) > R {
             return R + 1;
         }
-        // Each row holds the reachable prefix lengths at budgets 0..=3.
-        // Before reading any characters only deletions are possible.
-        let mut prev = [1u32, 3, 7, 15];
-        let mut older = [0; 4];
-        let mut last = 0;
-        for ch in word.chars() {
-            let matching = self.positions(ch);
-            let mut row = [0; 4];
-            row[0] = (prev[0] & matching) << 1;
-            for k in 1..=R {
-                // A swap consumes both letters at once, so it cannot overlap
-                // another edit. Other transitions use the ordinary OSA rows.
-                let swap = ((older[k - 1] & matching) << 1) & last;
-                let advance = (prev[k] & matching) | prev[k - 1] | row[k - 1] | swap;
-                row[k] = prev[k - 1] | (advance << 1);
-            }
-            if row[R] == 0 {
-                return R + 1;
-            }
-            older = prev;
-            prev = row;
-            last = matching;
+        let mut state = State::new();
+        if word.chars().all(|ch| self.advance::<R>(&mut state, ch)) {
+            self.finish::<R>(&state)
+        } else {
+            R + 1
         }
-        (0..=R).find(|&k| prev[k] & (1 << n) != 0).unwrap_or(R + 1)
+    }
+
+    /// Reads one more character of a word. Returns false once every
+    /// continuation needs more than `R` edits. Inputs are limited to 31 characters.
+    pub(super) fn advance<const R: usize>(&self, state: &mut State, ch: char) -> bool {
+        const { assert!(R <= 3) }
+        let matching = self.positions(ch);
+        let State { prev, older, last } = state;
+        let mut row = [0; 4];
+        row[0] = (prev[0] & matching) << 1;
+        for k in 1..=R {
+            // A swap consumes both letters at once, so it cannot overlap
+            // another edit. Other transitions use the ordinary OSA rows.
+            let swap = ((older[k - 1] & matching) << 1) & *last;
+            let advance = (prev[k] & matching) | prev[k - 1] | row[k - 1] | swap;
+            row[k] = prev[k - 1] | (advance << 1);
+        }
+        *older = *prev;
+        *prev = row;
+        *last = matching;
+        row[R] != 0
+    }
+
+    /// The distance for the characters read so far, up to `R` or `R + 1`.
+    pub(super) fn finish<const R: usize>(&self, state: &State) -> usize {
+        let end = 1 << self.input.len();
+        (0..=R).find(|&k| state.prev[k] & end != 0).unwrap_or(R + 1)
+    }
+}
+
+/// Where an alignment stands after reading part of a word. Copies let words
+/// with the same beginning share its cost.
+#[derive(Clone, Copy)]
+pub(super) struct State {
+    // Each row holds the reachable prefix lengths at budgets 0..=3.
+    prev: [u32; 4],
+    older: [u32; 4],
+    last: u32,
+}
+
+impl State {
+    /// Before reading any characters only deletions are possible.
+    pub(super) fn new() -> Self {
+        Self {
+            prev: [1, 3, 7, 15],
+            older: [0; 4],
+            last: 0,
+        }
     }
 }
 

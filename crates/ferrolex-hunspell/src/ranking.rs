@@ -7,12 +7,17 @@ mod search;
 
 use crate as engine;
 use crate::HunspellDictionary;
+use crate::explanation::Derivations;
+use crate::suggester::SuggesterCache;
 use ferrolex_suggest::{LearnedRanker, error_model};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread::{Builder, Scope};
 use std::time::{Duration, Instant};
+
+/// From this size on, threads save more time than they cost.
+const LARGE: usize = 256 * 1024;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -80,18 +85,34 @@ impl HunspellDictionary {
     /// Missing, malformed or unsupported data keeps ordinary suggestions.
     #[must_use]
     pub fn with_ranking(
-        mut self,
+        self,
         locale: &str,
         aff: &[u8],
         dic: &[u8],
         frequencies: &str,
         weights: &str,
     ) -> Self {
-        self.ranking = Ranking::load(locale, aff, dic, frequencies, weights, None)
-            .ok()
-            .map(Box::new);
-        if self.has_ranking() {
-            self.suggester_cache.prepare(&self.dictionary);
+        self.with_loaded_ranking(dic.len(), || {
+            Ranking::load(locale, aff, dic, frequencies, weights, None)
+        })
+    }
+
+    fn with_loaded_ranking(
+        mut self,
+        dictionary_size: usize,
+        load: impl FnOnce() -> Result<Ranking>,
+    ) -> Self {
+        let use_threads = dictionary_size >= LARGE;
+        let cache = std::thread::scope(|scope| {
+            let dictionary = &self.dictionary;
+            let cache = background(scope, use_threads && self.extended_suggestions, || {
+                SuggesterCache::prepared(dictionary, use_threads)
+            });
+            self.ranking = load().ok().map(Box::new);
+            (self.extended_suggestions && self.ranking.is_some()).then(cache)
+        });
+        if let Some(cache) = cache {
+            self.suggester_cache = cache;
         }
         self
     }
@@ -99,7 +120,7 @@ impl HunspellDictionary {
     /// Looks for language frequency, optional pair and error files next to a bundled affix file.
     /// Use the same affix and dictionary bytes as for import.
     #[must_use]
-    pub fn with_bundle(mut self, path: &Path, aff: &[u8], dic: &[u8]) -> Self {
+    pub fn with_bundle(self, path: &Path, aff: &[u8], dic: &[u8]) -> Self {
         let Some(locale) = path.file_stem().and_then(|s| s.to_str()) else {
             return self;
         };
@@ -130,13 +151,9 @@ impl HunspellDictionary {
             return self;
         };
         let pairs = if contextual { file_for("pairs") } else { None };
-        self.ranking = Ranking::load(locale, aff, dic, &freq, &weights, pairs.as_deref())
-            .ok()
-            .map(Box::new);
-        if self.has_ranking() {
-            self.suggester_cache.prepare(&self.dictionary);
-        }
-        self
+        self.with_loaded_ranking(dic.len(), || {
+            Ranking::load(locale, aff, dic, &freq, &weights, pairs.as_deref())
+        })
     }
 
     /// Whether this dictionary uses a language model to rank suggestions.
@@ -148,7 +165,7 @@ impl HunspellDictionary {
 
 // Keep the same initialization path on platforms without thread support.
 // Only borrow immutable inputs so a failed spawn can retry inline.
-fn background<'scope, T: Send + 'scope>(
+pub(crate) fn background<'scope, T: Send + 'scope>(
     scope: &'scope Scope<'scope, '_>,
     enabled: bool,
     build: impl FnOnce() -> T + Copy + Send + 'scope,
@@ -207,6 +224,25 @@ fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&[char]) -> bool
         dictionary.suggester_cache.compound_starts.as_ref(),
     );
     move |word| checker.spell(word) == Ok(true)
+}
+
+// The same for the dictionary entries behind correct words. There are none if a
+// word is not correct or was split, for example at a hyphen.
+fn part_finder(dictionary: &HunspellDictionary) -> impl FnMut(&str) -> Vec<common::Part> {
+    let mut derivations = Derivations::new(
+        &dictionary.dictionary,
+        dictionary.suggester_cache.compound_starts.as_ref(),
+    );
+    move |word| {
+        let parts = derivations.parts(&crate::to_chars(word));
+        parts
+            .into_iter()
+            .map(|part| common::Part {
+                stem: part.root.word.into_iter().collect(),
+                has_affixes: !part.root.affixes.is_empty(),
+            })
+            .collect()
+    }
 }
 
 impl Ranking {
@@ -269,7 +305,7 @@ impl Ranking {
                     let file = std::fs::File::open(pair_path?).ok()?;
                     pairs::Pairs::load(std::io::BufReader::new(file), freq, language)
                 });
-                let forms = background(scope, data.dic.len() >= 256 * 1024, || {
+                let forms = background(scope, data.dic.len() >= LARGE, || {
                     affix::Affixes::new(&data.aff, &data.dic).map_err(|e| e.to_string())
                 });
                 let mut counts =

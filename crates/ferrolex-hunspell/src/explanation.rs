@@ -4,6 +4,7 @@ use crate::affix_condition::AffixKind;
 use crate::dictionary::{AffixId, Dictionary};
 use crate::flags::Flag;
 use crate::hunspell::{Finding, FoundPart, Hunspell, Root};
+use crate::word_beginnings::CompoundStarts;
 
 /// Why a dictionary accepts or rejects a word.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -79,10 +80,10 @@ pub enum Rejection {
 }
 
 pub(crate) fn explain(dictionary: &Dictionary, word: &[char]) -> Explanation {
-    let speller = Hunspell::with_findings(dictionary);
+    let mut speller = Hunspell::new(dictionary).recording();
     // There is no time limit, so the check cannot be stopped.
     if speller.spell(word) == Ok(true) {
-        let findings = speller.into_findings();
+        let findings = speller.take_findings();
         return Explanation::Accepted(
             findings
                 .iter()
@@ -91,6 +92,28 @@ pub(crate) fn explain(dictionary: &Dictionary, word: &[char]) -> Explanation {
         );
     }
     Explanation::Rejected(rejection(dictionary, word))
+}
+
+/// Finds the dictionary entries behind related words, without describing the affixes.
+pub(crate) struct Derivations<'d>(Hunspell<'d>);
+
+impl<'d> Derivations<'d> {
+    pub(crate) fn new(
+        dictionary: &'d Dictionary,
+        compound_starts: Option<&'d CompoundStarts>,
+    ) -> Self {
+        Self(Hunspell::for_batch(dictionary, compound_starts).recording())
+    }
+
+    /// The parts of a correct word. There are several if it is a compound, and none if
+    /// the word was split, for example at a hyphen.
+    pub(crate) fn parts(&mut self, word: &[char]) -> Vec<FoundPart> {
+        let is_correct = self.0.spell(word) == Ok(true);
+        match <[Finding; 1]>::try_from(self.0.take_findings()) {
+            Ok([Finding::Word(parts)]) if is_correct => parts,
+            _ => Vec::new(),
+        }
+    }
 }
 
 fn to_string(text: &[char]) -> String {

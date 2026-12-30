@@ -2,14 +2,52 @@
 
 const EDIT: usize = 8;
 
-fn gap(chars: &[char], i: usize, german: bool) -> usize {
-    if !german && matches!(chars[i], '\'' | '’') {
-        3
-    } else if i > 0 && chars[i - 1] == chars[i] {
-        4
+/// Longer words need memory from the heap.
+const STACK: usize = 32;
+
+/// A letter with everything about it that does not depend on the other word.
+#[derive(Clone, Copy, Default)]
+struct Letter {
+    char: char,
+    lower: char,
+    /// The cost if the other word does not have it.
+    gap: usize,
+    /// A letter that can stand for this one and the one before it.
+    merged: Option<char>,
+}
+
+/// Prepares the letters of a word in one of the buffers.
+fn letters<'b>(
+    word: &str,
+    german: bool,
+    stack: &'b mut [Letter; STACK],
+    heap: &'b mut Vec<Letter>,
+) -> &'b [Letter] {
+    let length = word.chars().count();
+    let letters = if length <= STACK {
+        &mut stack[..length]
     } else {
-        EDIT
+        heap.resize(length, Letter::default());
+        &mut heap[..]
+    };
+    let mut previous = None;
+    for (slot, letter) in letters.iter_mut().zip(word.chars()) {
+        let gap = if !german && matches!(letter, '\'' | '’') {
+            3
+        } else if previous == Some(letter) {
+            4
+        } else {
+            EDIT
+        };
+        *slot = Letter {
+            char: letter,
+            lower: letter.to_lowercase().next().unwrap_or(letter),
+            gap,
+            merged: previous.and_then(|previous| merged(previous, letter, german)),
+        };
+        previous = Some(letter);
     }
+    letters
 }
 
 // Approximate key centers in quarter-key units. The input is text, so
@@ -42,56 +80,79 @@ fn spatial(a: char, b: char, german: bool) -> usize {
     }
 }
 
-fn substitute(x: char, y: char, german: bool, geometry: bool) -> usize {
-    if x == y {
-        return 0;
-    }
-    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
-    let (a, b) = (lower(x), lower(y));
-    if a == b {
-        return EDIT;
-    }
-    let keyboard = if german {
-        "qwertzuiopü asdfghjklöä yxcvbnm"
-    } else {
-        "qwertyuiop asdfghjkl zxcvbnm"
-    };
-    if german && matches!((a.min(b), a.max(b)), ('a', 'ä') | ('o', 'ö') | ('u', 'ü')) {
-        return 4;
-    }
-    if geometry {
-        return spatial(a, b, german);
-    }
-    if a != ' '
-        && b != ' '
-        && keyboard.find(a).is_some_and(|i| {
-            keyboard[i + a.len_utf8()..].starts_with(b) || keyboard[..i].ends_with(b)
-        })
-    {
-        return 6;
-    }
-    EDIT
+/// The lowercase letters that cost less than others in place of a letter.
+struct Substitutes {
+    char: char,
+    lower: char,
+    umlaut: Option<char>,
+    neighbors: [Option<char>; 2],
 }
 
-// Match two input letters to one output letter or vice versa.
-fn spelling(pair: &[char], single: char, german: bool) -> bool {
-    if matches!((pair, single), (['p', 'h'], 'f') | (['P', 'h'], 'F')) {
-        return true;
+impl Substitutes {
+    fn of(letter: Letter, german: bool) -> Self {
+        let Letter { char, lower, .. } = letter;
+        let umlaut = match lower {
+            'a' => Some('ä'),
+            'o' => Some('ö'),
+            'u' => Some('ü'),
+            'ä' => Some('a'),
+            'ö' => Some('o'),
+            'ü' => Some('u'),
+            _ => None,
+        };
+        let rows = if german {
+            "qwertzuiopü asdfghjklöä yxcvbnm"
+        } else {
+            "qwertyuiop asdfghjkl zxcvbnm"
+        };
+        let neighbors = match rows.find(lower) {
+            Some(index) if lower != ' ' => [
+                rows[..index].chars().next_back(),
+                rows[index + lower.len_utf8()..].chars().next(),
+            ],
+            _ => [None; 2],
+        };
+        Self {
+            char,
+            lower,
+            umlaut: umlaut.filter(|_| german),
+            neighbors: neighbors.map(|key| key.filter(|&key| key != ' ')),
+        }
     }
-    if !german {
-        return false;
+
+    fn cost(&self, other: Letter, german: bool, geometry: bool) -> usize {
+        if self.char == other.char {
+            0
+        } else if self.lower == other.lower {
+            EDIT
+        } else if self.umlaut == Some(other.lower) {
+            4
+        } else if geometry {
+            spatial(self.lower, other.lower, german)
+        } else if self.neighbors.contains(&Some(other.lower)) {
+            6
+        } else {
+            EDIT
+        }
     }
-    matches!(
-        (pair, single),
-        (['s', 's'], 'ß')
-            | (['S', 'S'], 'ẞ')
-            | (['a', 'e'], 'ä')
-            | (['o', 'e'], 'ö')
-            | (['u', 'e'], 'ü')
-            | (['A', 'e' | 'E'], 'Ä')
-            | (['O', 'e' | 'E'], 'Ö')
-            | (['U', 'e' | 'E'], 'Ü')
-    )
+}
+
+/// The single letter that is spelled like two others.
+fn merged(first: char, second: char, german: bool) -> Option<char> {
+    match (first, second) {
+        ('p', 'h') => Some('f'),
+        ('P', 'h') => Some('F'),
+        _ if !german => None,
+        ('s', 's') => Some('ß'),
+        ('S', 'S') => Some('ẞ'),
+        ('a', 'e') => Some('ä'),
+        ('o', 'e') => Some('ö'),
+        ('u', 'e') => Some('ü'),
+        ('A', 'e' | 'E') => Some('Ä'),
+        ('O', 'e' | 'E') => Some('Ö'),
+        ('U', 'e' | 'E') => Some('Ü'),
+        _ => None,
+    }
 }
 
 /// Weighted optimal string alignment with three rolling rows. Swaps and
@@ -105,28 +166,36 @@ pub fn cost(locale: &str, typo: &str, candidate: &str) -> usize {
 #[must_use]
 pub fn weighted_cost(locale: &str, typo: &str, candidate: &str, geometry: bool) -> usize {
     let german = matches!(locale, "de_DE" | "de_AT");
-    let a: Vec<_> = typo.chars().collect();
-    let b: Vec<_> = candidate.chars().collect();
-    let mut prev = vec![0; b.len() + 1];
-    for j in 0..b.len() {
-        prev[j + 1] = prev[j] + gap(&b, j, german);
+    let (mut stacks, mut heaps) = ([[Letter::default(); STACK]; 2], [Vec::new(), Vec::new()]);
+    let ([stack_a, stack_b], [heap_a, heap_b]) = (&mut stacks, &mut heaps);
+    let a = letters(typo, german, stack_a, heap_a);
+    let b = letters(candidate, german, stack_b, heap_b);
+    let width = b.len() + 1;
+    let mut stack = [0; 3 * (STACK + 1)];
+    let mut heap = Vec::new();
+    let rows = stack.get_mut(..3 * width).unwrap_or_else(|| {
+        heap.resize(3 * width, 0);
+        &mut heap
+    });
+    let (mut prev, rows) = rows.split_at_mut(width);
+    let (mut older, mut row) = rows.split_at_mut(width);
+    for (j, y) in b.iter().enumerate() {
+        prev[j + 1] = prev[j] + y.gap;
     }
-    let mut older = prev.clone();
-    let mut row = prev.clone();
     for (i, &x) in a.iter().enumerate() {
-        let deletion = gap(&a, i, german);
-        row[0] = prev[0] + deletion;
+        let substitutes = Substitutes::of(x, german);
+        row[0] = prev[0] + x.gap;
         for (j, &y) in b.iter().enumerate() {
-            let mut best = (prev[j + 1] + deletion)
-                .min(row[j] + gap(&b, j, german))
-                .min(prev[j] + substitute(x, y, german, geometry));
-            if i > 0 && j > 0 && x == b[j - 1] && y == a[i - 1] {
+            let mut best = (prev[j + 1] + x.gap)
+                .min(row[j] + y.gap)
+                .min(prev[j] + substitutes.cost(y, german, geometry));
+            if i > 0 && j > 0 && x.char == b[j - 1].char && y.char == a[i - 1].char {
                 best = best.min(older[j - 1] + 4);
             }
-            if i > 0 && spelling(&a[i - 1..=i], y, german) {
+            if x.merged == Some(y.char) {
                 best = best.min(older[j] + 3);
             }
-            if j > 0 && spelling(&b[j - 1..=j], x, german) {
+            if y.merged == Some(x.char) {
                 best = best.min(prev[j - 1] + 3);
             }
             row[j + 1] = best;
@@ -158,6 +227,17 @@ mod tests {
     }
 
     #[test]
+    fn long_words_cost_the_same_as_short_ones() {
+        let long = "abcdefg".repeat(5);
+        for (a, b, expected) in [("", "", 0), ("a", "p", 8), ("ph", "f", 3), ("yt", "ty", 4)] {
+            let (a, b) = (format!("{long}{a}"), format!("{long}{b}"));
+            assert_eq!(cost("en_US", &a, &b), expected);
+        }
+        assert_eq!(cost("en_US", &long, ""), 8 * 35);
+        assert_eq!(cost("en_US", "", &long), 8 * 35);
+    }
+
+    #[test]
     fn costs_work_in_both_directions() {
         for (locale, a, b, expected) in [
             ("en_US", "", "", 0),
@@ -179,6 +259,9 @@ mod tests {
             ("en_US", "", "猫", 8),
             ("de_DE", "über", "üebr", 4),
             ("de_DE", "Gruesse", "Grüße", 6),
+            ("de_DE", "UEBER", "ÜBER", 3),
+            ("en_US", "Photo", "Foto", 3),
+            ("en_US", "Gruesse", "Grüße", 28),
         ] {
             assert_eq!(cost(locale, a, b), expected, "{locale}: {a} -> {b}");
             assert_eq!(cost(locale, b, a), expected, "{locale}: {b} -> {a}");
