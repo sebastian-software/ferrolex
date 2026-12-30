@@ -27,6 +27,7 @@ use crate::affix_trie::AffixNode;
 use crate::dictionary::{AffixId, Dictionary};
 use crate::error::{ImportError, SourceFile};
 use crate::flags::FlagParsing;
+use crate::generating_suggester::longer_worse_penalty;
 use crate::loading::{ImportOptions, load};
 use crate::suggestible_entry_cache::SuggestibleEntryCache;
 use crate::to_chars;
@@ -74,12 +75,13 @@ fn suggestible_words(dictionary: &Dictionary, min: usize, max: usize) -> BTreeSe
     let mut cached = BTreeSet::new();
     let scorer = crate::trigram_scorer::TrigramScorer::new(&['a', 'b', 'c']);
     let cache = SuggestibleEntryCache::new(dictionary);
-    let search = cache.search(dictionary, &scorer, min, max, false);
+    let search = cache.search(&scorer, min, max, false);
     let Ok(()) = search.process_words(i32::MIN, |entry| {
         let set = crate::char_set::CharSet::of(entry.root.iter().map(|&c| dictionary.case_fold(c)));
-        assert_eq!(entry.limit, scorer.limit(set));
+        let penalty = longer_worse_penalty(scorer.word.len(), entry.root.len());
+        assert_eq!(entry.limit, scorer.limit(set) - penalty);
         cached.insert(entry.root.iter().collect());
-        Ok::<_, std::convert::Infallible>(0)
+        Ok::<_, std::convert::Infallible>(i32::MIN)
     });
     assert_eq!(words, cached);
     words

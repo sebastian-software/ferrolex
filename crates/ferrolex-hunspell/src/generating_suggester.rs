@@ -22,12 +22,12 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
-use crate::affix_condition::AffixKind;
+use crate::affix_condition::{AffixCondition, AffixKind};
 use crate::affix_trie::AffixNode;
 use crate::chars::is_upper;
-use crate::dictionary::{AffixId, Dictionary};
+use crate::dictionary::Dictionary;
 use crate::flag_enumerator::FlagSetId;
-use crate::flags::SpecialFlag;
+use crate::flags::{Flag, SpecialFlag};
 use crate::hunspell::{Hunspell, find};
 use crate::priority_queue::PriorityQueue;
 use crate::suggestible_entry_cache::{CachedEntry, EntrySearch, SuggestibleEntryCache};
@@ -35,7 +35,7 @@ use crate::suggestion::Suggestions;
 use crate::timeout::Checked;
 use crate::trigram_scorer::TrigramScorer;
 use crate::word_case::WordCase;
-use crate::word_storage::{Forms, common_prefix};
+use crate::word_storage::common_prefix;
 
 const MAX_ROOTS: usize = 100;
 const MAX_WORDS: usize = 100;
@@ -90,6 +90,13 @@ struct WeightedRoot<'w> {
     flag_set: FlagSetId,
 }
 
+/// The best roots of a search with an index.
+struct ReachableRoots<'w> {
+    roots: Vec<WeightedRoot<'w>>,
+    /// The next ones, if there is a place for some of them but not for all.
+    homonyms: Vec<WeightedRoot<'w>>,
+}
+
 /// Keeps the [`MAX_ROOTS`] best roots.
 struct BestRoots<'w> {
     /// The worst element comes first.
@@ -118,17 +125,29 @@ impl<'w> BestRoots<'w> {
             .is_some_and(|worst| worst.is_better(score, word))
     }
 
-    fn push(&mut self, root: WeightedRoot<'w>) {
-        self.queue.push(root);
-        if self.queue.len() > MAX_ROOTS {
-            self.queue.pop();
+    /// Adds the homonyms of a root if they are good enough.
+    fn consider(
+        &mut self,
+        score: i32,
+        root: &[char],
+        flag_sets: impl Iterator<Item = FlagSetId>,
+        word: impl Fn() -> Cow<'w, [char]>,
+    ) {
+        if self.are_better_than(score, root) {
+            return;
         }
-    }
-
-    fn into_sorted(self) -> Vec<WeightedRoot<'w>> {
-        let mut roots = self.queue.into_vec();
-        roots.sort_by(|a, b| a.weighted.cmp(&b.weighted));
-        roots
+        for flag_set in flag_sets {
+            self.queue.push(WeightedRoot {
+                weighted: Weighted {
+                    score,
+                    word: word(),
+                },
+                flag_set,
+            });
+            if self.queue.len() > MAX_ROOTS {
+                self.queue.pop();
+            }
+        }
     }
 }
 
@@ -151,88 +170,114 @@ impl<'s> GeneratingSuggester<'s> {
         original_case: WordCase,
         previous: &Suggestions,
     ) -> Checked<Vec<Vec<char>>> {
-        let roots = self.find_similar_dictionary_entries(word, original_case)?;
-        let pattern = Similarity::new(word);
-        let expanded = self.expand_roots(&pattern, &roots)?;
-        let by_similarity = self.rank_by_similarity(&pattern, expanded)?;
-        self.most_relevant_suggestions(by_similarity, previous)
-    }
-
-    fn find_similar_dictionary_entries(
-        &self,
-        word: &[char],
-        original_case: WordCase,
-    ) -> Checked<Vec<WeightedRoot<'s>>> {
         let dictionary = self.dictionary;
+        // Otherwise a common prefix would not mean that there are common letters.
+        debug_assert!(word.iter().all(|&c| dictionary.case_fold(c) == c));
         let ignore_title_case =
             original_case == WordCase::Lower && !dictionary.directives.has_language(&["de"]);
         let scorer = TrigramScorer::new(word);
         let min_length = word.len().saturating_sub(MAX_ROOT_LENGTH_DIFF).max(1);
         let max_length = word.len() + MAX_ROOT_LENGTH_DIFF;
-        let Some(cache) = self.entry_cache else {
-            let mut best = BestRoots::new();
-            dictionary
-                .words
-                .process_words(min_length, max_length, true, |entry| {
-                    if ignore_title_case
-                        && is_upper(entry.root[0])
-                        && WordCase::of(entry.root) == WordCase::Title
-                    {
-                        return Ok(());
-                    }
-                    self.speller.spend(SCORING_WORK)?;
-                    let lower = entry.root.iter().map(|&c| dictionary.case_fold(c));
-                    let Some(score) = root_score(word, entry.root, scorer.score(lower)) else {
-                        return Ok(());
-                    };
-                    self.consider(&mut best, score, entry.root, entry.forms, || {
-                        Cow::Owned(entry.root.to_vec())
-                    });
-                    Ok(())
-                })?;
-            return Ok(best.into_sorted());
+        let best = if let Some(cache) = self.entry_cache {
+            let mut search = cache.search(&scorer, min_length, max_length, ignore_title_case);
+            let minimum = search.reachable_score(MAX_ROOTS);
+            if minimum > 0
+                && let Some(best) = self.collect_reachable_roots(&scorer, &search, minimum)?
+                && let Some(suggestions) =
+                    self.suggest_from_roots(word, &best.roots, &best.homonyms, previous)?
+            {
+                return Ok(suggestions);
+            }
+            search.restore_order();
+            self.collect_best_roots(&scorer, &search)?
+        } else {
+            self.scan_dictionary(&scorer, min_length, max_length, ignore_title_case)?
         };
-
-        let mut search = cache.search(
-            dictionary,
-            &scorer,
-            min_length,
-            max_length,
-            ignore_title_case,
-        );
-        let minimum = search.reachable_score(MAX_ROOTS);
-        if minimum > 0
-            && let Some(best) = self.collect_reachable_roots(&scorer, &search, minimum)?
-        {
-            return Ok(best);
-        }
-        search.restore_order();
-        let best = self.collect_best_roots(&scorer, &search)?;
-        Ok(best.into_sorted())
+        let suggestions = self.suggest_from_roots(word, &best.queue.into_vec(), &[], previous)?;
+        Ok(suggestions.expect("no uncertain roots"))
     }
 
-    /// Finds the best roots among those with at least the minimum score. Returns nothing
-    /// if there are too few of them, or if the last one is a homonym of others that are
-    /// left out. Which of them Lucene keeps depends on all roots that it has seen.
+    /// Finds the best roots without a cache.
+    fn scan_dictionary(
+        &self,
+        scorer: &TrigramScorer<'_>,
+        min_length: usize,
+        max_length: usize,
+        ignore_title_case: bool,
+    ) -> Checked<BestRoots<'s>> {
+        let dictionary = self.dictionary;
+        let mut best = BestRoots::new();
+        dictionary
+            .words
+            .process_words(min_length, max_length, true, |entry| {
+                if ignore_title_case
+                    && is_upper(entry.root[0])
+                    && WordCase::of(entry.root) == WordCase::Title
+                {
+                    return Ok(());
+                }
+                self.speller.spend(SCORING_WORK)?;
+                let lower = entry.root.iter().map(|&c| dictionary.case_fold(c));
+                let Some(score) = root_score(scorer.word, entry.root, scorer.score(lower)) else {
+                    return Ok(());
+                };
+                // With morphological data, Lucene looks at every second homonym only.
+                let forms = entry.forms.iter().step_by(dictionary.form_step());
+                let flag_sets = forms.map(|form| form.flag_set);
+                best.consider(score, entry.root, flag_sets, || {
+                    Cow::Owned(entry.root.to_vec())
+                });
+                Ok(())
+            })?;
+        Ok(best)
+    }
+
+    /// Only some of the homonyms have a place among the best roots. Which of them Lucene
+    /// keeps depends on all roots that it has seen. Returns nothing if that can change the
+    /// suggestions.
+    fn suggest_from_roots(
+        &self,
+        word: &[char],
+        roots: &[WeightedRoot<'_>],
+        homonyms: &[WeightedRoot<'_>],
+        previous: &Suggestions,
+    ) -> Checked<Option<Vec<Vec<char>>>> {
+        let pattern = Similarity::new(word);
+        let mut expanded = self.expand_roots(&pattern, roots)?;
+        let mut uncertain = Vec::new();
+        if !homonyms.is_empty() {
+            uncertain = self.expand_roots(&pattern, homonyms)?;
+            uncertain.retain(|guess| expanded.binary_search(guess).is_err());
+            if expanded.len() + uncertain.len() > MAX_GUESSES {
+                return Ok(None);
+            }
+            expanded.extend(uncertain.iter().cloned());
+            expanded.sort_unstable();
+        }
+        expanded.truncate(MAX_GUESSES);
+        let by_similarity = self.rank_by_similarity(&pattern, expanded)?;
+        self.most_relevant_suggestions(by_similarity, &uncertain, previous)
+    }
+
+    /// Finds the best roots among those with at least the minimum score, or nothing if
+    /// there are too few of them.
     fn collect_reachable_roots(
         &self,
         scorer: &TrigramScorer<'_>,
         search: &EntrySearch<'s, '_>,
         minimum: i32,
-    ) -> Checked<Option<Vec<WeightedRoot<'s>>>> {
+    ) -> Checked<Option<ReachableRoots<'s>>> {
         let mut roots = Vec::with_capacity(2 * MAX_ROOTS);
         search.process_words(minimum, |entry| {
             self.speller.spend(1 + SCORING_WORK)?;
             if let Some(score) = self.score(scorer, &entry).filter(|&score| score >= minimum) {
-                for form in entry.forms.iter().step_by(self.dictionary.form_step()) {
-                    roots.push(WeightedRoot {
-                        weighted: Weighted {
-                            score,
-                            word: Cow::Borrowed(entry.root),
-                        },
-                        flag_set: form.flag_set,
-                    });
-                }
+                roots.extend(entry.flag_sets.iter().map(|&flag_set| WeightedRoot {
+                    weighted: Weighted {
+                        score,
+                        word: Cow::Borrowed(entry.root),
+                    },
+                    flag_set,
+                }));
             }
             Ok(minimum)
         })?;
@@ -241,12 +286,15 @@ impl<'s> GeneratingSuggester<'s> {
         }
         let by_rank = |a: &WeightedRoot<'_>, b: &WeightedRoot<'_>| a.weighted.cmp(&b.weighted);
         let (_, worst, others) = roots.select_nth_unstable_by(MAX_ROOTS - 1, by_rank);
+        let mut homonyms = Vec::new();
         if others.iter().any(|root| root.weighted == worst.weighted) {
-            return Ok(None);
+            let worst = worst.weighted.clone();
+            homonyms.extend(roots.extract_if(.., |root| root.weighted == worst));
+            roots.retain(|root| root.weighted < worst);
+        } else {
+            roots.truncate(MAX_ROOTS);
         }
-        roots.truncate(MAX_ROOTS);
-        roots.sort_unstable_by(by_rank);
-        Ok(Some(roots))
+        Ok(Some(ReachableRoots { roots, homonyms }))
     }
 
     /// Visits the entries in the order of the dictionary, like Lucene.
@@ -255,18 +303,16 @@ impl<'s> GeneratingSuggester<'s> {
         scorer: &TrigramScorer<'_>,
         search: &EntrySearch<'s, '_>,
     ) -> Checked<BestRoots<'s>> {
-        let word = scorer.word;
         let mut best = BestRoots::new();
         search.process_words(i32::MIN, |entry| {
             self.speller.spend(1)?;
             let floor = |best: &BestRoots<'_>| best.worst().map_or(i32::MIN, |worst| worst.score);
-            let limit = entry.limit - longer_worse_penalty(word.len(), entry.root.len());
-            if floor(&best) > limit {
+            if floor(&best) > entry.limit {
                 return Ok(floor(&best));
             }
             self.speller.spend(SCORING_WORK)?;
             if let Some(score) = self.score(scorer, &entry) {
-                self.consider(&mut best, score, entry.root, entry.forms, || {
+                best.consider(score, entry.root, entry.flag_sets.iter().copied(), || {
                     Cow::Borrowed(entry.root)
                 });
             }
@@ -276,38 +322,16 @@ impl<'s> GeneratingSuggester<'s> {
     }
 
     fn score(&self, scorer: &TrigramScorer<'_>, entry: &CachedEntry<'_>) -> Option<i32> {
-        let score = entry.score.unwrap_or_else(|| {
-            let root = entry.root.iter().copied();
-            if entry.is_lower_case {
-                scorer.score(root)
-            } else {
-                scorer.score(root.map(|c| self.dictionary.case_fold(c)))
-            }
-        });
+        if entry.is_exact {
+            return Some(entry.limit);
+        }
+        let root = entry.root.iter().copied();
+        let score = if entry.is_lower_case {
+            scorer.score(root)
+        } else {
+            scorer.score(root.map(|c| self.dictionary.case_fold(c)))
+        };
         root_score(scorer.word, entry.root, score)
-    }
-
-    fn consider<'w>(
-        &self,
-        best: &mut BestRoots<'w>,
-        score: i32,
-        root: &[char],
-        forms: Forms<'_>,
-        word: impl Fn() -> Cow<'w, [char]>,
-    ) {
-        if best.are_better_than(score, root) {
-            return;
-        }
-        // With morphological data, Lucene looks at every second homonym only.
-        for form in forms.iter().step_by(self.dictionary.form_step()) {
-            best.push(WeightedRoot {
-                weighted: Weighted {
-                    score,
-                    word: word(),
-                },
-                flag_set: form.flag_set,
-            });
-        }
     }
 
     fn expand_roots(
@@ -317,10 +341,13 @@ impl<'s> GeneratingSuggester<'s> {
     ) -> Checked<Vec<Weighted<'static>>> {
         let misspelled = pattern.input;
         let threshold = calculate_threshold(pattern);
+        let affixes = self.affixes_in(misspelled);
         let mut expanded = Vec::new();
+        let mut guesses = OrderedWords::default();
         let mut lower = Vec::new();
         for root in roots {
-            for guess in self.expand_root(&root.weighted.word, root.flag_set, misspelled)? {
+            self.expand_root(&root.weighted.word, root.flag_set, &affixes, &mut guesses)?;
+            for guess in guesses.words.drain(..) {
                 self.speller.spend(misspelled.len() * guess.len())?;
                 lower.clear();
                 lower.extend(guess.iter().map(|&c| self.dictionary.case_fold(c)));
@@ -337,8 +364,56 @@ impl<'s> GeneratingSuggester<'s> {
         // Different roots can lead to the same word.
         expanded.sort_unstable();
         expanded.dedup();
-        expanded.truncate(MAX_GUESSES);
         Ok(expanded)
+    }
+
+    /// Finds all affixes at the start or end of the misspelled word that can change a
+    /// root.
+    fn affixes_in<'w>(&self, misspelled: &'w [char]) -> AffixesInWord<'s, 'w> {
+        let mut suffixes = self.affixes_at(AffixKind::Suffix, misspelled);
+        suffixes.retain(|suffix| suffix.can_be_last);
+        AffixesInWord {
+            suffixes,
+            prefixes: self.affixes_at(AffixKind::Prefix, misspelled),
+        }
+    }
+
+    fn affixes_at<'w>(&self, kind: AffixKind, word: &'w [char]) -> Vec<AffixInWord<'s, 'w>> {
+        let dictionary = self.dictionary;
+        let trie = dictionary.affix_trie(kind);
+        let mut node = AffixNode::ROOT;
+        let mut found = Vec::new();
+        for length in 0..=word.len() {
+            let text = match kind {
+                AffixKind::Prefix => &word[..length],
+                AffixKind::Suffix => &word[word.len() - length..],
+            };
+            let next = match kind {
+                AffixKind::Prefix => text.last(),
+                AffixKind::Suffix => text.first(),
+            };
+            if let Some(&c) = next {
+                let Some(next) = trie.next(node, c) else {
+                    break;
+                };
+                node = next;
+            }
+            found.extend(trie.affixes(node).iter().map(|&id| {
+                let affix = dictionary.affix(id);
+                let special_flags = affix.special_flags;
+                AffixInWord {
+                    text,
+                    flag: affix.flag,
+                    strip_length: dictionary.strip(affix).len(),
+                    condition: dictionary.condition(affix),
+                    is_cross_product: affix.is_cross_product,
+                    can_be_last: !special_flags.contains(SpecialFlag::NeedAffix)
+                        && !special_flags.contains(SpecialFlag::Circumfix)
+                        && !special_flags.contains(SpecialFlag::OnlyInCompound),
+                }
+            }));
+        }
+        found
     }
 
     /// Applies the affixes to a root that also occur in the misspelled word. Only the
@@ -347,108 +422,63 @@ impl<'s> GeneratingSuggester<'s> {
         &self,
         root: &[char],
         flag_set: FlagSetId,
-        misspelled: &[char],
-    ) -> Checked<Vec<Vec<char>>> {
+        affixes: &AffixesInWord<'_, '_>,
+        result: &mut OrderedWords,
+    ) -> Checked<()> {
         let dictionary = self.dictionary;
-        let mut cross_products = OrderedWords::default();
-        let mut result = OrderedWords::default();
         if !dictionary.has_flag(flag_set, dictionary.directives.need_affix) {
             result.add(root.to_vec());
         }
 
-        self.process_affixes(AffixKind::Suffix, misspelled, |suffix_length, suffix| {
-            let Some(stem_length) = root.len().checked_sub(self.strip_length(suffix)) else {
-                return Ok(());
-            };
-            let stem = &root[..stem_length];
-            if !self.has_compatible_flags(flag_set, suffix) || !self.accepts_stem(suffix, stem)? {
-                return Ok(());
+        let mut cross_products = OrderedWords::default();
+        for suffix in &affixes.suffixes {
+            self.speller.spend(AFFIX_WORK)?;
+            if dictionary.has_flag(flag_set, suffix.flag)
+                && let Some(stem_length) = root.len().checked_sub(suffix.strip_length)
+                && self.accepts_stem(suffix, &root[..stem_length])?
+            {
+                let with_suffix = [&root[..stem_length], suffix.text].concat();
+                if suffix.is_cross_product && !affixes.prefixes.is_empty() {
+                    cross_products.add(with_suffix.clone());
+                }
+                result.add(with_suffix);
             }
-            let suffix_text = &misspelled[misspelled.len() - suffix_length..];
-            let with_suffix = [stem, suffix_text].concat();
-            if dictionary.affix(suffix).is_cross_product {
-                cross_products.add(with_suffix.clone());
-            }
-            result.add(with_suffix);
-            Ok(())
-        })?;
+        }
 
         // Cross-product prefixes.
-        self.process_affixes(AffixKind::Prefix, misspelled, |prefix_length, prefix| {
-            let affix = dictionary.affix(prefix);
-            if !dictionary.has_flag(flag_set, affix.flag) || !affix.is_cross_product {
-                return Ok(());
+        for prefix in &affixes.prefixes {
+            self.speller.spend(AFFIX_WORK)?;
+            if !prefix.is_cross_product || !dictionary.has_flag(flag_set, prefix.flag) {
+                continue;
             }
             for suffixed in &cross_products.words {
                 self.speller.spend(AFFIX_WORK)?;
-                if let Some(stem) = suffixed.get(self.strip_length(prefix)..)
+                if let Some(stem) = suffixed.get(prefix.strip_length..)
                     && self.accepts_stem(prefix, stem)?
                 {
-                    result.add([&misspelled[..prefix_length], stem].concat());
+                    result.add([prefix.text, stem].concat());
                 }
             }
-            Ok(())
-        })?;
+        }
 
         // Pure prefixes.
-        self.process_affixes(AffixKind::Prefix, misspelled, |prefix_length, prefix| {
-            if let Some(stem) = root.get(self.strip_length(prefix)..)
-                && self.has_compatible_flags(flag_set, prefix)
+        for prefix in &affixes.prefixes {
+            self.speller.spend(AFFIX_WORK)?;
+            if prefix.can_be_last
+                && dictionary.has_flag(flag_set, prefix.flag)
+                && let Some(stem) = root.get(prefix.strip_length..)
                 && self.accepts_stem(prefix, stem)?
             {
-                result.add([&misspelled[..prefix_length], stem].concat());
-            }
-            Ok(())
-        })?;
-        Ok(result.words)
-    }
-
-    /// Calls the processor for all affixes at the start or end of the word.
-    fn process_affixes(
-        &self,
-        kind: AffixKind,
-        word: &[char],
-        mut processor: impl FnMut(usize, AffixId) -> Checked<()>,
-    ) -> Checked<()> {
-        let trie = self.dictionary.affix_trie(kind);
-        let mut node = AffixNode::ROOT;
-        for length in 0..=word.len() {
-            if length > 0 {
-                let c = match kind {
-                    AffixKind::Prefix => word[length - 1],
-                    AffixKind::Suffix => word[word.len() - length],
-                };
-                let Some(next) = trie.next(node, c) else {
-                    break;
-                };
-                node = next;
-            }
-            for &affix in trie.affixes(node) {
-                self.speller.spend(AFFIX_WORK)?;
-                processor(length, affix)?;
+                result.add([prefix.text, stem].concat());
             }
         }
         Ok(())
     }
 
-    fn has_compatible_flags(&self, flag_set: FlagSetId, affix: AffixId) -> bool {
-        let dictionary = self.dictionary;
-        let affix = dictionary.affix(affix);
-        dictionary.has_flag(flag_set, affix.flag)
-            && !affix.special_flags.contains(SpecialFlag::NeedAffix)
-            && !affix.special_flags.contains(SpecialFlag::Circumfix)
-            && !affix.special_flags.contains(SpecialFlag::OnlyInCompound)
-    }
-
-    fn accepts_stem(&self, affix: AffixId, stem: &[char]) -> Checked<bool> {
-        match self.dictionary.condition(self.dictionary.affix(affix)) {
-            Some(condition) => condition.accepts_stem(stem, self.speller.time_limit),
-            None => Ok(true),
-        }
-    }
-
-    fn strip_length(&self, affix: AffixId) -> usize {
-        self.dictionary.strip(self.dictionary.affix(affix)).len()
+    fn accepts_stem(&self, affix: &AffixInWord<'_, '_>, stem: &[char]) -> Checked<bool> {
+        affix.condition.map_or(Ok(true), |condition| {
+            condition.accepts_stem(stem, self.speller.time_limit)
+        })
     }
 
     fn rank_by_similarity(
@@ -471,8 +501,7 @@ impl<'s> GeneratingSuggester<'s> {
                 });
                 break;
             }
-            let re = pattern.any_mismatch(2, &lower, true)
-                + Similarity::new(&lower).any_mismatch(2, word, true);
+            let re = pattern.common_pairs(&lower);
             let is_different = f64::from(re) < f64::from(to_i32(word.len() + lower.len())) * factor;
             let score = 2 * pattern.lcs(&lower) - to_i32(word.len().abs_diff(lower.len()))
                 + common_character_position_score(word, &lower)
@@ -486,11 +515,13 @@ impl<'s> GeneratingSuggester<'s> {
         Ok(by_similarity)
     }
 
+    /// Returns nothing if the suggestions depend on an uncertain guess.
     fn most_relevant_suggestions(
         &self,
         by_similarity: Vec<Weighted<'_>>,
+        uncertain: &[Weighted<'_>],
         previous: &Suggestions,
-    ) -> Checked<Vec<Vec<char>>> {
+    ) -> Checked<Option<Vec<Vec<char>>>> {
         let mut result: Vec<Vec<char>> = Vec::new();
         let mut has_excellent = false;
         for Weighted { score, word } in by_similarity {
@@ -504,6 +535,9 @@ impl<'s> GeneratingSuggester<'s> {
             // Keep the best n-gram suggestions, unless in ONLYMAXDIFF mode.
             if is_bad && (!result.is_empty() || self.dictionary.directives.only_max_diff) {
                 break;
+            }
+            if uncertain.iter().any(|guess| guess.word == word) {
+                return Ok(None);
             }
             let contains = |other: &[char]| find(&word, other, 0).is_some();
             if !previous.iter().any(|suggestion| contains(&suggestion.raw))
@@ -519,7 +553,7 @@ impl<'s> GeneratingSuggester<'s> {
                 break;
             }
         }
-        Ok(result)
+        Ok(Some(result))
     }
 }
 
@@ -530,6 +564,23 @@ fn root_score(word: &[char], root: &[char], trigram_score: i32) -> Option<i32> {
         trigram_score + to_i32(common_prefix(word, root))
             - longer_worse_penalty(word.len(), root.len())
     })
+}
+
+/// The affixes at the start and end of a misspelled word.
+struct AffixesInWord<'d, 'w> {
+    prefixes: Vec<AffixInWord<'d, 'w>>,
+    suffixes: Vec<AffixInWord<'d, 'w>>,
+}
+
+/// An affix rule whose text is a part of a word.
+struct AffixInWord<'d, 'w> {
+    text: &'w [char],
+    flag: Flag,
+    strip_length: usize,
+    condition: Option<&'d AffixCondition>,
+    is_cross_product: bool,
+    /// Whether the word is complete with this affix.
+    can_be_last: bool,
 }
 
 /// The first [`MAX_WORDS`] different words in insertion order.
@@ -638,18 +689,14 @@ impl<'a> Similarity<'a> {
         let length = self.input.len();
         let mut score = 0;
         for size in 1..=n.min(length) {
-            let hits = ends.count_ones().cast_signed();
-            score += hits;
             if weighted {
-                // A missing substring costs one, with a second penalty at
-                // either edge. A whole-word miss has just one edge penalty.
-                score -= to_i32(length - size + 1) - hits;
-                score -= i32::from(ends & (1 << (size - 1)) == 0);
-                if size < length {
-                    score -= i32::from(ends & (1 << (length - 1)) == 0);
+                score += weighted_score(size, length, ends);
+            } else {
+                let hits = ends.count_ones().cast_signed();
+                score += hits;
+                if hits < 2 {
+                    break;
                 }
-            } else if hits < 2 {
-                break;
             }
             if size == n {
                 break;
@@ -673,6 +720,34 @@ impl<'a> Similarity<'a> {
         self.score(n, other, weighted) - to_i32(penalty)
     }
 
+    /// The weighted scores of letters and pairs of letters, in both directions.
+    fn common_pairs(&self, other: &[char]) -> i32 {
+        let (Some(table), 0..=32) = (&self.positions, other.len()) else {
+            return self.any_mismatch(2, other, true)
+                + Similarity::new(other).any_mismatch(2, self.input, true);
+        };
+        // The positions where a match of each size ends, in both words.
+        let mut ends = [0u32; 2];
+        let mut other_ends = [0u32; 2];
+        let mut previous = 0;
+        for (i, &c) in other.iter().enumerate() {
+            let current = table.get(c as usize).copied().unwrap_or(0);
+            for (size, matches) in [current, current & (previous << 1)].into_iter().enumerate() {
+                ends[size] |= matches;
+                other_ends[size] |= u32::from(matches != 0) << i;
+            }
+            previous = current;
+        }
+        let length = self.input.len();
+        let score: i32 = (1..=2)
+            .map(|size| {
+                weighted_score(size, length, ends[size - 1])
+                    + weighted_score(size, other.len(), other_ends[size - 1])
+            })
+            .sum();
+        score - 2 * to_i32(other.len().abs_diff(length).saturating_sub(2))
+    }
+
     fn lcs(&self, other: &[char]) -> i32 {
         let Some(table) = &self.positions else {
             return longest_common_subsequence(self.input, other);
@@ -686,6 +761,23 @@ impl<'a> Similarity<'a> {
         }
         row.count_ones().cast_signed()
     }
+}
+
+/// The score for the substrings with the given size of a word with the given length, if
+/// those that end at the given positions also occur in another word.
+fn weighted_score(size: usize, length: usize, ends: u32) -> i32 {
+    if size > length {
+        return 0;
+    }
+    // A missing substring costs one, with a second penalty at either edge. A
+    // whole-word miss has just one edge penalty.
+    let is_missing = |position: usize| i32::from(ends & (1 << position) == 0);
+    let last = if size < length {
+        is_missing(length - 1)
+    } else {
+        0
+    };
+    2 * ends.count_ones().cast_signed() - to_i32(length - size + 1) - is_missing(size - 1) - last
 }
 
 fn longest_common_subsequence(first: &[char], second: &[char]) -> i32 {
@@ -726,25 +818,38 @@ fn common_character_position_score(first: &[char], second: &[char]) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::fmt::Write;
+
     use proptest::prelude::*;
 
     use super::{GeneratingSuggester, Similarity, longest_common_subsequence, ngram_score};
+    use crate::dictionary::Dictionary;
     use crate::hunspell::Hunspell;
     use crate::loading::{ImportOptions, load};
     use crate::suggestible_entry_cache::SuggestibleEntryCache;
+    use crate::suggestion::Suggestions;
     use crate::word_case::WordCase;
 
     proptest! {
-        // If there are too many entries, the last ones can be homonyms. The index has to
-        // leave out the same of them as a visit of all entries.
+        // If there are too many entries, the last ones can be homonyms. The index can leave
+        // out others than a visit of all entries, but only if that changes no suggestion.
+        // Most entries need an affix, so that the last ones matter.
         #[test]
-        fn index_finds_the_same_roots(
-            entries in prop::collection::vec("[Aab][abü]{0,4}/[A-F]", 100..500),
+        fn index_leads_to_the_same_suggestions(
+            entries in prop::collection::vec(("[Aab][abü]{0,4}", 0..20_usize), 100..500),
             word in "[abcü]{1,6}",
             language in "(LANG de\n)?",
         ) {
-            let words = format!("{}\n{}\n", entries.len(), entries.join("\n"));
-            let affix = format!("SET UTF-8\n{language}");
+            let mut words = format!("{}\n", entries.len());
+            for (entry, flag) in entries {
+                let flag = "ABCAE".chars().nth(flag).unwrap_or('D');
+                writeln!(words, "{entry}/{flag}").unwrap();
+            }
+            let affix = format!(
+                "SET UTF-8\n{language}SFX A Y 1\nSFX A 0 a .\nSFX B Y 1\nSFX B b ü b\n\
+                 PFX C Y 1\nPFX C 0 b .\nNEEDAFFIX D\n"
+            );
             let options = ImportOptions::default();
             let dictionary = match load(affix.as_bytes(), &[words.as_bytes()], options) {
                 // Java's hash is a polynomial in 31. If the size of the hash table is a
@@ -755,23 +860,48 @@ mod tests {
                 }
                 result => result.unwrap(),
             };
-            let speller = Hunspell::new(&dictionary);
-            let word = crate::to_chars(&word);
-            let scanned = SuggestibleEntryCache::new(&dictionary);
-            let mut indexed = SuggestibleEntryCache::new(&dictionary);
-            indexed.index(&dictionary, 1);
-            let [expected, actual] = [&scanned, &indexed].map(|cache| {
-                let mut roots: Vec<_> = GeneratingSuggester::new(&speller, Some(cache))
-                    .find_similar_dictionary_entries(&word, WordCase::Lower)
-                    .unwrap()
-                    .into_iter()
-                    .map(|root| (root.weighted, root.flag_set.0))
-                    .collect();
-                roots.sort_unstable();
-                roots
-            });
-            prop_assert_eq!(actual, expected);
+            let [expected, indexed] = suggest_with_cache_and_index(&dictionary, &word);
+            prop_assert_eq!(indexed, expected);
         }
+    }
+
+    fn suggest_with_cache_and_index(dictionary: &Dictionary, word: &str) -> [Vec<Vec<char>>; 2] {
+        let speller = Hunspell::new(dictionary);
+        let scanned = SuggestibleEntryCache::new(dictionary);
+        let mut indexed = SuggestibleEntryCache::new(dictionary);
+        indexed.index(dictionary, 1);
+        [&scanned, &indexed].map(|cache| {
+            GeneratingSuggester::new(&speller, Some(cache))
+                .suggest(
+                    &crate::to_chars(word),
+                    WordCase::Lower,
+                    &Suggestions::default(),
+                )
+                .unwrap()
+        })
+    }
+
+    #[test]
+    fn index_keeps_the_same_one_of_two_homonyms() {
+        // 99 entries are more similar to the word, but cannot stand alone. Only one of the
+        // two homonyms has a place after them, and only one of them leads to a word. The
+        // order of all entries decides which one it is, including those that are worse.
+        let suggestions = (b'g'..b'n').map(|first| {
+            let affix = "NEEDAFFIX D\nSFX A Y 1\nSFX A 0 x .\n";
+            let mut words = String::from("200\nabcde/D\nabcde/DA\n");
+            for i in 0..99 {
+                let letter = |i: u8| char::from(first + i);
+                let end = [letter(i / 10), letter(i % 10)].map(String::from).concat();
+                writeln!(words, "abcdf{end}/D\nabc{end}/D").unwrap();
+            }
+            let options = ImportOptions::default();
+            let dictionary = load(affix.as_bytes(), &[words.as_bytes()], options).unwrap();
+            let [expected, indexed] = suggest_with_cache_and_index(&dictionary, "abcdfx");
+            assert_eq!(indexed, expected);
+            expected
+        });
+        let counts: BTreeSet<_> = suggestions.map(|words| words.len()).collect();
+        assert_eq!(counts, BTreeSet::from([0, 1]));
     }
 
     #[test]
@@ -798,6 +928,11 @@ mod tests {
                 assert_eq!(
                     pattern.lcs(second),
                     longest_common_subsequence(first, second)
+                );
+                let backward = Similarity::new(second).any_mismatch(2, first, true);
+                assert_eq!(
+                    pattern.common_pairs(second),
+                    pattern.any_mismatch(2, second, true) + backward,
                 );
                 for n in [0, 1, 2, 4, first.len(), first.len() + 1] {
                     for weighted in [false, true] {
