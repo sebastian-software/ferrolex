@@ -150,8 +150,9 @@ impl<'s> GeneratingSuggester<'s> {
         previous: &Suggestions,
     ) -> Checked<Vec<Vec<char>>> {
         let roots = self.find_similar_dictionary_entries(word, original_case)?;
-        let expanded = self.expand_roots(word, &roots)?;
-        let by_similarity = self.rank_by_similarity(word, expanded)?;
+        let pattern = Similarity::new(word);
+        let expanded = self.expand_roots(&pattern, &roots)?;
+        let by_similarity = self.rank_by_similarity(&pattern, expanded)?;
         self.most_relevant_suggestions(by_similarity, previous)
     }
 
@@ -231,14 +232,19 @@ impl<'s> GeneratingSuggester<'s> {
         Ok(best.into_sorted())
     }
 
-    fn expand_roots(&self, misspelled: &[char], roots: &[WeightedRoot]) -> Checked<Vec<Weighted>> {
-        let threshold = calculate_threshold(misspelled);
+    fn expand_roots(
+        &self,
+        pattern: &Similarity<'_>,
+        roots: &[WeightedRoot],
+    ) -> Checked<Vec<Weighted>> {
+        let misspelled = pattern.input;
+        let threshold = calculate_threshold(pattern);
         let mut expanded = BTreeSet::new();
         for root in roots {
             for guess in self.expand_root(&root.weighted.word, root.flag_set, misspelled)? {
                 self.speller.spend(misspelled.len() * guess.len())?;
                 let lower = self.dictionary.to_lower_case(&guess);
-                let score = any_mismatch_ngram(misspelled.len(), misspelled, &lower, false)
+                let score = pattern.any_mismatch(misspelled.len(), &lower, false)
                     + to_i32(common_prefix(misspelled, &guess));
                 if score > threshold {
                     expanded.insert(Weighted { score, word: guess });
@@ -360,9 +366,10 @@ impl<'s> GeneratingSuggester<'s> {
 
     fn rank_by_similarity(
         &self,
-        word: &[char],
+        pattern: &Similarity<'_>,
         expanded: Vec<Weighted>,
     ) -> Checked<BTreeSet<Weighted>> {
+        let word = pattern.input;
         let factor = (10.0 - f64::from(self.dictionary.directives.max_diff)) / 5.0;
         let mut by_similarity = BTreeSet::new();
         for Weighted { score, word: guess } in expanded {
@@ -375,14 +382,13 @@ impl<'s> GeneratingSuggester<'s> {
                 });
                 break;
             }
-            let re = any_mismatch_ngram(2, word, &lower, true)
-                + any_mismatch_ngram(2, &lower, word, true);
+            let re = pattern.any_mismatch(2, &lower, true)
+                + Similarity::new(&lower).any_mismatch(2, word, true);
             let is_different = f64::from(re) < f64::from(to_i32(word.len() + lower.len())) * factor;
-            let score = 2 * longest_common_subsequence(word, &lower)
-                - to_i32(word.len().abs_diff(lower.len()))
+            let score = 2 * pattern.lcs(&lower) - to_i32(word.len().abs_diff(lower.len()))
                 + common_character_position_score(word, &lower)
                 + to_i32(common_prefix(word, &lower))
-                + any_mismatch_ngram(4, word, &lower, false)
+                + pattern.any_mismatch(4, &lower, false)
                 + re
                 + if is_different { -1000 } else { 0 };
             by_similarity.insert(Weighted { score, word: guess });
@@ -447,14 +453,15 @@ fn to_i32(value: usize) -> i32 {
 
 /// Finds a minimum threshold for a passable suggestion: mangles the original word in
 /// three different ways and scores the results.
-fn calculate_threshold(word: &[char]) -> i32 {
+fn calculate_threshold(pattern: &Similarity<'_>) -> i32 {
+    let word = pattern.input;
     let sum: i32 = (1..4)
         .map(|start| {
             let mut mangled = word.to_vec();
             for c in mangled.iter_mut().skip(start).step_by(4) {
                 *c = '*';
             }
-            any_mismatch_ngram(word.len(), word, &mangled, false)
+            pattern.any_mismatch(word.len(), &mangled, false)
         })
         .sum();
     sum / 3 - 1
@@ -498,10 +505,88 @@ fn longer_worse_penalty(first: usize, second: usize) -> i32 {
     to_i32(second.saturating_sub(first).saturating_sub(2))
 }
 
-/// The `NGRAM_ANY_MISMATCH` flag in Hunspell.
-fn any_mismatch_ngram(n: usize, first: &[char], second: &[char], weighted: bool) -> i32 {
-    let penalty = second.len().abs_diff(first.len()).saturating_sub(2);
-    ngram_score(n, first, second, weighted) - to_i32(penalty)
+/// Reuse the input's character positions across all expanded guesses.
+/// Bit i denotes a match ending at input position i.
+struct Similarity<'a> {
+    input: &'a [char],
+    positions: Option<[u32; 256]>,
+}
+
+impl<'a> Similarity<'a> {
+    fn new(input: &'a [char]) -> Self {
+        let positions = (input.len() <= 32)
+            .then(|| {
+                let mut table = [0u32; 256];
+                for (i, &c) in input.iter().enumerate() {
+                    *table.get_mut(c as usize)? |= 1 << i;
+                }
+                Some(table)
+            })
+            .flatten();
+        Self { input, positions }
+    }
+
+    fn score(&self, n: usize, other: &[char], weighted: bool) -> i32 {
+        let mut rows = [0u32; 32];
+        let (Some(table), Some(rows)) = (&self.positions, rows.get_mut(..other.len())) else {
+            return ngram_score(n, self.input, other, weighted);
+        };
+        let mut ends = 0;
+        for (row, &c) in rows.iter_mut().zip(other) {
+            *row = table.get(c as usize).copied().unwrap_or(0);
+            ends |= *row;
+        }
+        let length = self.input.len();
+        let mut score = 0;
+        for size in 1..=n.min(length) {
+            let hits = ends.count_ones().cast_signed();
+            score += hits;
+            if weighted {
+                // A missing substring costs one, with a second penalty at
+                // either edge. A whole-word miss has just one edge penalty.
+                score -= to_i32(length - size + 1) - hits;
+                score -= i32::from(ends & (1 << (size - 1)) == 0);
+                if size < length {
+                    score -= i32::from(ends & (1 << (length - 1)) == 0);
+                }
+            } else if hits < 2 {
+                break;
+            }
+            if size == n {
+                break;
+            }
+            // Two overlapping matches of length k make a match of length k+1.
+            // OR across candidate positions to count each input occurrence once.
+            let mut previous = 0;
+            ends = 0;
+            for row in rows.iter_mut() {
+                let current = *row;
+                *row &= previous << 1;
+                previous = current;
+                ends |= *row;
+            }
+        }
+        score
+    }
+
+    fn any_mismatch(&self, n: usize, other: &[char], weighted: bool) -> i32 {
+        let penalty = other.len().abs_diff(self.input.len()).saturating_sub(2);
+        self.score(n, other, weighted) - to_i32(penalty)
+    }
+
+    fn lcs(&self, other: &[char]) -> i32 {
+        let Some(table) = &self.positions else {
+            return longest_common_subsequence(self.input, other);
+        };
+        // Bits mark where the dynamic programming row increases by one.
+        // Subtraction selects the first available match in each interval.
+        let mut row = 0u32;
+        for &c in other {
+            let choices = row | table.get(c as usize).copied().unwrap_or(0);
+            row = choices & !choices.wrapping_sub((row << 1) | 1);
+        }
+        row.count_ones().cast_signed()
+    }
 }
 
 fn longest_common_subsequence(first: &[char], second: &[char]) -> i32 {
@@ -535,4 +620,47 @@ fn common_character_position_score(first: &[char], second: &[char]) -> i32 {
         _ => false,
     };
     i32::from(has_common) + if is_swap { 10 } else { 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Similarity, longest_common_subsequence, ngram_score};
+
+    #[test]
+    fn similarity_matches_scalar_scores() {
+        // Exhaust short repeated and overlapping substrings, then exercise
+        // both sides of the mask width and alphabet limits.
+        let mut words: Vec<Vec<char>> = (1u32..64)
+            .map(|bits| {
+                (0..bits.ilog2())
+                    .map(|i| if bits & (1 << i) == 0 { 'a' } else { 'b' })
+                    .collect()
+            })
+            .collect();
+        for len in 31..=33 {
+            words.push(vec!['a'; len]);
+            words.push("ab".chars().cycle().take(len).collect());
+        }
+        for word in ["aÿ\0b", "bĀa", "größer", "東京"] {
+            words.push(word.chars().collect());
+        }
+        for first in &words {
+            let pattern = Similarity::new(first);
+            for second in &words {
+                assert_eq!(
+                    pattern.lcs(second),
+                    longest_common_subsequence(first, second)
+                );
+                for n in [0, 1, 2, 4, first.len(), first.len() + 1] {
+                    for weighted in [false, true] {
+                        assert_eq!(
+                            pattern.score(n, second, weighted),
+                            ngram_score(n, first, second, weighted),
+                            "{first:?} vs {second:?}, n={n}, weighted={weighted}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
