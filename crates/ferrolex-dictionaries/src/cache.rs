@@ -166,9 +166,27 @@ impl InstalledDictionary {
         notice: &[u8],
         replace: bool,
     ) -> Result<(), CacheError> {
+        self.store_ranking_with_pairs(frequencies, weights, notice, None, replace)
+    }
+
+    /// Stores the verified ranking files including any context table from the archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if files conflict without replacement or cannot be written.
+    pub fn store_ranking_with_pairs(
+        &self,
+        frequencies: &[u8],
+        weights: &[u8],
+        notice: &[u8],
+        pairs: Option<&[u8]>,
+        replace: bool,
+    ) -> Result<(), CacheError> {
         let code = match self.aff_path.file_stem().and_then(|s| s.to_str()) {
             Some("de_DE" | "de_AT") => "de",
-            Some("en_US") => "en",
+            Some(locale @ ("en_US" | "es_ES" | "fr_FR" | "pl_PL" | "ru_RU" | "tr_TR")) => {
+                &locale[..2]
+            }
             _ => return Ok(()),
         };
         let model = if weights.starts_with(b"ferrolex-errors-v2\t") {
@@ -176,11 +194,15 @@ impl InstalledDictionary {
         } else {
             "errors"
         };
-        for (name, data) in [
+        let mut files = vec![
             ("RANKING.md".to_string(), notice),
             (format!("{code}.freq.tsv"), frequencies),
-            (format!("{code}.{model}.tsv"), weights),
-        ] {
+        ];
+        if let Some(data) = pairs.filter(|_| matches!(code, "de" | "en")) {
+            files.push((format!("{code}.pairs.tsv"), data));
+        }
+        files.push((format!("{code}.{model}.tsv"), weights));
+        for (name, data) in files {
             let path = self.aff_path.with_file_name(name);
             let digest = hex_sha256(data);
             match is_cached(&path, &digest) {

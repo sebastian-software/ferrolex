@@ -19,17 +19,21 @@ assert_eq!(suggestions.words, ["ferrolex"]);
 
 ## Dictionary bundles with learned ranking
 
-The CLI and Node.js load ranking data automatically when a supported
-affix file has both language tables beside it. Keep the credits in
-`RANKING.md` with these files.
+Use one complete ZIP per locale. The CLI and Node.js load the selected
+ranking automatically from the files beside the affix file. Keep the
+credits in `RANKING.md`. The updated ferrolex-words package layout is:
 
-| Dictionary | Frequencies | Weights |
-| --- | --- | --- |
-| en_US | en.freq.tsv | en.errors.tsv |
-| de_DE, de_AT | de.freq.tsv | de.errors.tsv |
+| Locales | Files in addition to the dictionary |
+| --- | --- |
+| en_US, de_DE, de_AT | Language frequencies, v2 weights and context pairs |
+| es_ES, fr_FR, pl_PL, ru_RU, tr_TR | Language frequencies and v2 weights |
+| All other locales | Dictionary rules alone |
 
-Newer bundles also include `en.errors-v2.tsv` or `de.errors-v2.tsv`.
-Readers prefer these when present and use the original table otherwise.
+For example, the Spanish ZIP includes `es.freq.tsv` and `es.errors-v2.tsv`.
+The loader still reads legacy v1 weights from previous releases. Install
+each version in a clean directory to avoid mixing files. Catalog downloads
+use the pinned ferrolex-words release, so their contents change only when
+the catalog pin is updated.
 
 When `en.pairs.tsv` or `de.pairs.tsv` is present, the bundle automatically
 uses [calibrated context scores](#calibrating-tatoeba-counts) for queries

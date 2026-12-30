@@ -126,7 +126,13 @@ fn fetch_catalog_dictionary(
     .map_err(CliError::Cache)?;
     if let Some(data) = files.ranking {
         installed
-            .store_ranking(&data.frequencies, &data.weights, &data.notice, replace)
+            .store_ranking_with_pairs(
+                &data.frequencies,
+                &data.weights,
+                &data.notice,
+                data.pairs.as_deref(),
+                replace,
+            )
             .map_err(CliError::Cache)?;
     }
     Ok(installed)

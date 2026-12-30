@@ -442,3 +442,38 @@ fn ranking_files_follow_cache_conflict_policy() {
     );
     assert_eq!(fs::read(path).unwrap(), b"new");
 }
+
+#[test]
+fn caches_only_the_tables_used_by_each_locale() {
+    let dir = TempDir::new().unwrap();
+    let cache = DictionaryCache::new(dir.path());
+    for locale in [
+        "de_AT", "en_US", "es_ES", "fr_FR", "pl_PL", "ru_RU", "tr_TR", "it_IT",
+    ] {
+        let mut source = find_locale(locale).unwrap();
+        source.aff_sha256 = AFF_SHA256;
+        source.dic_sha256 = DIC_SHA256;
+        let installed = cache.store(source, b"aff", b"dic").unwrap();
+        let code = &locale[..2];
+        let weights = format!("ferrolex-errors-v2\t{code}");
+        installed
+            .store_ranking_with_pairs(
+                b"freq",
+                weights.as_bytes(),
+                b"notice",
+                Some(b"pairs"),
+                false,
+            )
+            .unwrap();
+        let path = installed.aff_path();
+        assert_eq!(
+            path.with_file_name(format!("{code}.pairs.tsv")).exists(),
+            matches!(code, "en" | "de")
+        );
+        assert_eq!(
+            path.with_file_name(format!("{code}.errors-v2.tsv"))
+                .exists(),
+            code != "it"
+        );
+    }
+}
