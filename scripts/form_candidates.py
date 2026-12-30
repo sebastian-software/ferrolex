@@ -89,10 +89,14 @@ def targets(root, locale):
 
 def evaluate(root, tables):
     rows = list(decisions(root, tables))
+    yield from expand_rows(root, tables, rows, learner_documents, targets)
+
+
+def expand_rows(root, tables, rows, documents, labels_for):
     for locale in ("de_DE", "it_IT"):
         group = [r for r in rows if r[0] == locale]
         docs = index_docs(
-            (seq for lang, seq in learner_documents(root) if lang == locale),
+            (seq for lang, seq in documents(root) if lang == locale),
             {r[2] for r in group},
         )
         freq, _ = counts(root, tables, locale[:2])
@@ -107,7 +111,7 @@ def evaluate(root, tables):
         for w in sorted(accepted_words(root, locale, sorted(vocab))):
             index[fold(w)].append(w)
         keys = list(index)
-        labels = targets(root, locale)
+        labels = labels_for(root, locale)
         for _, kind, typo, words, target, _, _, current, *_ in group:
             winner = words[current] if current >= 0 else ""
             candidates, base = retrieve(typo, words, winner, index, keys, freq, docs)

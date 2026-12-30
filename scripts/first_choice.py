@@ -33,7 +33,7 @@ def relative(typo, words, features, old):
     ]
 
 
-def experiment(root, challenger=None, second=False, inflection=False):
+def experiment(root, challenger=None, second=False, inflection=False, validation=None):
     import numpy as np
 
     extra = []
@@ -68,6 +68,12 @@ def experiment(root, challenger=None, second=False, inflection=False):
                 for line in (root / "inflection" / locale).read_text().splitlines()
                 if json.loads(line)[0] == "inflection"
             )
+        if validation and locale in ("de_DE", "it_IT"):
+            lines.extend(
+                line
+                for line in (root / validation / locale).read_text().splitlines()
+                if json.loads(line)[0] == validation
+            )
         for line in lines:
             kind, n, target, features, old, typo, words = json.loads(line)
             start = len(vectors)
@@ -96,7 +102,7 @@ def experiment(root, challenger=None, second=False, inflection=False):
     original, targets, groups, _ = load(root)
     original, targets, groups = map(np.asarray, (original, targets, groups))
     for code in sorted({l[:2] for l in LOCALES}):
-        if inflection and code not in ("de", "it"):
+        if (inflection or validation) and code not in ("de", "it"):
             continue
         if second and code != "en":
             continue
@@ -118,6 +124,8 @@ def experiment(root, challenger=None, second=False, inflection=False):
             candidate = model.decision_function(extra[start:end])
         for locale, kind, n, target, old, typo, words, pos in held:
             if inflection and kind != "inflection":
+                continue
+            if validation and kind != validation:
                 continue
             if second and kind != "fresh":
                 continue
