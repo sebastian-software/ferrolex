@@ -1,4 +1,4 @@
-use crate::error_model;
+use crate::error_model::Costs;
 use std::collections::HashMap;
 
 const V2_LIMIT: usize = 24;
@@ -169,12 +169,13 @@ impl LearnedRanker {
         let normalize = |word: &str| word.to_lowercase().replace('’', "'");
         let previous = previous.map(normalize);
         let next = next.map(normalize);
+        let costs = Costs::new(&self.locale, typo);
         let mut scores = [0.; V2_LIMIT];
         for (i, word) in head.iter().enumerate() {
             let lower = word.to_lowercase();
             let key = lower.replace('’', "'");
             let count = frequency(&key).max(1);
-            let cost = error_model::cost(&self.locale, typo, word);
+            let cost = costs.of(word);
             let w = &self.weights;
             #[expect(
                 clippy::cast_precision_loss,
@@ -250,6 +251,10 @@ impl LearnedRanker {
 
 // Trace the same minimum-edit path as the trainer, including tie order.
 fn align(a: &[char], b: &[char], mut emit: impl FnMut(Edit)) {
+    // The path starts with all letters that match at the end.
+    let pairs = a.iter().rev().zip(b.iter().rev());
+    let matching = pairs.take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[..a.len() - matching], &b[..b.len() - matching]);
     let width = b.len() + 1;
     let mut distance = vec![0; (a.len() + 1) * width];
     for (j, v) in distance[..width].iter_mut().enumerate() {

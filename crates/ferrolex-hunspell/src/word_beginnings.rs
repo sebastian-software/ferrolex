@@ -1,5 +1,9 @@
 //! Quick rejection of texts that no word starts with.
 
+mod next_chars;
+
+pub(crate) use next_chars::NextChars;
+
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::ops::Bound::{Included, Unbounded};
@@ -12,7 +16,7 @@ use crate::dictionary::{AffixId, Dictionary};
 use crate::flags::Flag;
 use crate::hash_filter::HashFilter;
 use crate::timeout::{Checked, TimeLimit, spend};
-use crate::word_storage::WordHash;
+use crate::word_storage::{EndingHash, WordHash};
 
 /// The most characters that all suffixes together can usually have. Korean has 700,000,
 /// and most other languages have less than 50,000.
@@ -37,6 +41,9 @@ pub(crate) struct WordBeginnings {
 }
 
 impl WordBeginnings {
+    /// How much of the entries for `COMPOUNDRULE` is known.
+    const RULE_LENGTH: usize = 5;
+
     /// Flag-based compounds need a separate check for part boundaries. Only pay
     /// for it when MAP can generate a large number of candidates. A simplified
     /// triple or a replacement pattern can change the text across a boundary.
@@ -96,14 +103,10 @@ impl WordBeginnings {
         }
         // A short entry may already end within the text, or the text
         // may still be a prefix of a longer entry.
-        let prefix = &text[..text.len().min(5)];
+        let prefix = &text[..text.len().min(Self::RULE_LENGTH)];
         if (!self.compound_starts.is_empty()
             && ((1..prefix.len()).any(|n| self.compound_starts.contains(&prefix[..n]))
-                || self
-                    .compound_starts
-                    .range::<[char], _>((Included(prefix), Unbounded))
-                    .next()
-                    .is_some_and(|entry| entry.starts_with(prefix))))
+                || self.begins_compound_rule(prefix)))
             || self.might_be_stem(text, time_limit)?
         {
             return Ok(true);
@@ -136,6 +139,16 @@ impl WordBeginnings {
             node = next;
             rest = after;
         }
+    }
+
+    /// Whether an entry that `COMPOUNDRULE` combines with others begins with the text,
+    /// of which only the first five characters matter.
+    fn begins_compound_rule(&self, text: &[char]) -> bool {
+        let text = &text[..text.len().min(Self::RULE_LENGTH)];
+        self.compound_starts
+            .range::<[char], _>((Included(text), Unbounded))
+            .next()
+            .is_some_and(|entry| entry.starts_with(text))
     }
 
     /// Whether the text can be the beginning of a dictionary entry, followed by the
@@ -173,11 +186,10 @@ impl WordBeginnings {
     /// and where they start.
     fn endings(&self, text: &[char]) -> impl Iterator<Item = (usize, WordHash)> {
         let shortest = text.len().saturating_sub(self.max_suffix_length);
-        let mut hash = WordHash::default();
+        let mut ending = EndingHash::EMPTY;
         (shortest..text.len()).rev().map(move |start| {
-            let first = WordHash::of(&text[start..=start]);
-            hash = first.followed_by_word(hash, text.len() - start - 1);
-            (start, hash)
+            ending = ending.preceded_by(text[start]);
+            (start, WordHash::default().joined_with(ending))
         })
     }
 }
@@ -205,7 +217,9 @@ fn compound_starts(dictionary: &Dictionary) -> BTreeSet<Vec<char>> {
                 .iter()
                 .any(|form| forms_compounds(form.flag_set))
             {
-                starts.insert(entry.root[..entry.root.len().min(5)].to_vec());
+                starts.insert(
+                    entry.root[..entry.root.len().min(WordBeginnings::RULE_LENGTH)].to_vec(),
+                );
             }
             Ok::<_, Infallible>(())
         });
@@ -408,30 +422,31 @@ mod tests {
     }
 
     #[test]
-    fn insertion_boundaries_match_fresh_checks_across_letters_and_positions() {
+    fn next_characters_match_fresh_checks_at_all_positions() {
         let (dictionary, beginnings) = beginnings(
             "SET UTF-8\nCOMPOUNDBEGIN B\nCOMPOUNDMIDDLE M\nCOMPOUNDEND E\nCOMPOUNDMIN 2\nMAP 1\nMAP ab\n",
             "sun/B\nbeam/M\nlight/E\n",
         );
         let beginnings = beginnings.unwrap();
         let checker = Hunspell::for_batch(&dictionary, None);
-        let mut boundaries = crate::hunspell::CompoundBoundaries::default();
-        for prefix in ["su", "sun", "sunbe", "sunbeam", "sunbeamligh"] {
+        let word = crate::to_chars("sunbeamlight");
+        let next = NextChars::new(&dictionary, &beginnings, None, &word, &[0, 3, 7]).unwrap();
+        for position in 0..=word.len() {
             for letter in ['z', 'b', 'l', 't'] {
-                let text = crate::to_chars(&format!("{prefix}{letter}"));
-                let found = checker
-                    .might_start_compound_at(&text, &beginnings, &mut boundaries)
-                    .unwrap();
+                let text = [&word[..position], &[letter]].concat();
+                let expected = beginnings
+                    .might_start_with(&dictionary, &text, None)
+                    .unwrap()
+                    || checker.might_start_compound(&text, &beginnings).unwrap();
                 assert_eq!(
-                    found,
-                    checker.might_start_compound(&text, &beginnings).unwrap(),
-                    "{prefix}{letter}"
+                    next.might_follow(position, letter),
+                    Ok(expected),
+                    "{text:?}"
                 );
-                if prefix == "sunbeam" && letter == 'l' {
-                    assert!(found);
-                }
             }
         }
+        assert_eq!(next.might_follow(7, 'l'), Ok(true));
+        assert_eq!(next.might_follow(7, 'z'), Ok(false));
     }
 
     #[test]

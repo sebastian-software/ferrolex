@@ -231,14 +231,11 @@ impl Section {
     /// The trigram score plus the length of the common prefix for the first words.
     fn scores(&self, index: &Index, word: &[char], keys: &[u64], count: usize) -> Vec<u8> {
         let mut scores = vec![0; self.entries.len()];
+        let mut dense = Vec::with_capacity(keys.len());
         // Each occurrence in the query counts once if present anywhere in the root.
         for gram in keys {
             match index.grams.get(gram) {
-                Some(Row::Dense(row)) => {
-                    for (score, &hit) in scores[..count].iter_mut().zip(row.iter()) {
-                        *score += hit;
-                    }
-                }
+                Some(Row::Dense(row)) => dense.push(&row[..count]),
                 Some(Row::Sparse(range)) => {
                     for &id in &index.postings[range.start as usize..range.end as usize] {
                         scores[usize::from(id)] += 1;
@@ -248,6 +245,19 @@ impl Section {
             }
         }
         scores.truncate(count);
+        // Several rows at once need fewer passes over the scores.
+        let (groups, rest) = dense.as_chunks();
+        for [a, b, c, d] in groups {
+            let rows = a.iter().zip(*b).zip(c.iter().zip(*d));
+            for (score, ((a, b), (c, d))) in scores.iter_mut().zip(rows) {
+                *score += a + b + c + d;
+            }
+        }
+        for row in rest {
+            for (score, hit) in scores.iter_mut().zip(*row) {
+                *score += hit;
+            }
+        }
         let length = self.roots.len() / self.entries.len();
         for mut range in [0..index.title_start.min(count), index.title_start..count] {
             for (depth, &c) in word.iter().enumerate().take(length) {

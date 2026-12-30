@@ -7,7 +7,7 @@ use crate::dictionary::{Dictionary, StripId};
 use crate::flags::Flag;
 use crate::hash_filter::HashFilter;
 use crate::root_filter::{SuffixSearch, for_each_suffix, might_be_stem};
-use crate::word_storage::WordHash;
+use crate::word_storage::{EndingHash, WordHash};
 
 /// Knows how the accepted words can end. An edit leaves everything after it alone,
 /// so an impossible ending rules out all edits before it at once.
@@ -137,10 +137,10 @@ impl WordEndings {
 
 /// The lengths and hashes of all endings of the text, except for the empty one.
 fn endings(text: &[char]) -> impl Iterator<Item = (usize, WordHash)> {
-    let mut hash = WordHash::default();
-    text.iter().rev().enumerate().map(move |(length, &c)| {
-        hash = WordHash::of(&[c]).followed_by_word(hash, length);
-        (length + 1, hash)
+    let mut ending = EndingHash::EMPTY;
+    text.iter().rev().zip(1..).map(move |(&c, length)| {
+        ending = ending.preceded_by(c);
+        (length, WordHash::default().joined_with(ending))
     })
 }
 
@@ -162,9 +162,10 @@ mod tests {
 
     fn longest_ending(dictionary: &Dictionary, word: &str) -> usize {
         let endings = WordEndings::new(dictionary).expect("the directives are covered");
-        Hunspell::new(dictionary)
-            .longest_ending(&crate::to_chars(word), &endings)
-            .unwrap()
+        let speller = Hunspell::new(dictionary);
+        let (tail, _) =
+            crate::edit_filter::longest_ending(&speller, &crate::to_chars(word), &endings).unwrap();
+        tail
     }
 
     #[test]
@@ -177,7 +178,7 @@ mod tests {
         for (word, expected) in [
             ("unveraufestt", 0),
             ("kaufen", 0),
-            ("kxufen", 2),
+            ("kqufen", 2),
             ("kaufxst", 5),
             ("unvxraufen", 4),
             ("kaufenx", 7),

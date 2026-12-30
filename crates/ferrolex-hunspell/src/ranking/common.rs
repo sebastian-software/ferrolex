@@ -72,6 +72,26 @@ impl<'a> Matcher<'a> {
         }
     }
 
+    /// Reads the beginning of a word, unless every continuation needs more than `R` edits.
+    pub(super) fn beginning<const R: usize>(
+        &self,
+        mut chars: impl Iterator<Item = char>,
+    ) -> Option<State> {
+        let mut state = State::new();
+        chars
+            .all(|c| self.advance::<R>(&mut state, c))
+            .then_some(state)
+    }
+
+    /// Whether a word that goes on like this after its beginning is within `R` edits.
+    pub(super) fn goes_on<const R: usize>(
+        &self,
+        mut state: State,
+        mut rest: impl Iterator<Item = char>,
+    ) -> bool {
+        rest.all(|c| self.advance::<R>(&mut state, c)) && self.finish::<R>(&state) <= R
+    }
+
     /// Reads one more character of a word. Returns false once every
     /// continuation needs more than `R` edits. Inputs are limited to 31 characters.
     pub(super) fn advance<const R: usize>(&self, state: &mut State, ch: char) -> bool {

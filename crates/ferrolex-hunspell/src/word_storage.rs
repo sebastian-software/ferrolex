@@ -58,21 +58,47 @@ impl WordHash {
         Self(self.0.wrapping_mul(weight).wrapping_add(other.0))
     }
 
+    /// The hash of the word followed by an ending.
+    pub(crate) fn joined_with(self, ending: EndingHash) -> Self {
+        Self(self.0.wrapping_mul(ending.weight).wrapping_add(ending.hash))
+    }
+
     /// The hash of the word without its last character.
     pub(crate) fn without_last(self, c: char) -> Self {
         Self(self.0.wrapping_sub(u32::from(c)).wrapping_mul(INVERSE_31))
     }
 
     /// The hash with evenly distributed bits.
-    pub(crate) fn mixed(self) -> u32 {
-        let hash = (self.0 ^ self.0 >> 15).wrapping_mul(0x2c1b_3c6d);
-        (hash ^ hash >> 12).wrapping_mul(0x297a_2d39) ^ hash >> 15
+    pub(crate) fn mixed(self) -> u64 {
+        let hash = u64::from(self.0).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (hash ^ hash >> 32).wrapping_mul(0xd6e8_feb8_6659_fd93)
     }
 
     /// The index in a hash table.
     fn place(self, table_length: usize) -> usize {
         // Java's remainder has the sign of the hash, which Lucene then drops.
         self.0.cast_signed().unsigned_abs() as usize % table_length
+    }
+}
+
+/// The hash of the ending of a word, which can be read backwards.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct EndingHash {
+    hash: u32,
+    /// The weight of the character before the ending.
+    weight: u32,
+}
+
+impl EndingHash {
+    pub(crate) const EMPTY: Self = Self { hash: 0, weight: 1 };
+
+    pub(crate) fn preceded_by(self, c: char) -> Self {
+        Self {
+            hash: u32::from(c)
+                .wrapping_mul(self.weight)
+                .wrapping_add(self.hash),
+            weight: self.weight.wrapping_mul(31),
+        }
     }
 }
 

@@ -202,16 +202,19 @@ impl<'a> Index<'a> {
     pub(super) fn nearby(&self, typo: &str) -> Vec<&str> {
         let input: Vec<_> = typo.chars().collect();
         let matcher = Matcher::new(&input);
-        self.prefixes
-            .near(&input)
-            .into_iter()
-            .flat_map(|id| {
-                let i = id as usize;
-                self.starts[i] as usize..self.starts[i + 1] as usize
-            })
-            .map(|id| self.roots[id])
-            .filter(|w| matcher.bounded::<2>(w) <= 2)
-            .collect()
+        let mut nearby = Vec::new();
+        for id in self.prefixes.near(&input) {
+            let id = id as usize;
+            let roots = &self.roots[self.starts[id] as usize..self.starts[id + 1] as usize];
+            // All roots in this range begin alike, so align that part once.
+            if let Some(shared) = matcher.beginning::<2>(roots[0].chars().take(PREFIX)) {
+                nearby.extend(roots.iter().filter(|root| {
+                    let rest = root.chars().skip(PREFIX);
+                    matcher.goes_on::<2>(shared, rest)
+                }));
+            }
+        }
+        nearby
     }
 
     // Check an inflection or compound with the real affix rules. A stem

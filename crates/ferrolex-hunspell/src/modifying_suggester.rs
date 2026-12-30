@@ -19,13 +19,16 @@
 
 //! Suggestions from small modifications of the misspelled word.
 
+use std::ops::Range;
+
 use rustc_hash::FxHashSet;
 
 use crate::MAX_GROWTH;
 use crate::char_set::CharSet;
 use crate::chars::{ShortWord, is_upper, to_upper, to_upper_string};
+use crate::edit_filter::EditFilter;
 use crate::fragment_checker::FragmentChecker;
-use crate::hunspell::{CompoundBoundaries, Hunspell};
+use crate::hunspell::Hunspell;
 use crate::suggester::SuggesterCache;
 use crate::suggestion::{Suggestion, Suggestions};
 use crate::timeout::Checked;
@@ -177,21 +180,18 @@ impl<'s> ModifyingSuggester<'s> {
         if self.proceed_past_rep && word == self.misspelled {
             self.result.mark_replacements(before);
         }
-        // Edits keep the text after them, so all of them must end here or later.
-        let tail = match self.cache.and_then(|cache| cache.endings.as_ref()) {
-            Some(endings) => self.speller.longest_ending(word, endings)?,
-            None => 0,
-        };
-        self.try_swapping_chars(word, tail)?;
-        self.try_long_swap(word, tail)?;
-        self.try_neighbor_keys(word, tail)?;
-        self.try_removing_char(word, tail)?;
-        let possible = self.try_adding_char(word, tail)?;
-        self.try_moving_char(word, tail)?;
-        self.try_replacing_char(word, tail, &possible)?;
-        self.try_two_duplicate_chars(word, tail)?;
+        let speller = self.speller;
+        let filter = &EditFilter::new(speller, self.cache, word)?;
+        self.try_swapping_chars(word, filter)?;
+        self.try_long_swap(word, filter)?;
+        self.try_neighbor_keys(word, filter)?;
+        self.try_removing_char(word, filter)?;
+        let possible = self.try_adding_char(word, filter)?;
+        self.try_moving_char(word, filter)?;
+        self.try_replacing_char(word, filter, &possible)?;
+        self.try_two_duplicate_chars(word, filter)?;
 
-        let good_split = self.check_dictionary_for_split_suggestions(word, tail)?;
+        let good_split = self.check_dictionary_for_split_suggestions(word, filter)?;
         if !good_split.is_empty() {
             let previous = self.result.replace(good_split);
             if has_good {
@@ -203,7 +203,7 @@ impl<'s> ModifyingSuggester<'s> {
         }
 
         if !has_good && dictionary.directives.enable_split_suggestions {
-            self.try_splitting(word, tail)?;
+            self.try_splitting(word, filter)?;
         }
         Ok(has_good)
     }
@@ -298,10 +298,6 @@ impl<'s> ModifyingSuggester<'s> {
     }
 
     fn is_possible_beginning(&self, text: &[char]) -> Checked<bool> {
-        self.is_possible_at(text, &mut CompoundBoundaries::default())
-    }
-
-    fn is_possible_at(&self, text: &[char], boundaries: &mut CompoundBoundaries) -> Checked<bool> {
         let Hunspell {
             dictionary,
             time_limit,
@@ -311,9 +307,7 @@ impl<'s> ModifyingSuggester<'s> {
         let beginnings = self.cache.and_then(|cache| cache.beginnings(dictionary));
         beginnings.map_or(Ok(true), |beginnings| {
             Ok(beginnings.might_start_with(dictionary, text, *time_limit)?
-                || self
-                    .speller
-                    .might_start_compound_at(text, beginnings, boundaries)?)
+                || self.speller.might_start_compound(text, beginnings)?)
         })
     }
 
@@ -321,11 +315,11 @@ impl<'s> ModifyingSuggester<'s> {
         Ok(self.speller.check_simple_word(part, None)? == Some(true))
     }
 
-    fn try_swapping_chars(&mut self, word: &[char], tail: usize) -> Checked<()> {
+    fn try_swapping_chars(&mut self, word: &[char], filter: &EditFilter<'_>) -> Checked<()> {
         let mut candidate = word.to_vec();
-        for index in tail.saturating_sub(1).max(1)..word.len() {
+        for index in filter.tail.saturating_sub(1).max(1)..word.len() {
             candidate.swap(index - 1, index);
-            self.try_suggestion(&candidate)?;
+            self.try_edit(&candidate, index - 1..index + 1, filter)?;
             candidate.swap(index - 1, index);
         }
         if matches!(word.len(), 4 | 5) {
@@ -352,13 +346,13 @@ impl<'s> ModifyingSuggester<'s> {
         Ok(())
     }
 
-    fn try_neighbor_keys(&mut self, word: &[char], tail: usize) -> Checked<()> {
+    fn try_neighbor_keys(&mut self, word: &[char], filter: &EditFilter<'_>) -> Checked<()> {
         let mut candidate = word.to_vec();
-        for (index, &c) in word.iter().enumerate().skip(tail.saturating_sub(1)) {
+        for (index, &c) in word.iter().enumerate().skip(filter.tail.saturating_sub(1)) {
             let upper = to_upper(c);
             if upper != c {
                 candidate[index] = upper;
-                self.try_suggestion(&candidate)?;
+                self.try_edit(&candidate, index..index + 1, filter)?;
             }
             // Check neighbor characters in the keyboard string.
             for group in &self.speller.dictionary.directives.neighbor_key_groups {
@@ -368,7 +362,9 @@ impl<'s> ModifyingSuggester<'s> {
                 }
                 for &neighbor in group.iter().filter(|&&neighbor| neighbor != c) {
                     candidate[index] = neighbor;
-                    self.try_modified_suggestion(index, &candidate)?;
+                    if filter.might_follow(index, neighbor)? {
+                        self.try_new_char(index, &candidate, filter)?;
+                    }
                 }
             }
             candidate[index] = c;
@@ -376,33 +372,21 @@ impl<'s> ModifyingSuggester<'s> {
         Ok(())
     }
 
-    /// Tries a candidate with another character at the offset.
-    fn try_modified_suggestion(&mut self, offset: usize, candidate: &[char]) -> Checked<()> {
-        if !self
-            .fragment_checker
-            .has_impossible_fragment_around(candidate, offset, offset + 1)
-            && self.is_possible_beginning(&candidate[..=offset])?
-        {
-            self.try_suggestion(candidate)?;
-        }
-        Ok(())
-    }
-
-    fn try_long_swap(&mut self, word: &[char], tail: usize) -> Checked<()> {
+    fn try_long_swap(&mut self, word: &[char], filter: &EditFilter<'_>) -> Checked<()> {
         let mut candidate = word.to_vec();
         for first in 0..word.len() {
-            for second in (first + 2).max(tail.saturating_sub(1))
+            for second in (first + 2).max(filter.tail.saturating_sub(1))
                 ..word.len().min(first + MAX_CHAR_DISTANCE + 1)
             {
                 candidate.swap(first, second);
-                self.try_suggestion(&candidate)?;
+                self.try_edit(&candidate, first..second + 1, filter)?;
                 candidate.swap(first, second);
             }
         }
         Ok(())
     }
 
-    fn try_removing_char(&mut self, word: &[char], tail: usize) -> Checked<()> {
+    fn try_removing_char(&mut self, word: &[char], filter: &EditFilter<'_>) -> Checked<()> {
         if word.len() < 2 {
             return Ok(());
         }
@@ -411,8 +395,8 @@ impl<'s> ModifyingSuggester<'s> {
             if index > 0 {
                 candidate[index - 1] = word[index - 1];
             }
-            if index + 1 >= tail {
-                self.try_suggestion(&candidate)?;
+            if index + 1 >= filter.tail {
+                self.try_edit(&candidate, index..index, filter)?;
             }
         }
         Ok(())
@@ -421,27 +405,26 @@ impl<'s> ModifyingSuggester<'s> {
     // Inserting and replacing the same letter at the same offset produces
     // identical prefixes. Save the viable TRY positions for the replacement
     // pass, but check fragments separately because the tails differ.
-    fn try_adding_char(&mut self, word: &[char], tail: usize) -> Checked<Vec<u128>> {
+    fn try_adding_char(&mut self, word: &[char], filter: &EditFilter<'_>) -> Checked<Vec<u128>> {
         let letters = &self.speller.dictionary.directives.try_chars;
         let mut possible = vec![0u128; word.len() + 1];
         let mut candidate = [&['\0'], word].concat();
-        let mut boundaries = CompoundBoundaries::default();
         for (index, mask) in possible.iter_mut().enumerate() {
             if index > 0 {
                 candidate[index - 1] = word[index - 1];
             }
             // A replacement at this position leaves out one more character.
-            if index + 1 < tail {
+            if index + 1 < filter.tail {
                 continue;
             }
             for (i, &letter) in letters.iter().enumerate() {
                 candidate[index] = letter;
-                if self.is_possible_at(&candidate[..=index], &mut boundaries)? {
+                if filter.might_follow(index, letter)? {
                     if i < u128::BITS as usize {
                         *mask |= 1 << i;
                     }
-                    if index >= tail {
-                        self.try_with_possible_prefix(index, &candidate)?;
+                    if index >= filter.tail {
+                        self.try_new_char(index, &candidate, filter)?;
                     }
                 }
             }
@@ -449,58 +432,72 @@ impl<'s> ModifyingSuggester<'s> {
         Ok(possible)
     }
 
-    fn try_with_possible_prefix(&mut self, index: usize, candidate: &[char]) -> Checked<()> {
+    /// Tries a candidate with an inserted or replaced character at the index, which can
+    /// follow the text before it.
+    fn try_new_char(
+        &mut self,
+        index: usize,
+        candidate: &[char],
+        filter: &EditFilter<'_>,
+    ) -> Checked<()> {
         if !self
             .fragment_checker
             .has_impossible_fragment_around(candidate, index, index + 1)
         {
-            self.try_suggestion(candidate)?;
+            self.try_accepted(candidate, index..index + 1, filter)?;
         }
         Ok(())
     }
 
-    fn try_moving_char(&mut self, word: &[char], tail: usize) -> Checked<()> {
+    fn try_moving_char(&mut self, word: &[char], filter: &EditFilter<'_>) -> Checked<()> {
         let mut candidate = word.to_vec();
         for first in 0..word.len() {
             for second in first + 2..word.len().min(first + MAX_CHAR_DISTANCE + 1) {
-                if second >= tail {
+                if second >= filter.tail {
                     candidate[first..second].rotate_left(1);
-                    self.try_suggestion(&candidate)?;
+                    self.try_edit(&candidate, first..second, filter)?;
                     candidate[first..second].rotate_right(1);
                 }
-                if second + 1 >= tail {
+                if second + 1 >= filter.tail {
                     candidate[first..=second].rotate_right(1);
-                    self.try_suggestion(&candidate)?;
+                    self.try_edit(&candidate, first..second + 1, filter)?;
                     candidate[first..=second].rotate_left(1);
                 }
             }
             if first + 1 < word.len() {
                 candidate[first..].rotate_left(1);
-                self.try_suggestion(&candidate)?;
+                if filter.might_follow(first, candidate[first])? {
+                    self.try_suggestion(&candidate)?;
+                }
                 candidate[first..].rotate_right(1);
             }
         }
         Ok(())
     }
 
-    fn try_replacing_char(&mut self, word: &[char], tail: usize, possible: &[u128]) -> Checked<()> {
+    fn try_replacing_char(
+        &mut self,
+        word: &[char],
+        filter: &EditFilter<'_>,
+        possible: &[u128],
+    ) -> Checked<()> {
         let mut candidate = word.to_vec();
         let letters = &self.speller.dictionary.directives.try_chars;
-        for (index, &c) in word.iter().enumerate().skip(tail.saturating_sub(1)) {
+        for (index, &c) in word.iter().enumerate().skip(filter.tail.saturating_sub(1)) {
             let mut mask = possible[index];
             while mask != 0 {
                 let letter = letters[mask.trailing_zeros() as usize];
                 mask &= mask - 1;
                 if letter != c {
                     candidate[index] = letter;
-                    self.try_with_possible_prefix(index, &candidate)?;
+                    self.try_new_char(index, &candidate, filter)?;
                 }
             }
             // Keep auxiliary storage bounded even for very large TRY tables.
             for &letter in letters.iter().skip(u128::BITS as usize) {
-                if letter != c {
+                if letter != c && filter.might_follow(index, letter)? {
                     candidate[index] = letter;
-                    self.try_modified_suggestion(index, &candidate)?;
+                    self.try_new_char(index, &candidate, filter)?;
                 }
             }
             candidate[index] = c;
@@ -509,7 +506,7 @@ impl<'s> ModifyingSuggester<'s> {
     }
 
     /// Perhaps we doubled two characters (for example vacation -> vacacation).
-    fn try_two_duplicate_chars(&mut self, word: &[char], tail: usize) -> Checked<()> {
+    fn try_two_duplicate_chars(&mut self, word: &[char], filter: &EditFilter<'_>) -> Checked<()> {
         let mut duplicate_length = 0;
         for index in 2..word.len() {
             if word[index] != word[index - 2] {
@@ -518,7 +515,7 @@ impl<'s> ModifyingSuggester<'s> {
             }
             duplicate_length += 1;
             if duplicate_length == 3 || duplicate_length == 2 && index >= 4 {
-                if index + 1 >= tail {
+                if index + 1 >= filter.tail {
                     self.try_suggestion(&[&word[..index - 1], &word[index + 1..]].concat())?;
                 }
                 duplicate_length = 0;
@@ -530,17 +527,19 @@ impl<'s> ModifyingSuggester<'s> {
     fn check_dictionary_for_split_suggestions(
         &self,
         word: &[char],
-        tail: usize,
+        filter: &EditFilter<'_>,
     ) -> Checked<Vec<Suggestion>> {
         let should_split_by_dash = self.should_split_by_dash();
         let mut result = Vec::new();
-        for index in tail.max(1)..word.len().saturating_sub(1) {
+        for index in filter.tail.max(1)..word.len().saturating_sub(1) {
             let (first, second) = word.split_at(index);
-            let spaced = [first, &[' '], second].concat();
-            if self.speller.check_word(&spaced)? {
-                result.push(self.create_suggestion(spaced)?);
+            if filter.might_follow(index, ' ')? {
+                let spaced = [first, &[' '], second].concat();
+                if self.speller.check_word(&spaced)? {
+                    result.push(self.create_suggestion(spaced)?);
+                }
             }
-            if should_split_by_dash {
+            if should_split_by_dash && filter.might_follow(index, '-')? {
                 let dashed = [first, &['-'], second].concat();
                 if self.speller.check_word(&dashed)? {
                     result.push(self.create_suggestion(dashed)?);
@@ -550,9 +549,9 @@ impl<'s> ModifyingSuggester<'s> {
         Ok(result)
     }
 
-    fn try_splitting(&mut self, word: &[char], tail: usize) -> Checked<()> {
+    fn try_splitting(&mut self, word: &[char], filter: &EditFilter<'_>) -> Checked<()> {
         let should_split_by_dash = self.should_split_by_dash();
-        for index in tail.max(1)..word.len() {
+        for index in filter.tail.max(1)..word.len() {
             let (first, second) = word.split_at(index);
             if !self.check_simple_word(first)? || !self.check_simple_word(second)? {
                 continue;
@@ -570,6 +569,34 @@ impl<'s> ModifyingSuggester<'s> {
     fn should_split_by_dash(&self) -> bool {
         let try_chars = &self.speller.dictionary.directives.try_chars;
         try_chars.contains(&'-') || try_chars.contains(&'a')
+    }
+
+    /// Tries a candidate that only differs from the word in the changed characters.
+    fn try_edit(
+        &mut self,
+        candidate: &[char],
+        changed: Range<usize>,
+        filter: &EditFilter<'_>,
+    ) -> Checked<()> {
+        if let Some(&c) = candidate.get(changed.start)
+            && !filter.might_follow(changed.start, c)?
+        {
+            return Ok(());
+        }
+        self.try_accepted(candidate, changed, filter)
+    }
+
+    /// Does the same if the first changed character can follow the text before it.
+    fn try_accepted(
+        &mut self,
+        candidate: &[char],
+        changed: Range<usize>,
+        filter: &EditFilter<'_>,
+    ) -> Checked<()> {
+        if filter.might_accept(candidate, changed)? {
+            self.try_suggestion(candidate)?;
+        }
+        Ok(())
     }
 
     fn try_suggestion(&mut self, candidate: &[char]) -> Checked<bool> {
