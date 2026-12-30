@@ -981,7 +981,8 @@ collects all parts of its analysis.
 
 The [grouped choice](native-choice.md) of the first suggestion for de_DE and
 it_IT now compares words with the quick alignment of the other steps. It only
-removes accents and compares again if one of the words has any.
+removes accents and compares again if one of the words has any. We have since
+removed this step.
 
 We compared the same 550 queries per locale against `2b96637` in the same way
 as in the previous step.

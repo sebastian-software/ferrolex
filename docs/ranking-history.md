@@ -17,7 +17,7 @@ API. The studies below also tested classifiers and features that never shipped.
 | [Do inflection and form search help?](inflection-ranking.md) | Five extra first hits across 229 errors. [Form retrieval](form-candidates.md) recovered 36 of 58 missing targets. | Evaluate the two pools together. |
 | [Does joint ranking generalize?](form-ranking.md) | 80 more first hits on MERLIN, a [tie on WikiEdits](wiki-validation.md) and [mixed external results](reserve-validation.md) | Treat learner gains as domain-specific. |
 | [What does reranking cost?](ranking-cost.md) | The prototype spent about 6 ms on the second search. The [index](form-index.md) preserved all 5,818 candidate lists. | Measure the native engine separately. |
-| [What shipped?](native-choice.md) | Seven net first hits on the German and Italian reserve | Use native grouped scores on existing shortlists with matching bundle data. |
+| [Can a small grouped model run in the engine?](native-choice.md) | Seven wins and 26 losses on external pairs, regression lists and merged words | Remove it. Train future models with merged words. |
 
 ## Replay a historical result
 

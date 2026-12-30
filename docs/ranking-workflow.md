@@ -33,6 +33,8 @@ with machine load. Regional variants share some examples.
 The checked-in run uses ferrolex-words
 [1766f62](https://github.com/sebastian-software/ferrolex-words/tree/1766f627ff807edd2d97b89849353d5434cae0b9)
 and the engine from [#431](https://github.com/sebastian-software/ferrolex/pull/431).
+Its [grouped choice](native-choice.md) for German and Italian has since been
+removed, so these two languages can differ in a new run.
 The [older catalog experiment](catalog-study.md) used different fixtures
 and an experimental ranker. Keep its tables separate.
 
@@ -61,9 +63,9 @@ The scripts rebuild the earlier splits in order to exclude every previously
 used spelling. They verify the eight expected file digests and case counts
 before replay. A mismatch requires investigation. Keep the reference
 manifest fixed. The coverage tables show the plain engine's shortlist.
-Use [bundle replay and training](native-choice.md#reproduce-from-prepared-inputs)
-with the same root for the German and Italian production models.
-The archived classifier reports are available from the research snapshot.
+The replay and training of the removed [grouped choice](native-choice.md) for
+German and Italian and the archived classifier reports are available from the
+[research snapshot](ranking-history.md).
 
 ## Measure search costs
 

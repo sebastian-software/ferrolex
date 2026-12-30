@@ -59,4 +59,4 @@ Changed includes switches between two incorrect words.
 
 [External validation on German and Italian Wikipedia edits](wiki-validation.md)
 
-See [native first suggestions](native-choice.md) for the model used by dictionary bundles.
+A [smaller version for dictionary bundles](native-choice.md) did not hold up.
