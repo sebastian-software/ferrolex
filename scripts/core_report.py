@@ -7,7 +7,7 @@ from catalog_report import table
 from core_inputs import LOCALES
 
 
-def report(lines):
+def report(lines, recovery=False):
     groups = defaultdict(list)
     for line in lines:
         locale, kind, *fields = line.split()
@@ -25,24 +25,21 @@ def report(lines):
         "rules": 671,
         "reference": 1251,
     }
+    if recovery:
+        del expected["reference"]
     for kind, size in expected.items():
         if sum(r[0] for _, r in groups[kind]) != size:
             raise ValueError(f"Unexpected {kind} sample size")
-    print("# Core ranking results\n")
-    print(
-        "See [methods and limitations](core-ranking.md). Triples count exact matches at ranks 1, 3 and 10. Pool counts reachable targets."
+    title, method = (
+        ("Core recovery results", "core-recovery.md")
+        if recovery
+        else ("Core ranking results", "core-ranking.md")
     )
-    for kind in (
-        "devtest",
-        "cases",
-        "github",
-        "learner",
-        "merlin",
-        "office",
-        "reserve",
-        "rules",
-        "reference",
-    ):
+    print(f"# {title}\n")
+    print(
+        f"See [methods and limitations]({method}). Triples count exact matches at ranks 1, 3 and 10. Pool counts reachable targets."
+    )
+    for kind in expected:
         rows = groups[kind]
         if not rows or (
             kind in ("devtest", "cases", "github", "reference")
@@ -52,6 +49,8 @@ def report(lines):
         total = list(map(sum, zip(*(r for _, r in rows))))
         print(f"\n## {kind}\n")
         header = ["Locale", "N", "Plain", "Control", "Core", "Pool"]
+        if recovery:
+            header[3:5] = ["Core", "Recovery"]
         if kind == "reference":
             header += ["Hunspell", "Lucene", "Lucene deadlines"]
         body = []
@@ -68,4 +67,4 @@ def report(lines):
 
 
 if __name__ == "__main__":
-    report(sys.stdin)
+    report(sys.stdin, recovery=sys.argv[1:] == ["--recovery"])
