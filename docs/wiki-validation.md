@@ -50,3 +50,5 @@ curl -fLS 'https://huggingface.co/datasets/lang-uk/WikiEdits-MultiGEC/resolve/e9
 bash scripts/wiki_study.sh target/catalog-study ../ferrolex-words/frequencies
 uv run --no-project --with rapidfuzz==4.0.1 python -B -m unittest discover -s scripts
 ```
+
+[Independent test reserve for future comparisons](external-reserve.md)
