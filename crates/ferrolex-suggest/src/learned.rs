@@ -157,7 +157,14 @@ impl LearnedRanker {
     }
 
     /// Adds the signals of version 2 that compare the whole words.
-    fn compare(&self, mut score: f64, candidate: &[char], input: &[char], vowels: u32) -> f64 {
+    fn compare(
+        &self,
+        mut score: f64,
+        candidate: &[char],
+        input: &[char],
+        vowels: u32,
+        leading_unknown: bool,
+    ) -> f64 {
         let Some([prefix, suffix, vowel]) = self.context else {
             return score;
         };
@@ -180,6 +187,18 @@ impl LearnedRanker {
         score += prefix * ratio(left);
         score += suffix * ratio(right);
         score += vowel * f64::from(vowels);
+        // The frequency sample drops singletons. A leading adjacent swap
+        // should not pay an extra penalty just because its count is missing.
+        if leading_unknown
+            && matches!(self.locale.as_str(), "de_DE" | "en_US")
+            && self.weights[5] < 0.
+            && candidate.len() == input.len()
+            && left + right + 2 == input.len()
+            && candidate[left] == input[left + 1]
+            && candidate[left + 1] == input[left]
+        {
+            score -= self.weights[5];
+        }
         // Swapping the first two letters always changes the first one, so
         // this alone says nothing against the word.
         if left == 0
@@ -313,7 +332,7 @@ impl LearnedRanker {
                 }
                 scores[i] += w[edit.index()] + learned;
             });
-            scores[i] = self.compare(scores[i], &candidate, &input, vowels);
+            scores[i] = self.compare(scores[i], &candidate, &input, vowels, i == 0 && count == 1);
         }
         // Stable insertion sort on the bounded shortlist.
         for i in 1..n {
@@ -416,6 +435,26 @@ mod tests {
                         expected
                     }
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn missing_counts_do_not_demote_a_leading_swap_in_expanded_v2_models() {
+        for (version, language, extra, expected) in [
+            ("v2", "en", "\t0\t0\t0", "form"),
+            ("v2", "de", "\t0\t0\t0", "form"),
+            ("v2", "fr", "\t0\t0\t0", "farm"),
+            ("v1", "de", "", "farm"),
+        ] {
+            let model = LearnedRanker::from_tsv(&format!(
+                "ferrolex-errors-{version}\t{language}\n0\t0\t0\t0\t0\t-1\t0\t0\t0\t0{extra}"
+            ))
+            .unwrap();
+            for typo in ["from", "frox", "foam"] {
+                let mut words = ["form".into(), "farm".into()];
+                model.rerank(typo, &mut words, |key| if key == "form" { 0 } else { 42 });
+                assert_eq!(words[0], if typo == "from" { expected } else { "farm" });
             }
         }
     }

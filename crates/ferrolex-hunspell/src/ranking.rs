@@ -108,6 +108,7 @@ struct Indexes<'a> {
     pairs: Option<pairs::Pairs>,
     counts: FxHashMap<&'a str, u64>,
     expansion: Option<Expansion<'a>>,
+    preserve_swap: bool,
 }
 
 self_cell::self_cell!(
@@ -365,6 +366,22 @@ fn derivations(dictionary: &HunspellDictionary) -> Derivations<'_> {
     )
 }
 
+// A first dictionary suggestion that undoes a single transposition is strong
+// evidence even when its spelling is absent from the frequency sample.
+fn undoes_swap(input: &[char], word: &str) -> bool {
+    let mut chars = word.chars();
+    for (i, &letter) in input.iter().enumerate() {
+        let next = chars.next();
+        if next != Some(letter) {
+            return next.is_some()
+                && next.as_ref() == input.get(i + 1)
+                && chars.next() == Some(letter)
+                && chars.eq(input[i + 2..].iter().copied());
+        }
+    }
+    false
+}
+
 impl Ranking {
     pub(super) fn uses_context(&self) -> bool {
         self.borrow_dependent().pairs.is_some()
@@ -463,6 +480,7 @@ impl Ranking {
                     pairs,
                     counts,
                     expansion,
+                    preserve_swap: language == "de" && weights.starts_with("ferrolex-errors-v2\t"),
                 })
             })
         })
@@ -549,7 +567,13 @@ impl Ranking {
                     };
                     let score = cost + common::prior(typo, &word, order, count.is_some()) + 12
                         - count.copied().unwrap_or(1).ilog2().min(12) as usize;
-                    (score, word)
+                    // Preserve the dictionary's lead going into v2, which can
+                    // still demote it on the basis of edits or sentence context.
+                    let lead = position == 0
+                        && original > 0
+                        && indexes.preserve_swap
+                        && undoes_swap(&input, &word);
+                    ((!lead, score), word)
                 })
                 .collect();
             scored.sort_by_key(|pair| pair.0);
@@ -614,6 +638,19 @@ mod tests {
     const DIC: &[u8] = b"3\ncat\ncut\ncot/!\n";
     const FREQ: &str = "# ferrolex-frequency-v1 en\ncat\t5\ncut\t100\ncot\t500\n";
     const MODEL: &str = "ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0";
+
+    #[test]
+    fn only_a_single_adjacent_swap_can_keep_the_dictionary_lead() {
+        let input: Vec<_> = "Bücher".chars().collect();
+        for word in ["üBcher", "Büchre", "Bcüher"] {
+            assert!(super::undoes_swap(&input, word));
+        }
+        for word in [
+            "Bücher", "Büche", "Bücherx", "Büch", "üBchre", "cühBer", "Büchx",
+        ] {
+            assert!(!super::undoes_swap(&input, word));
+        }
+    }
 
     fn words(letters: &[char], lengths: std::ops::RangeInclusive<usize>) -> Vec<Vec<char>> {
         let mut words = vec![Vec::new()];
