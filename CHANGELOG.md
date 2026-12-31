@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.8.0](https://github.com/sebastian-software/ferrolex/compare/ferrolex-v0.7.0...ferrolex-v0.8.0) (2026-12-31)
+
+
+### Features
+
+* **dictionaries:** install ferrolex-words v0.6.0 with bundled ranking tables ([#436](https://github.com/sebastian-software/ferrolex/issues/436)) ([db63e16](https://github.com/sebastian-software/ferrolex/commit/db63e166abbfd6ad2a099f89253c669ab5dff5f5))
+* **hunspell:** rank German and Italian bundle suggestions with native grouped scores ([#431](https://github.com/sebastian-software/ferrolex/issues/431)) ([2b96637](https://github.com/sebastian-software/ferrolex/commit/2b96637ac7a0cd3f6d243a21ef3cb577f9cb990b))
+* **suggestions:** apply calibrated bundle ranking when neighbors are available ([#396](https://github.com/sebastian-software/ferrolex/issues/396)) ([75abc00](https://github.com/sebastian-software/ferrolex/commit/75abc003cc68ecc80eac533e9ad15675b1ef6218))
+* **suggestions:** calibrate catalog ranking and support six optional pilots ([#402](https://github.com/sebastian-software/ferrolex/issues/402)) ([7f519f7](https://github.com/sebastian-software/ferrolex/commit/7f519f7b4457684e301a14e8d8ba1d20ecd1f16a))
+* **suggestions:** calibrate Tatoeba context weights by language ([#395](https://github.com/sebastian-software/ferrolex/issues/395)) ([4730685](https://github.com/sebastian-software/ferrolex/commit/47306856484f6a7fef99f02cc74feda91deff5db))
+* **suggestions:** learn word boundaries and vowel substitutions from spelling errors ([#391](https://github.com/sebastian-software/ferrolex/issues/391)) ([902245f](https://github.com/sebastian-software/ferrolex/commit/902245f3ec0549f2e4b6f0bdca0884e6ce12b781))
+* **suggestions:** rank corrections with neighboring word counts ([#393](https://github.com/sebastian-software/ferrolex/issues/393)) ([42e5476](https://github.com/sebastian-software/ferrolex/commit/42e547606f0cffaf1c83559239eab81e5a418bb6))
+* **suggestions:** rerank up to 24 candidates with v2 models ([#392](https://github.com/sebastian-software/ferrolex/issues/392)) ([3cd5adc](https://github.com/sebastian-software/ferrolex/commit/3cd5adc0e70d05ba74a33c49dddedd8419a6d73f))
+* **suggestions:** support multilingual reranking and evaluate Italian and Czech ([#397](https://github.com/sebastian-software/ferrolex/issues/397)) ([0df87b9](https://github.com/sebastian-software/ferrolex/commit/0df87b96ac357a68932760eb1dc4a9593c3a0677))
+* **suggest:** run the reserve candidate search with a native Rust index ([#430](https://github.com/sebastian-software/ferrolex/issues/430)) ([c36c87a](https://github.com/sebastian-software/ferrolex/commit/c36c87ab6bcc9f171ec6c19d8588dfffaf31d9a2))
+
+
+### Bug Fixes
+
+* **suggestions:** keep correct phrases and swaps first in German and Italian ([#434](https://github.com/sebastian-software/ferrolex/issues/434)) ([3112ad7](https://github.com/sebastian-software/ferrolex/commit/3112ad72bab20d3f8b1a44c599ecc4d2cbcd8642))
+
+
+### Performance Improvements
+
+* **suggestions:** compact ranking indexes and parallelize bundle loading ([#390](https://github.com/sebastian-software/ferrolex/issues/390)) ([4679bdc](https://github.com/sebastian-software/ferrolex/commit/4679bdcd48e096feab0fc744c750f66f5700ad10))
+* **suggestions:** filter second-pass candidates with character bitsets ([#428](https://github.com/sebastian-software/ferrolex/issues/428)) ([96b5584](https://github.com/sebastian-software/ferrolex/commit/96b5584e8e10ebd1ff55342409f1f1a8180ebf0a))
+* **suggestions:** index character sequences for ranked dictionaries ([#400](https://github.com/sebastian-software/ferrolex/issues/400)) ([4ba6642](https://github.com/sebastian-software/ferrolex/commit/4ba6642bffd313bef7fd6373602746e501692dcb))
+* **suggestions:** prune low-scoring roots and impossible edits ([#405](https://github.com/sebastian-software/ferrolex/issues/405)) ([b995673](https://github.com/sebastian-software/ferrolex/commit/b995673cfa5cbded86e2d20856e9d4ebcde2010f))
+* **suggestions:** read the text around an edit only once ([#416](https://github.com/sebastian-software/ferrolex/issues/416)) ([6b26aa6](https://github.com/sebastian-software/ferrolex/commit/6b26aa6c8e066cc25796d87c6635699747a30c27))
+* **suggestions:** reject impossible edits with less work ([#429](https://github.com/sebastian-software/ferrolex/issues/429)) ([abd7006](https://github.com/sebastian-software/ferrolex/commit/abd700613e38bf0238a7882df7c0e9cdd806b6b6))
+* **suggestions:** reuse candidates across contexts and favor German repeated-key fixes ([#399](https://github.com/sebastian-software/ferrolex/issues/399)) ([46c5abd](https://github.com/sebastian-software/ferrolex/commit/46c5abda12ba8c2baeac9a9d91737e8688377f89))
+* **suggestions:** reuse character masks for n-gram and subsequence scoring ([#408](https://github.com/sebastian-software/ferrolex/issues/408)) ([d1243c0](https://github.com/sebastian-software/ferrolex/commit/d1243c09265e44cc34b31d4eb37be621feeb89e7))
+* **suggestions:** reuse compound boundaries across trial insertions ([#412](https://github.com/sebastian-software/ferrolex/issues/412)) ([c79a674](https://github.com/sebastian-software/ferrolex/commit/c79a674245b18ab7d36e3a860d97ce9c83628cae))
+* **suggestions:** reuse prefix checks and batch affix filtering ([#406](https://github.com/sebastian-software/ferrolex/issues/406)) ([ab48a68](https://github.com/sebastian-software/ferrolex/commit/ab48a68d0bdba35de4c8bd4b1436958b1b883f7f))
+* **suggestions:** rule out impossible compound starts before splitting ([#403](https://github.com/sebastian-software/ferrolex/issues/403)) ([567ffeb](https://github.com/sebastian-software/ferrolex/commit/567ffeb13bd126b0858aa9d3a92b51efad3c97c8))
+* **suggestions:** share work between candidates in the ranking ([#425](https://github.com/sebastian-software/ferrolex/issues/425)) ([d21ced4](https://github.com/sebastian-software/ferrolex/commit/d21ced4e7152c9787742cafff491923dc7f3e175))
+* **suggestions:** skip impossible edits and sort the entry index ([#415](https://github.com/sebastian-software/ferrolex/issues/415)) ([bfe7b5f](https://github.com/sebastian-software/ferrolex/commit/bfe7b5f80ed94a44f437e15267d7b9d947543fc0))
+* **suggestions:** store one bit per root in the index ([#420](https://github.com/sebastian-software/ferrolex/issues/420)) ([2784a7d](https://github.com/sebastian-software/ferrolex/commit/2784a7d18f88bbfb241d0f34079580c80bf3b6ee))
+* **suggestions:** store short candidates and compound prefixes inline ([#401](https://github.com/sebastian-software/ferrolex/issues/401)) ([038d762](https://github.com/sebastian-software/ferrolex/commit/038d762761e0ae27aa37363dec1b9f78888d05f3))
+* **suggestions:** stream pair indexes in parallel and accelerate candidate matching ([#398](https://github.com/sebastian-software/ferrolex/issues/398)) ([c47634f](https://github.com/sebastian-software/ferrolex/commit/c47634f400f015a1f5884de0def71cce3f467924))
+* **suggestions:** try fewer candidates in the ranking ([#433](https://github.com/sebastian-software/ferrolex/issues/433)) ([343f30c](https://github.com/sebastian-software/ferrolex/commit/343f30c5a41ca7f0161494e210200073b070d9ad))
+* **suggestions:** vectorize scoring for frequent n-grams ([#409](https://github.com/sebastian-software/ferrolex/issues/409)) ([6a40fb2](https://github.com/sebastian-software/ferrolex/commit/6a40fb2dff201f315bc78a959ac3fb3fa3174fe7))
+
 ## [0.7.0](https://github.com/sebastian-software/ferrolex/compare/ferrolex-v0.6.0...ferrolex-v0.7.0) (2026-12-29)
 
 
