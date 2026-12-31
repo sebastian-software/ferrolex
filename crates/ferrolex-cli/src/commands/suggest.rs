@@ -7,10 +7,10 @@ use serde_json::json;
 use crate::args::{OutputFormat, SuggestCommand};
 use crate::error::CliError;
 use crate::output::{RunOutcome, print_line};
-use crate::sources::load_dictionaries;
+use crate::sources::{Purpose, load_dictionaries};
 
 pub(crate) fn suggest(command: &SuggestCommand) -> Result<RunOutcome, CliError> {
-    let dictionary = load_dictionaries(&command.sources)?;
+    let dictionary = load_dictionaries(&command.sources, Purpose::Suggestions)?;
     let result = Suggester::new(&dictionary, command.options()).suggest(&command.word);
     for word in &result.words {
         match command.format {

@@ -12,7 +12,7 @@ use crate::args::{DictionaryCommand, DownloadArguments};
 use crate::error::CliError;
 use crate::online;
 use crate::output::{RunOutcome, print_line};
-use crate::sources::import_hunspell_files;
+use crate::sources::{Purpose, import_hunspell_files};
 use crate::user_dictionary::{add_word, global_user_dictionary_path, workspace_dictionary_path};
 
 pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliError> {
@@ -52,6 +52,7 @@ pub(crate) fn dictionary(command: &DictionaryCommand) -> Result<RunOutcome, CliE
                 installed.aff_path(),
                 installed.dic_path(),
                 catalog_import_options(source),
+                Purpose::Recognition,
             )?;
             print_line(format_args!("ready: {locale}"))?;
             print_tolerance_hint(source)?;
@@ -188,6 +189,7 @@ fn installs_catalog_archives_with_their_ranking_data() {
             installed.aff_path(),
             installed.dic_path(),
             catalog_import_options(source),
+            Purpose::Suggestions,
         )
         .unwrap();
         let context = matches!(locale, "en_US" | "de_DE" | "de_AT");

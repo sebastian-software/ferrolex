@@ -14,6 +14,16 @@ use crate::args::DictionarySources;
 use crate::error::CliError;
 use crate::user_dictionary::load_user_dictionaries;
 
+/// What a command does with the dictionaries that it loads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Purpose {
+    /// The command only looks words up. It does not need the ranking data next to a
+    /// dictionary, which can take longer to load than the dictionary itself.
+    Recognition,
+    /// The command suggests corrections and ranks them.
+    Suggestions,
+}
+
 fn load_word_list(path: &Path) -> Result<WordList, CliError> {
     let text = fs::read_to_string(path).map_err(CliError::read(path))?;
     let words = if is_frequency_word_list(&text) {
@@ -33,7 +43,10 @@ fn load_word_list(path: &Path) -> Result<WordList, CliError> {
 }
 
 /// Loads the user dictionaries and the dictionaries that a command names.
-pub(crate) fn load_dictionaries(sources: &DictionarySources) -> Result<Checker, CliError> {
+pub(crate) fn load_dictionaries(
+    sources: &DictionarySources,
+    purpose: Purpose,
+) -> Result<Checker, CliError> {
     let mut builder = Checker::builder();
     for dictionary in load_user_dictionaries()? {
         builder = builder.dictionary(dictionary);
@@ -45,7 +58,7 @@ pub(crate) fn load_dictionaries(sources: &DictionarySources) -> Result<Checker, 
         builder = builder.dictionary(load_artifact(path)?);
     }
     for path in &sources.hunspell {
-        builder = builder.dictionary(load_hunspell_dictionary(path, sources.tolerant)?);
+        builder = builder.dictionary(load_hunspell_dictionary(path, sources.tolerant, purpose)?);
     }
     let checker = builder.build();
     if checker.dictionary_count() == 0 {
@@ -70,9 +83,10 @@ pub(crate) fn load_artifact(path: &Path) -> Result<CompiledDictionary, CliError>
 pub(crate) fn load_hunspell_dictionary(
     aff_path: &Path,
     tolerant: bool,
+    purpose: Purpose,
 ) -> Result<HunspellDictionary, CliError> {
     let options = import_options(tolerant);
-    import_hunspell_files(aff_path, &aff_path.with_extension("dic"), options)
+    import_hunspell_files(aff_path, &aff_path.with_extension("dic"), options, purpose)
 }
 
 pub(crate) fn import_options(tolerant: bool) -> ImportOptions {
@@ -87,12 +101,16 @@ pub(crate) fn import_hunspell_files(
     aff_path: &Path,
     dic_path: &Path,
     options: ImportOptions,
+    purpose: Purpose,
 ) -> Result<HunspellDictionary, CliError> {
     let read = |path: &Path| fs::read(path).map_err(CliError::read(path));
     let affix = read(aff_path)?;
     let words = read(dic_path)?;
     import_with_options(&affix, &words, options)
-        .map(|dictionary| dictionary.with_bundle(aff_path, &affix, &words))
+        .map(|dictionary| match purpose {
+            Purpose::Recognition => dictionary,
+            Purpose::Suggestions => dictionary.with_bundle(aff_path, &affix, &words),
+        })
         .map_err(|source| {
             let tolerant = ImportOptions::tolerant();
             CliError::Hunspell {
@@ -114,4 +132,36 @@ pub(crate) fn read_compiled_artifact(path: &Path) -> Result<Vec<u8>, CliError> {
         });
     }
     fs::read(path).map_err(CliError::read(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_ranking_data_only_for_suggestions() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in [
+            ("en_US.aff", "SET UTF-8\n"),
+            ("en_US.dic", "2\ncat\ncut\n"),
+            ("en.freq.tsv", "# ferrolex-frequency-v1 en\ncut\t100\n"),
+            (
+                "en.errors.tsv",
+                "ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0",
+            ),
+        ] {
+            fs::write(dir.path().join(name), text).unwrap();
+        }
+        let load = |purpose| {
+            load_hunspell_dictionary(&dir.path().join("en_US.aff"), false, purpose).unwrap()
+        };
+        let suggesting = load(Purpose::Suggestions);
+        assert!(suggesting.has_ranking());
+        let checking = load(Purpose::Recognition);
+        assert!(!checking.has_ranking());
+        for (word, is_correct) in [("cat", true), ("cut", true), ("cet", false)] {
+            assert_eq!(suggesting.contains(word), is_correct, "{word}");
+            assert_eq!(checking.contains(word), is_correct, "{word}");
+        }
+    }
 }
