@@ -113,7 +113,9 @@ internal gap with a long matching ending. The model still gets the final say.
   singular count. These clues leave the corpus counts unchanged.
 - The Austrian dictionary can promote a contracted form such as `Beisl`
   for `Beisel` before scoring. The German model favors this contraction
-  only for a leading, capitalized candidate with no frequency entry.
+  only for a leading, capitalized candidate. A frequency entry preserves
+  the evidence for contractions and moves across a cluster. Only unseen
+  candidates receive a refund for the missing-count penalty.
 - For lowercase US English, the model discounts an unobserved split such
   as `middle wear` when a single word such as `middleware` shares the first
   component of at least four letters. An observed pair keeps its score.
