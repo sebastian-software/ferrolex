@@ -97,16 +97,45 @@ the German cases. The gains were `Pickerl` and `Watschen` in Austria,
 `YouTuber` in both German dictionaries and `esports` in US English.
 These cases guided the change. The scores below use separate samples.
 
-To test the US English and both ranked German archives,
-unpack each ZIP into its own locale directory under `target/bundles`.
-No model data is included in the Rust or Node packages.
+Compared with the same dictionaries without ranking, 13 targets lost
+first place and seven gained it. Five losses occur in both German
+dictionaries. All eight distinct targets still appear in the results.
+
+| Input | Target | First suggestion | Rank before v2 | Final rank |
+| --- | --- | --- | ---: | ---: |
+| Gascht | Gatsch | Gesicht | 46 | 46 |
+| Gescheiterl | Gscheiterl | Gescheitert | 3 | 7 |
+| Burgre | Burger | Bürger | 1 | 2 |
+| Hastag | Hashtag | Hastig | 3 | 5 |
+| Traige | Triage | Trage | 1 | 2 |
+| Ukrainekrige | Ukrainekriege | Ukrainekrieg | 2 | 2 |
+| gednert | gendert | geändert | 1 | 2 |
+| middlewear | middleware | middle wear | 2 | 2 |
+
+The shortlist excludes `Gatsch` before the model runs. Both `Ukrainekrieg` and
+`Ukrainekriege` have no count in the German sample, so frequency cannot
+distinguish them. In English, phrase expansion adds `middle wear` and
+the edit cost of inserting a space is half the cost of the expected edit.
+The phrase already ranked first on `ba83f73`.
+
+In a diagnostic run we halved the v2 log-frequency coefficient for all
+candidates when the leading candidate undid one adjacent swap. This
+recovered `Burger` and `Triage` in both German dictionaries but moved
+`gefragt` and `Konto` out of first place in the synthetic sample. The net
+synthetic score fell from 984 to 983. We kept the original coefficient.
+
+No model data is included in the Rust or Node packages. The following test downloads the
+US English and both German archives and checks how many first suggestions are correct:
 
 ```sh
+scripts/fetch-dictionaries.sh target/bundles en_US de_DE de_AT
 FERROLEX_BUNDLES="$PWD/target/bundles" cargo test --release -p ferrolex-hunspell --test bundles -- --ignored --nocapture
 ```
 
 On the 1,080 synthetic cases, the v0.6.0 bundles put 336 English, 325 German and
-323 Austrian German corrections first. The test uses no timeout.
+323 Austrian German corrections first. The test uses no timeout. CI runs it with the
+[comparison with Lucene](compatibility-testing.md) and fails if one of these numbers, or
+one of those for phrases, regional words, and swapped letters, gets smaller.
 
 ## Hunspell dictionaries
 

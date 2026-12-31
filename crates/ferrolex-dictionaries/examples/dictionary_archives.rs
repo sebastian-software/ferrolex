@@ -4,11 +4,13 @@
 //! cargo run --release -p ferrolex-dictionaries --example dictionary_archives -- <command>
 //!
 //! list                            prints locale, SHA-256, size, and address of all files
-//! fetch <directory> [<locale>...] downloads the original files, for tests and comparisons
+//! fetch <directory> [<locale>...] downloads the original files and their ranking data,
+//!                                 for tests and comparisons
 //! build <directory> [<file>...]   downloads dictionaries and their separate
 //!                                 sources and compares both with the catalog
 //! ```
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;
@@ -64,7 +66,7 @@ fn dictionaries(locales: &[&str]) -> Result<Vec<CatalogDictionary>> {
         .collect()
 }
 
-/// Downloads the original files into `<directory>/<locale>`.
+/// Downloads the original files into `<directory>/<locale>`, with the ranking data if there is any.
 fn fetch(source: CatalogDictionary, directory: &Path) -> Result<InstalledDictionary> {
     let cache = DictionaryCache::new(directory);
     if let Some(installed) = cache.find(source)? {
@@ -74,27 +76,34 @@ fn fetch(source: CatalogDictionary, directory: &Path) -> Result<InstalledDiction
     let bytes = release_archive(source, &url)?;
     let archive = rawzip::ZipArchive::from_slice(&bytes)?;
     let mut entries = archive.entries();
-    let mut aff = None;
-    let mut dic = None;
+    let mut files = BTreeMap::new();
     while let Some(entry) = entries.next_entry()? {
-        let path = entry.file_path();
-        let slot = if path.as_ref() == source.aff_file_name().as_bytes() {
-            &mut aff
-        } else if path.as_ref() == source.dic_file_name().as_bytes() {
-            &mut dic
-        } else {
+        let name = str::from_utf8(entry.file_path().as_ref())?.to_owned();
+        let is_table = Path::new(&name).extension().is_some_and(|end| end == "tsv");
+        let is_ranking = name == "RANKING.md" || is_table && !name.contains('/');
+        if !is_ranking && name != source.aff_file_name() && name != source.dic_file_name() {
             continue;
-        };
-        if entry.compression_method() != CompressionMethod::STORE || slot.is_some() {
+        }
+        let data = archive.get_entry(entry.wayfinder())?.data();
+        if entry.compression_method() != CompressionMethod::STORE
+            || files.insert(name, data).is_some()
+        {
             return Err("expected one stored entry per file".into());
         }
-        *slot = Some(archive.get_entry(entry.wayfinder())?.data());
     }
-    Ok(cache.store(
-        source,
-        aff.ok_or("missing affix")?,
-        dic.ok_or("missing dictionary")?,
-    )?)
+    let aff = files
+        .remove(source.aff_file_name())
+        .ok_or("missing affix")?;
+    let dic = files
+        .remove(source.dic_file_name())
+        .ok_or("missing dictionary")?;
+    // The cache only looks for the dictionary, so its files come last.
+    let locale = directory.join(source.locale());
+    fs::create_dir_all(&locale)?;
+    for (name, data) in files {
+        fs::write(locale.join(name), data)?;
+    }
+    Ok(cache.store(source, aff, dic)?)
 }
 
 /// A file on the download server.
