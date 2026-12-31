@@ -4,6 +4,10 @@ use std::borrow::Cow;
 
 const V2_LIMIT: usize = 24;
 
+/// The least weight of a missing space between words that never occur together. The
+/// models learned from single words, so they reject every phrase.
+const MISSING_SPACE: f64 = -2.5;
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum Edit {
     Swap(char, char),
@@ -131,6 +135,50 @@ impl LearnedRanker {
         weight * (1. + discounted).log2()
     }
 
+    /// Adds the signals of version 2 that compare the whole words.
+    fn compare(&self, mut score: f64, candidate: &[char], input: &[char], vowels: u32) -> f64 {
+        let Some([prefix, suffix, vowel]) = self.context else {
+            return score;
+        };
+        let left = candidate
+            .iter()
+            .zip(input)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let right = candidate
+            .iter()
+            .rev()
+            .zip(input.iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "both lengths are bounded before alignment"
+        )]
+        let ratio = |n: usize| n as f64 / input.len().max(1) as f64;
+        score += prefix * ratio(left);
+        score += suffix * ratio(right);
+        score += vowel * f64::from(vowels);
+        // Swapping the first two letters always changes the first one, so
+        // this alone says nothing against the word.
+        if left == 0
+            && let ([x, y, tail @ ..], [u, v, rest @ ..]) = (candidate, input)
+            && (x, y, tail) == (v, u, rest)
+        {
+            score -= self.weights[3];
+        }
+        // A single repeated keystroke, including at the end of the word.
+        if self.locale == "de_DE"
+            && input.len() == candidate.len() + 1
+            && left > 0
+            && input[left] == input[left - 1]
+            && input[left + 1..] == candidate[left..]
+        {
+            score += 1.5;
+        }
+        score
+    }
+
     pub(crate) fn shortlist_len(&self) -> usize {
         if self.context.is_some() { V2_LIMIT } else { 10 }
     }
@@ -149,6 +197,9 @@ impl LearnedRanker {
     /// words with straight apostrophes and should return zero for unknown pairs.
     /// By default each pair contributes `0.75 * log2(1 + count)`. For the
     /// published tables, see [`Self::with_tatoeba_context`].
+    ///
+    /// Models of version 2 also request the count of the two words of a suggested
+    /// phrase, and use it as the frequency of the phrase.
     pub fn rerank_with_context(
         &self,
         typo: &str,
@@ -187,7 +238,17 @@ impl LearnedRanker {
             } else {
                 Cow::Borrowed(&lower[..])
             };
-            let count = frequency(&key).max(1);
+            let mut count = frequency(&key).max(1);
+            // Neighbors of a phrase are next to its first or last word.
+            let mut first = (&key[..], count);
+            let mut last = first;
+            if let Some((a, b)) = key.split_once(' ')
+                && self.context.is_some()
+            {
+                count = count.max(pair_count(a, b).into());
+                first = (a, frequency(a));
+                last = (b, frequency(b));
+            }
             let cost = costs.of(word);
             let w = &self.weights;
             #[expect(
@@ -202,10 +263,10 @@ impl LearnedRanker {
                 + w[5] * f64::from(count == 1);
             scores[i] = base;
             if let Some(left) = &previous {
-                scores[i] += self.pair_score(pair_count(left, &key), count);
+                scores[i] += self.pair_score(pair_count(left, first.0), first.1);
             }
             if let Some(right) = &next {
-                scores[i] += self.pair_score(pair_count(&key, right), count);
+                scores[i] += self.pair_score(pair_count(last.0, right), last.1);
             }
             candidate.clear();
             candidate.extend(lower.chars());
@@ -218,38 +279,13 @@ impl LearnedRanker {
                 {
                     vowels += 1;
                 }
-                scores[i] += w[edit.index()] + self.edits.get(&edit).copied().unwrap_or_default();
-            });
-            if let Some([prefix, suffix, vowel]) = self.context {
-                let left = candidate
-                    .iter()
-                    .zip(&input)
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                let right = candidate
-                    .iter()
-                    .rev()
-                    .zip(input.iter().rev())
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "both lengths are bounded before alignment"
-                )]
-                let ratio = |n: usize| n as f64 / input.len().max(1) as f64;
-                scores[i] += prefix * ratio(left);
-                scores[i] += suffix * ratio(right);
-                scores[i] += vowel * f64::from(vowels);
-                // A single repeated keystroke, including at the end of the word.
-                if self.locale == "de_DE"
-                    && input.len() == candidate.len() + 1
-                    && left > 0
-                    && input[left] == input[left - 1]
-                    && input[left + 1..] == candidate[left..]
-                {
-                    scores[i] += 1.5;
+                let mut learned = self.edits.get(&edit).copied().unwrap_or_default();
+                if edit == Edit::Omit(' ') && self.context.is_some() {
+                    learned = learned.max(if count > 1 { 0. } else { MISSING_SPACE });
                 }
-            }
+                scores[i] += w[edit.index()] + learned;
+            });
+            scores[i] = self.compare(scores[i], &candidate, &input, vowels);
         }
         // Stable insertion sort on the bounded shortlist.
         for i in 1..n {
@@ -354,6 +390,85 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn only_v2_ignores_the_first_letter_if_the_first_two_are_swapped() {
+        for (version, extra) in [("v1", ""), ("v2", "\t0\t0\t0")] {
+            let model = LearnedRanker::from_tsv(&format!(
+                "ferrolex-errors-{version}\tde\n0\t0\t0\t-1\t0\t0\t0\t0\t0\t0{extra}"
+            ))
+            .expect("model");
+            for (typo, word, swapped) in [
+                ("rfau", "Frau", true),
+                ("Rfau", "Frau", true),
+                ("rF", "Fr", true),
+                ("rfaus", "Frau", false),
+                ("arfu", "Frau", false),
+                ("aal", "Aal", false),
+                ("r", "Fr", false),
+            ] {
+                let same_start = typo.chars().next().expect("letter").to_string();
+                let mut words = [word.to_owned(), same_start];
+                model.rerank(typo, &mut words, |_| 1);
+                assert_eq!(words[0] == word, swapped && version == "v2", "{typo}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_v2_scores_phrases_by_how_often_their_words_occur_together() {
+        // One point for each doubling of the count, and the penalty for a missing space.
+        let header = "\ten\n0\t8\t0\t0\t0\t0\t0\t0\t0\t0";
+        let v1 = format!("ferrolex-errors-v1{header}\n \t\t-4");
+        let v2 = format!("ferrolex-errors-v2{header}\t0\t0\t0\n \t\t-4");
+        let rerank = |model: &str, pairs, frequency| {
+            let model = LearnedRanker::from_tsv(model).expect("model");
+            let mut words = ["lot".into(), "a-lot".into(), "A lot".into()];
+            let count = |key: &str| if key == "lot" { frequency } else { 0 };
+            let pair = |a: &str, b: &str| if (a, b) == ("a", "lot") { pairs } else { 0 };
+            model.rerank_with_context("Alot", &mut words, count, None, None, pair);
+            words.iter().position(|word| word == "A lot").unwrap()
+        };
+        assert_eq!(rerank(&v2, 33, 32), 0);
+        assert_eq!(rerank(&v2, 31, 32), 1);
+        assert_eq!(rerank(&v1, 33, 32), 2);
+        assert_eq!(rerank(&format!("{v1}\n-\t\t-3"), 0, 32), 2);
+        // Words that never occur together keep a smaller penalty.
+        let hyphen = |weight| format!("{v2}\n-\t\t{weight}");
+        assert_eq!(rerank(&hyphen(-4.5), 0, 32), 1);
+        assert_eq!(rerank(&hyphen(-2.6), 0, 32), 1);
+        assert_eq!(rerank(&hyphen(-2.4), 0, 32), 2);
+        assert_eq!(rerank(&hyphen(-2.6).replace("-4", "-2.7"), 0, 32), 1);
+        assert_eq!(rerank(&hyphen(-2.4).replace("-4", "-2.3"), 0, 32), 1);
+    }
+
+    #[test]
+    fn neighbors_are_next_to_the_first_or_last_word_of_a_phrase() {
+        let model = LearnedRanker::from_tsv(
+            "ferrolex-errors-v2\ten\n0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0",
+        )
+        .expect("model")
+        .with_tatoeba_context();
+        let first = |previous, next, rare: &str| {
+            let mut words = ["lot".into(), "a lot".into()];
+            let count = |key: &str| if key == rare { 1 } else { 100_000 };
+            model.rerank_with_context("alot", &mut words, count, previous, next, |a, b| {
+                u32::from(matches!((a, b), ("have", "a") | ("lot", "of"))) * 1000
+            });
+            words[0].clone()
+        };
+        assert_eq!(first(Some("have"), None, ""), "a lot");
+        assert_eq!(first(None, Some("of"), ""), "lot");
+        assert_eq!(first(Some("have"), Some("of"), ""), "a lot");
+        // Rare words need fewer common pairs, also as a part of a phrase.
+        assert_eq!(first(Some("have"), Some("of"), "lot"), "a lot");
+        let mut words = ["alto".into(), "a lot".into()];
+        let count = |key: &str| if key == "a" { 1 } else { 100_000 };
+        model.rerank_with_context("alot", &mut words, count, Some("have"), None, |_, b| {
+            if b == "a" { 5 } else { 1000 }
+        });
+        assert_eq!(words[0], "a lot");
     }
 
     #[test]

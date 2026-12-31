@@ -18,6 +18,8 @@ workspace with its own lockfile. Its dependencies stay out of product builds.
 | `cargo xtask augment INPUT` | Generate training-only spelling errors. |
 | `cargo xtask context MERLIN CASES [EXTRA] --locale CODE --pairs TABLE` | Compare context scores without counting the query document. |
 | `cargo xtask report DIR` | Compare plain and bundled results across the catalog, with Hunspell and Lucene on regression pairs. |
+| `cargo xtask compare-ranking OLD NEW BUNDLES PAIRS...` | Compare the first suggestions of two `measure_bundle` builds. Use [compare-ranking.sh](../scripts/compare-ranking.sh). |
+| `cargo xtask external-pairs CORPORA BUNDLES OUTPUT [TRAINING...]` | Extract misspelled words and phrases from verified snapshots for this comparison. |
 | `cargo xtask coverage-report DIR` | Count exact hits and shortlist coverage in unranked exports. |
 | `cargo xtask wordfreq ROOT` | Read up to 50,000 words per language from the pinned wordfreq archive. |
 | `cargo xtask catalog prepare WORDS OUTPUT [--office DIR] [--rules DIR] [--jobs N]` | Prepare multilingual probes and fit models. Use `--stage inputs` to stop before candidate export. |

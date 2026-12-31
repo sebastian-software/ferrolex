@@ -2,12 +2,19 @@
 use ferrolex_hunspell::import;
 use std::{env, fs, path::Path};
 
+/// The least number of correct first suggestions for `en_US`, `de_DE`, and `de_AT`.
+const MINIMUM: [(&str, [usize; 3]); 4] = [
+    ("misspellings-blind", [335, 321, 319]),
+    ("phrases", [39, 36, 35]),
+    ("regional", [37, 37, 34]),
+    ("swaps", [39, 40, 37]),
+];
+
 #[test]
 #[ignore = "requires released dictionaries with ranking data"]
 fn bundled_suggestions() {
     let dir = env::var("FERROLEX_BUNDLES").expect("FERROLEX_BUNDLES");
-    let cases = fs::read_to_string("../../tests/data/misspellings-blind.tsv").expect("cases");
-    for (locale, minimum) in [("en_US", 335), ("de_DE", 321), ("de_AT", 319)] {
+    for (index, locale) in ["en_US", "de_DE", "de_AT"].into_iter().enumerate() {
         let path = Path::new(&dir).join(locale).join(format!("{locale}.aff"));
         let aff = fs::read(&path).expect("aff");
         let dic = fs::read(path.with_extension("dic")).expect("dic");
@@ -15,16 +22,23 @@ fn bundled_suggestions() {
             .expect("import")
             .with_bundle(&path, &aff, &dic);
         assert!(dictionary.has_ranking());
-        let mut first = 0;
-        for row in cases.lines().filter(|row| row.starts_with(locale)) {
-            let mut fields = row.split('\t').skip(1);
-            let word = fields.next().expect("input");
-            let target = fields.next().expect("target");
-            let list = dictionary.suggest_within(word, None);
-            first += usize::from(list.words.first().is_some_and(|w| w == target));
+        for (sample, minimum) in MINIMUM {
+            let cases = fs::read_to_string(format!("../../tests/data/{sample}.tsv"));
+            let (mut first, mut all) = (0, 0);
+            for row in cases.expect("cases").lines() {
+                let fields: Vec<_> = row.split('\t').collect();
+                let [language, word, target] = fields[..] else {
+                    continue;
+                };
+                if language == locale {
+                    let list = dictionary.suggest_within(word, None);
+                    first += usize::from(list.words.first().is_some_and(|w| w == target));
+                    all += 1;
+                }
+            }
+            println!("{sample} {locale} {first}/{all}");
+            assert!(first >= minimum[index], "{sample} {locale}: {first}");
         }
-        println!("{locale} {first}/360");
-        assert!(first >= minimum);
     }
 }
 

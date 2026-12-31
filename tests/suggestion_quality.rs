@@ -15,16 +15,25 @@ const MISSPELLINGS: &str = include_str!("data/misspellings.tsv");
 const BLIND: &str = include_str!("data/misspellings-blind.tsv");
 const INDEPENDENT: &str = include_str!("data/misspellings-independent.tsv");
 const HOLDOUT: &str = include_str!("data/misspellings-holdout.tsv");
+const PHRASES: &str = include_str!("data/phrases.tsv");
+const REGIONAL: &str = include_str!("data/regional.tsv");
+const SWAPS: &str = include_str!("data/swaps.tsv");
 
 #[test]
 fn every_misspelling_has_one_target_in_a_measured_locale() {
     let mut seen = std::collections::HashSet::new();
-    for line in MISSPELLINGS
-        .lines()
-        .chain(HOLDOUT.lines())
-        .chain(INDEPENDENT.lines())
-        .chain(BLIND.lines())
-        .filter(|line| !line.starts_with('#'))
+    for line in [
+        MISSPELLINGS,
+        HOLDOUT,
+        INDEPENDENT,
+        BLIND,
+        PHRASES,
+        REGIONAL,
+        SWAPS,
+    ]
+    .into_iter()
+    .flat_map(str::lines)
+    .filter(|line| !line.starts_with('#'))
     {
         let fields: Vec<_> = line.split('\t').collect();
         let [locale, typo, target] = fields[..] else {
@@ -57,6 +66,41 @@ fn independent_cases_share_neither_typos_nor_targets_with_tuning_data() {
             for (typo, target) in misspellings(data, locale) {
                 for word in [typo, target] {
                     assert!(seen.insert(word.to_lowercase()), "reused word: {word}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ranking_cases_have_their_kind_of_error_and_no_word_of_a_frozen_sample() {
+    for locale in ["en_US", "de_DE", "de_AT"] {
+        let frozen: std::collections::HashSet<_> = [INDEPENDENT, BLIND]
+            .into_iter()
+            .flat_map(|data| misspellings(data, locale))
+            .flat_map(|(typo, target)| [typo.to_lowercase(), target.to_lowercase()])
+            .collect();
+        for data in [PHRASES, REGIONAL, SWAPS] {
+            assert_eq!(misspellings(data, locale).count(), 40);
+            for (typo, target) in misspellings(data, locale) {
+                let [typo, target] = [typo, target].map(str::to_lowercase);
+                assert!(
+                    !frozen.contains(&typo) && !frozen.contains(&target),
+                    "{typo}"
+                );
+                if data == PHRASES {
+                    let words: Vec<_> = target.split(' ').collect();
+                    assert_eq!(words.len(), 2, "{typo}");
+                    assert_eq!(words.concat(), typo);
+                } else if data == SWAPS {
+                    let mut letters: Vec<_> = target.chars().collect();
+                    let same = letters
+                        .iter()
+                        .zip(typo.chars())
+                        .take_while(|(a, b)| **a == *b);
+                    let first = same.count();
+                    letters.swap(first, first + 1);
+                    assert_eq!(letters.iter().collect::<String>(), typo);
                 }
             }
         }
@@ -221,21 +265,18 @@ fn the_documented_suggestion_quality_is_the_measured_one() {
             assert_eq!(words.first().map(String::as_str), Some(expected), "{typo}");
         }
         let mut record = |engine: &str, dictionary: &dyn Dictionary| {
-            let name = format!("{engine} {locale}");
-            rows.push(measure(MISSPELLINGS, &name, locale, dictionary));
-            rows.push(measure(
-                HOLDOUT,
-                &format!("Holdout {name}"),
-                locale,
-                dictionary,
-            ));
-            rows.push(measure(BLIND, &format!("Blind {name}"), locale, dictionary));
-            rows.push(measure(
-                INDEPENDENT,
-                &format!("Independent {name}"),
-                locale,
-                dictionary,
-            ));
+            for (sample, data) in [
+                ("", MISSPELLINGS),
+                ("Holdout ", HOLDOUT),
+                ("Blind ", BLIND),
+                ("Independent ", INDEPENDENT),
+                ("Phrases ", PHRASES),
+                ("Regional ", REGIONAL),
+                ("Swaps ", SWAPS),
+            ] {
+                let name = format!("{sample}{engine} {locale}");
+                rows.push(measure(data, &name, locale, dictionary));
+            }
         };
         record("ferrolex", &dictionary);
         record("Lucene mode", &dictionary.with_extended_suggestions(false));

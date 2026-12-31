@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::{env, fs, io, process::Command};
 
 mod bench;
+mod compare;
 mod corpus;
 mod learn;
 mod random;
@@ -23,12 +24,18 @@ fn main() -> Result {
     match args.as_slice() {
         ["coverage-report", dir] => report::coverage(dir),
         ["report", dir] => report::report(dir),
+        ["compare-ranking", old, new, bundles, files @ ..] => {
+            compare::run(old, new, bundles, files)
+        }
         #[cfg(feature = "datasets")]
         ["github", path] => corpus::datasets::github(path),
         #[cfg(feature = "datasets")]
         ["wiki", root] => corpus::datasets::wiki(root),
         ["wordfreq", root] => wordfreq::extract(root),
         ["reserve", root, words] => corpus::reserve::run(root, words, false),
+        ["external-pairs", snapshots, bundles, output, training @ ..] => {
+            corpus::reserve::pairs(snapshots, bundles, output, training)
+        }
         ["reserve-context", root, tables] => corpus::reserve::run(root, tables, true),
         ["flores", archive, dir, prior] => samples::flores(archive, dir, prior),
         ["catalog", "prepare", words, output, options @ ..] => {
