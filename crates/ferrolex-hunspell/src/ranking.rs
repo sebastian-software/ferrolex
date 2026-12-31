@@ -606,7 +606,16 @@ impl Ranking {
                         && indexes.german_v2
                         && (undoes_swap(&input, &word)
                             || (count.is_none() && regional_candidate(&input, &word)));
-                    ((!lead, score), word)
+                    // Keep Austrian diminutives such as Beisl for Beisel in contention.
+                    let contracted = indexes.german_v2
+                        && data.locale == "de_AT"
+                        && count.is_none()
+                        && position < original
+                        && typo.starts_with(char::is_uppercase)
+                        && typo.ends_with("el")
+                        && word.ends_with('l')
+                        && typo.strip_suffix("el") == word.strip_suffix('l');
+                    ((!(lead || contracted), score), word)
                 })
                 .collect();
             scored.sort_by_key(|pair| pair.0);

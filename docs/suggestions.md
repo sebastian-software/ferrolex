@@ -105,20 +105,29 @@ internal gap with a long matching ending. The model still gets the final say.
   that preserves that ending and restores one missing letter inside the
   stem. Both forms must be in the shortlist and absent from the counts.
   This is a spelling heuristic for one plural pattern.
+- For a German noun missing one letter, an observed plural in `-s` in the
+  shortlist or a matching infinitive in `-en` for a noun in `-er` can support
+  an unseen correction. For example, the counts include `schwarzfahren`.
+  If the leading suggestion is a singular and the input ends in `s`, an
+  observed plural keeps extra weight when its count is at least half the
+  singular count. These clues leave the corpus counts unchanged.
+- The Austrian dictionary can promote a contracted form such as `Beisl`
+  for `Beisel` before scoring. The German model favors this contraction
+  only for a leading, capitalized candidate with no frequency entry.
 - For lowercase US English, the model discounts an unobserved split such
   as `middle wear` when a single word such as `middleware` shares the first
   component of at least four letters. An observed pair keeps its score.
 
-We compared these changes with `d5cd810` using the
-[ferrolex-words v0.6.0 fixtures](https://github.com/sebastian-software/ferrolex-words/tree/v0.6.0/languages).
-The first-place count rose from 364 to 377 on 387 cases. Austria includes
-the German cases. Both German dictionaries gained `Burger`, `Hashtag`,
-`Triage`, `Ukrainekriege` and `gendert`. US English gained `middleware`. These cases
-guided development. The synthetic and regional samples below are separate.
+With the [ferrolex-words v0.6.0 fixtures](https://github.com/sebastian-software/ferrolex-words/tree/v0.6.0/languages)
+and bundles, the first-place count rose from 377 to 383 of 387 compared
+with `635d3f9`. The Austrian run includes the German cases. Both German
+dictionaries gained `Chatbot` and `Podcasts`. Austrian German also gained
+`Hendl` and `Schwarzfahrer`. These cases guided development. The separate
+regional sample gained `Beisl` and now scores 115 of 120.
 
-Austrian German also gained `Gatsch` and `Gscheiterl`. The expanded ranking
-now retains every first hit from plain dictionary order in these fixtures.
-Ten corrections still miss first place in both orders.
+The four remaining misses in v0.6.0 involve dictionary flags. With the
+[German dictionary changes](https://github.com/sebastian-software/ferrolex-words/pull/45),
+both dictionaries also rank `WhatsApp` and `hochsensibel` first.
 
 No model data is included in the Rust or Node packages. The following test downloads the
 US English and both German archives and checks how many first suggestions are correct:
