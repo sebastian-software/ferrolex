@@ -18,32 +18,34 @@ pub(crate) struct DictionaryFiles {
 pub(crate) struct RankingFiles {
     pub(crate) weights: Vec<u8>,
     pub(crate) frequencies: Vec<u8>,
+    pub(crate) pairs: Option<Vec<u8>>,
     pub(crate) notice: Vec<u8>,
 }
 
 /// Unpacks the affix file and the dictionary file.
 pub(crate) fn unpack(archive: &[u8], dictionary: CatalogDictionary) -> io::Result<DictionaryFiles> {
     let read = |file_name: &str| read_file(archive, file_name, MAX_FILE_BYTES);
-    let ranking = match dictionary.locale() {
-        locale @ ("de_AT" | "de_DE" | "en_US") => {
-            let code = &locale[..2];
-            let weights = match read(&format!("{code}.errors-v2.tsv")) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    read(&format!("{code}.errors.tsv"))
-                }
-                other => other,
-            };
-            match weights {
-                Ok(weights) => Some(RankingFiles {
-                    weights,
-                    frequencies: read(&format!("{code}.freq.tsv"))?,
-                    notice: read("RANKING.md")?,
-                }),
+    let code = &dictionary.locale()[..2];
+
+    let weights = match read(&format!("{code}.errors-v2.tsv")) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            read(&format!("{code}.errors.tsv"))
+        }
+        other => other,
+    };
+    let ranking = match weights {
+        Ok(weights) => Some(RankingFiles {
+            weights,
+            frequencies: read(&format!("{code}.freq.tsv"))?,
+            notice: read("RANKING.md")?,
+            pairs: match read(&format!("{code}.pairs.tsv")) {
+                Ok(data) => Some(data),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => None,
                 Err(error) => return Err(error),
-            }
-        }
-        _ => None,
+            },
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
     };
     Ok(DictionaryFiles {
         ranking,
@@ -137,10 +139,30 @@ mod tests {
         assert_eq!(data.weights, b"weights");
         assert_eq!(data.frequencies, b"counts");
         assert_eq!(data.notice, b"credits");
+        assert_eq!(data.pairs, None);
         let mut both = files.to_vec();
         both.push(("de.errors-v2.tsv", b"context"));
+        both.push(("de.pairs.tsv", b"neighbors"));
         let selected = unpack(&archive(&both), german()).unwrap().ranking.unwrap();
         assert_eq!(selected.weights, b"context");
+        assert_eq!(selected.pairs.unwrap(), b"neighbors");
+    }
+
+    #[test]
+    fn unpacks_spanish_ranking_without_context() {
+        let zip = archive(&[
+            ("es_ES.aff", b"SET UTF-8"),
+            ("es_ES.dic", b"1\ncasa"),
+            ("es.errors-v2.tsv", b"weights"),
+            ("es.freq.tsv", b"counts"),
+            ("RANKING.md", b"credits"),
+        ]);
+        let data = unpack(&zip, find_locale("es_ES").unwrap())
+            .unwrap()
+            .ranking
+            .unwrap();
+        assert_eq!(data.weights, b"weights");
+        assert!(data.pairs.is_none());
     }
 
     #[test]

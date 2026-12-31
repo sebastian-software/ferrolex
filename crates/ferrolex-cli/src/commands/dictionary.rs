@@ -111,13 +111,22 @@ fn fetch_catalog_dictionary(
     let dictionary = download.dictionary;
     let cache = DictionaryCache::new(&download.cache);
     match cache.find(dictionary) {
-        Ok(Some(installed)) => return Ok(installed),
-        Ok(None) => {}
+        Ok(Some(installed)) if !replace => return Ok(installed),
+        Ok(_) => {}
         Err(CacheError::Conflict { .. }) if replace => {}
         Err(error) => return Err(CliError::Cache(error)),
     }
     let archive = download_archive(dictionary, &download.cache).map_err(CliError::Download)?;
-    let files = unpack(&archive, dictionary).map_err(CliError::Unpack)?;
+    install_archive(&cache, dictionary, &archive, replace)
+}
+
+fn install_archive(
+    cache: &DictionaryCache,
+    dictionary: CatalogDictionary,
+    archive: &[u8],
+    replace: bool,
+) -> Result<InstalledDictionary, CliError> {
+    let files = unpack(archive, dictionary).map_err(CliError::Unpack)?;
     let installed = if replace {
         cache.replace(dictionary, &files.aff, &files.dic)
     } else {
@@ -126,7 +135,13 @@ fn fetch_catalog_dictionary(
     .map_err(CliError::Cache)?;
     if let Some(data) = files.ranking {
         installed
-            .store_ranking(&data.frequencies, &data.weights, &data.notice, replace)
+            .store_ranking_with_pairs(
+                &data.frequencies,
+                &data.weights,
+                data.pairs.as_deref(),
+                &data.notice,
+                replace,
+            )
             .map_err(CliError::Cache)?;
     }
     Ok(installed)
@@ -157,4 +172,30 @@ fn download_archive(source: CatalogDictionary, cache_path: &Path) -> Result<Vec<
         "{reason}\n\nYou can also download {locale} yourself and unpack it into `{}`:\n  {url}",
         destination.display()
     ))
+}
+
+#[test]
+#[ignore = "set FERROLEX_ARCHIVES to the directory built by dictionary_archives"]
+fn installs_catalog_archives_with_their_ranking_data() {
+    let root = std::env::var_os("FERROLEX_ARCHIVES").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cache = DictionaryCache::new(dir.path());
+    for &source in CATALOG {
+        let locale = source.locale();
+        let archive = std::fs::read(Path::new(&root).join(format!("{locale}.zip"))).unwrap();
+        let installed = install_archive(&cache, source, &archive, false).unwrap();
+        let dictionary = import_hunspell_files(
+            installed.aff_path(),
+            installed.dic_path(),
+            catalog_import_options(source),
+        )
+        .unwrap();
+        let context = matches!(locale, "en_US" | "de_DE" | "de_AT");
+        let ranked = context || matches!(locale, "es_ES" | "fr_FR" | "pl_PL" | "ru_RU" | "tr_TR");
+        assert_eq!(dictionary.has_ranking(), ranked, "{locale}");
+        let pairs = installed
+            .aff_path()
+            .with_file_name(format!("{}.pairs.tsv", &locale[..2]));
+        assert_eq!(pairs.is_file(), context, "{locale}");
+    }
 }

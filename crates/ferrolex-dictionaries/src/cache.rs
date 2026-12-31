@@ -166,21 +166,42 @@ impl InstalledDictionary {
         notice: &[u8],
         replace: bool,
     ) -> Result<(), CacheError> {
-        let code = match self.aff_path.file_stem().and_then(|s| s.to_str()) {
-            Some("de_DE" | "de_AT") => "de",
-            Some("en_US") => "en",
-            _ => return Ok(()),
+        self.store_ranking_with_pairs(frequencies, weights, None, notice, replace)
+    }
+
+    /// Stores ranking data and optional word pairs from a verified archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error on a write failure or a conflict without replacement.
+    pub fn store_ranking_with_pairs(
+        &self,
+        frequencies: &[u8],
+        weights: &[u8],
+        pairs: Option<&[u8]>,
+        notice: &[u8],
+        replace: bool,
+    ) -> Result<(), CacheError> {
+        let Some(code) = self
+            .aff_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.get(..2))
+        else {
+            return Ok(());
         };
         let model = if weights.starts_with(b"ferrolex-errors-v2\t") {
             "errors-v2"
         } else {
             "errors"
         };
-        for (name, data) in [
+        let files = [
             ("RANKING.md".to_string(), notice),
             (format!("{code}.freq.tsv"), frequencies),
             (format!("{code}.{model}.tsv"), weights),
-        ] {
+        ];
+        let context = pairs.map(|data| (format!("{code}.pairs.tsv"), data));
+        for (name, data) in files.into_iter().chain(context) {
             let path = self.aff_path.with_file_name(name);
             let digest = hex_sha256(data);
             match is_cached(&path, &digest) {

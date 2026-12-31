@@ -23,13 +23,20 @@ The CLI and Node.js load ranking data automatically when a supported
 affix file has both language tables beside it. Keep the credits in
 `RANKING.md` with these files.
 
+The [v0.6.0 catalog](dictionary-fetching.md#catalog) includes these models.
+
 | Dictionary | Frequencies | Weights |
 | --- | --- | --- |
-| en_US | en.freq.tsv | en.errors.tsv |
-| de_DE, de_AT | de.freq.tsv | de.errors.tsv |
+| en_US | en.freq.tsv | en.errors-v2.tsv |
+| de_DE, de_AT | de.freq.tsv | de.errors-v2.tsv |
+| es_ES | es.freq.tsv | es.errors-v2.tsv |
+| fr_FR | fr.freq.tsv | fr.errors-v2.tsv |
+| pl_PL | pl.freq.tsv | pl.errors-v2.tsv |
+| ru_RU | ru.freq.tsv | ru.errors-v2.tsv |
+| tr_TR | tr.freq.tsv | tr.errors-v2.tsv |
 
-Newer bundles also include `en.errors-v2.tsv` or `de.errors-v2.tsv`.
-Readers prefer these when present and use the original table otherwise.
+Readers prefer v2 weights and fall back to the original `.errors.tsv` file
+for older bundles. The other 31 catalog entries use ordinary suggestions.
 
 When `en.pairs.tsv` or `de.pairs.tsv` is present, the bundle automatically
 uses [calibrated context scores](#calibrating-tatoeba-counts) for queries
@@ -77,7 +84,7 @@ below](#wider-search-and-keyboard-distance)). Other inputs, missing tables,
 invalid models and unsupported dictionary formats use ordinary suggestions.
 `with_extended_suggestions(false)` bypasses both expansion and ranking.
 
-The pinned v0.3.0 archives predate these tables. To test newer archives,
+To test the US English and both ranked German archives,
 unpack each ZIP into its own locale directory under `target/bundles`.
 No model data is included in the Rust or Node packages.
 

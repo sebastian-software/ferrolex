@@ -440,5 +440,18 @@ fn ranking_files_follow_cache_conflict_policy() {
         fs::read(path.with_file_name("en.errors-v2.tsv")).unwrap(),
         v2
     );
+    let context = |pairs: &[u8], replace| {
+        installed.store_ranking_with_pairs(b"freq", v2, Some(pairs), b"notice", replace)
+    };
+    context(b"pairs", false).unwrap();
+    assert!(matches!(
+        context(b"updated", false),
+        Err(CacheError::Conflict { .. })
+    ));
+    context(b"updated", true).unwrap();
+    assert_eq!(
+        fs::read(path.with_file_name("en.pairs.tsv")).unwrap(),
+        b"updated"
+    );
     assert_eq!(fs::read(path).unwrap(), b"new");
 }
