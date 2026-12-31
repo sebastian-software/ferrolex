@@ -20,9 +20,12 @@
 //! Removal of affixes from words.
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::convert::Infallible;
+use std::hash::{Hash, Hasher};
 use std::ops::ControlFlow;
+
+use rustc_hash::FxHashSet;
 
 use crate::affix_condition::AffixKind;
 use crate::affix_trie::AffixNode;
@@ -35,8 +38,8 @@ use crate::word_case::WordCase;
 use crate::word_context::WordContext;
 use crate::word_storage::{Forms, Joined, WordHash};
 
-/// No word has that many prefixes, so the search is most likely going round in circles.
-const MAX_EXTRA_PREFIXES: usize = 256;
+/// No word can be split in so many ways, so the prefixes most likely make it longer.
+const MAX_REMAINING_WORDS: usize = 256;
 
 /// The affixes that were removed from a word, at most three.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -103,14 +106,31 @@ struct StrippedWord<'w, 'd> {
     lookup: &'w LastLookup<'d>,
 }
 
+/// What remains after removing at least two prefixes.
+#[derive(Eq, PartialEq)]
+struct RemainingWord {
+    text: Vec<char>,
+    hash: WordHash,
+    /// The first and the last prefix.
+    affixes: Affixes,
+}
+
+impl Hash for RemainingWord {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // The hash of the text is already known, and the text can be long.
+        self.hash.hash(state);
+    }
+}
+
 /// What to look for when removing affixes.
 #[derive(Clone, Copy)]
-struct Search {
+struct Search<'s> {
     context: WordContext,
     /// Whether words that are not in the dictionary can be left out.
     known_only: bool,
-    /// How many prefixes were removed after the second one.
-    extra_prefixes: usize,
+    /// Where the search for more prefixes was already started. Trying them again would
+    /// only find the same roots, but could double the work with each prefix.
+    tried: &'s RefCell<FxHashSet<RemainingWord>>,
 }
 
 /// Why a search ended before it had tried everything.
@@ -309,7 +329,7 @@ impl<'d> Stemmer<'d> {
         let search = Search {
             context,
             known_only: true,
-            extra_prefixes: 0,
+            tried: &RefCell::default(),
         };
         self.remove_affixes(
             Joined::new(word, &[]),
@@ -331,7 +351,7 @@ impl<'d> Stemmer<'d> {
         let search = Search {
             context: WordContext::SimpleWord,
             known_only: false,
-            extra_prefixes: 0,
+            tried: &RefCell::default(),
         };
         let word = Joined::new(word, &[]);
         self.remove_affixes(word, search, true, Affixes::default(), processor)
@@ -410,7 +430,7 @@ impl<'d> Stemmer<'d> {
     fn remove_affixes(
         self,
         word: Joined<'_>,
-        search: Search,
+        search: Search<'_>,
         do_prefix: bool,
         affixes: Affixes,
         processor: &mut CandidateProcessor<'_, 'd>,
@@ -427,7 +447,7 @@ impl<'d> Stemmer<'d> {
     fn remove_prefix(
         self,
         word: &[char],
-        search: Search,
+        search: Search<'_>,
         affixes: Affixes,
         processor: &mut CandidateProcessor<'_, 'd>,
     ) -> ControlFlow<SearchEnd> {
@@ -526,7 +546,7 @@ impl<'d> Stemmer<'d> {
         self,
         word: &[char],
         mut stem_hash: WordHash,
-        search: Search,
+        search: Search<'_>,
         affixes: Affixes,
         processor: &mut CandidateProcessor<'_, 'd>,
     ) -> ControlFlow<SearchEnd> {
@@ -668,7 +688,7 @@ impl<'d> Stemmer<'d> {
     fn apply_affix(
         self,
         stripped: &StrippedWord<'_, 'd>,
-        mut search: Search,
+        search: Search<'_>,
         previous: Affixes,
         processor: &mut CandidateProcessor<'_, 'd>,
     ) -> ControlFlow<SearchEnd> {
@@ -721,10 +741,18 @@ impl<'d> Stemmer<'d> {
             // this also tries more prefixes. If they do not make the word shorter,
             // Lucene never stops and reports a stack overflow. Here, the search ends
             // with the roots that were found so far.
-            if search.extra_prefixes == MAX_EXTRA_PREFIXES {
+            let mut tried = search.tried.borrow_mut();
+            let is_new = tried.insert(RemainingWord {
+                text: word.to_word().into_owned(),
+                hash: word.hash(),
+                affixes,
+            });
+            if !is_new {
+                return ControlFlow::Continue(());
+            }
+            if tried.len() > MAX_REMAINING_WORDS {
                 return ControlFlow::Break(SearchEnd::Settled);
             }
-            search.extra_prefixes += 1;
             true
         } else if is_second_stage_suffix {
             // We took away a prefix, then a suffix: go look for another suffix.
