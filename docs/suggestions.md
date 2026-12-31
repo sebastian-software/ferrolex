@@ -20,7 +20,7 @@ assert_eq!(suggestions.words, ["ferrolex"]);
 ## Dictionary bundles with learned ranking
 
 The CLI and Node.js load ranking data automatically when a supported
-affix file has both language tables beside it. The CLI reads it only for
+affix file has both language tables beside it. The CLI loads it only for
 `suggest` and `analyze --suggest`, because the other commands do not rank
 anything. Keep the credits in `RANKING.md` with these files.
 
