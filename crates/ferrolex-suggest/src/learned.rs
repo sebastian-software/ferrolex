@@ -172,6 +172,39 @@ fn supported_noun(
             .is_some_and(|stem| frequency(&format!("{stem}en")) > 1)
 }
 
+// Restoring a vowel can change the intended part of speech. Require both
+// a compatible neighbor and another inflection in the shortlist.
+fn restored_vowel<'a>(
+    typo: &str,
+    left: &str,
+    next: Option<&str>,
+    head: &'a [String],
+) -> Option<&'a str> {
+    let (stem, suffix, endings) = if typo.starts_with(char::is_uppercase)
+        && (matches!(
+            left,
+            "das" | "ein" | "mein" | "dein" | "sein" | "ihr" | "unser" | "euer"
+        ) || (left.len() > 2 && left.ends_with("es")))
+    {
+        (typo.strip_suffix("rl")?, "erl", "ns")
+    } else if typo.starts_with(char::is_lowercase)
+        && matches!(left, "die" | "der" | "das" | "eine" | "diese" | "jene")
+        && next?.starts_with(char::is_uppercase)
+    {
+        (typo.strip_suffix("ge")?, "ige", "mnrs")
+    } else {
+        return None;
+    };
+    let word = head.iter().find(|w| w.strip_suffix(suffix) == Some(stem))?;
+    head.iter()
+        .any(|other| {
+            other
+                .strip_prefix(word)
+                .is_some_and(|ending| ending.len() == 1 && endings.contains(ending))
+        })
+        .then_some(word)
+}
+
 // An unobserved split competes with an existing single-word correction
 // sharing the entire first component. Keep case boundaries and known pairs.
 fn unsupported_split(typo: &str, word: &str, head: &[String]) -> bool {
@@ -457,22 +490,21 @@ impl LearnedRanker {
         let input: Vec<_> = typo.to_lowercase().chars().collect();
         let normalize = |word: &str| word.to_lowercase().replace('’', "'");
         let previous = previous.map(normalize);
-        let next = next.map(normalize);
+
         let costs = Costs::new(&self.locale, typo);
         let german = self.context.is_some() && self.locale == "de_DE";
+        let restoration = previous
+            .as_deref()
+            .filter(|_| german)
+            .and_then(|left| restored_vowel(typo, left, next, head));
+        let next = next.map(normalize);
         let discount = german && supported_swap(&input, &head[0], &frequency);
         let plural = german && typo.starts_with(char::is_uppercase) && input.ends_with(&['e']);
         let mut scores = [0.; V2_LIMIT];
         let (mut candidate, mut distances) = (Vec::new(), Vec::new());
         let mut lower = String::new();
         for (i, word) in head.iter().enumerate() {
-            if word.is_ascii() {
-                lower.clear();
-                lower.push_str(word);
-                lower.make_ascii_lowercase();
-            } else {
-                lower = word.to_lowercase();
-            }
+            lowercase_into(word, &mut lower);
             let key = if lower.contains('’') {
                 Cow::Owned(lower.replace('’', "'"))
             } else {
@@ -515,6 +547,7 @@ impl LearnedRanker {
                 // Related forms support the correction without inventing a count.
                 scores[i] += 2. - w[5].min(0.) * f64::from(count == 1);
             }
+            scores[i] += 2. * f64::from(restoration == Some(word.as_str()));
             if discount && i > 0 && cost >= 8 && w[1] > 0. {
                 scores[i] -= w[1] * log_count.min(2.) / 8.;
             }
@@ -548,6 +581,16 @@ impl LearnedRanker {
             );
         }
         sort_shortlist(head, &mut scores[..n]);
+    }
+}
+
+fn lowercase_into(word: &str, lower: &mut String) {
+    if word.is_ascii() {
+        lower.clear();
+        lower.push_str(word);
+        lower.make_ascii_lowercase();
+    } else {
+        *lower = word.to_lowercase();
     }
 }
 
@@ -669,6 +712,32 @@ mod tests {
             let missing = ranker.compare(-1., &candidate, &input, 0, Some(&head), true);
             assert!(seen > 0. && (seen - missing).abs() < f64::EPSILON);
         }
+    }
+
+    #[test]
+    fn restoring_a_suffix_vowel_needs_context_and_an_inflection() {
+        let ranker = LearnedRanker::from_tsv(
+            "ferrolex-errors-v2\tde\n1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        )
+        .unwrap();
+        let first = |typo: &str, candidates: &[&str], left, right| {
+            let mut words: Vec<_> = candidates.iter().map(ToString::to_string).collect();
+            ranker.rerank_with_context(typo, &mut words, |_| 0, left, right, |_, _| 0);
+            words.remove(0)
+        };
+        let bin = &["Mistkübel", "Mistküberl", "Mistküberln"];
+        assert_eq!(first("Mistkübrl", bin, Some("neues"), None), "Mistküberl");
+        assert_eq!(first("Mistkübrl", bin, Some("der"), None), "Mistkübel");
+        assert_eq!(first("Mistkübrl", bin, None, None), "Mistkübel");
+        let sticky = &["pickte", "pickige", "pickigen"];
+        let adjective = |words: &[&str]| first("pickge", words, Some("Die"), Some("Tischplatte"));
+        assert_eq!(adjective(sticky), "pickige");
+        assert_eq!(adjective(&sticky[..2]), "pickte");
+        assert_eq!(
+            first("pickge", sticky, Some("sie"), Some("Körner")),
+            "pickte"
+        );
+        assert_eq!(first("pickge", sticky, Some("die"), Some("am")), "pickte");
     }
 
     #[test]

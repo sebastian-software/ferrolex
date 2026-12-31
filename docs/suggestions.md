@@ -117,6 +117,12 @@ internal gap with a long matching ending. The model still gets the final say.
   only for a leading, capitalized candidate. A frequency entry preserves
   the evidence for contractions and moves across a cluster. Only unseen
   candidates receive a refund for the missing-count penalty.
+- German v2 uses neighboring words to distinguish two missing vowels.
+  A neuter determiner or an adjective ending in `-es` can favor a diminutive
+  in `-erl` (`neues Mistkübrl` → `neues Mistküberl`). Between a determiner
+  and a capitalized word, `-ge` can stand for `-ige` (`Die pickge Tischplatte`
+  → `Die pickige Tischplatte`). Both rules require another inflection in the
+  shortlist. Without context the ranking stays unchanged.
 - For lowercase US English, the model discounts an unobserved split such
   as `middle wear` when a single word such as `middleware` shares the first
   component of at least four letters. An observed pair keeps its score.
