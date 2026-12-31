@@ -4,10 +4,10 @@ use std::{env, fs, path::Path};
 
 /// The least number of correct first suggestions for `en_US`, `de_DE`, and `de_AT`.
 const MINIMUM: [(&str, [usize; 3]); 4] = [
-    ("misspellings-blind", [336, 324, 323]),
+    ("misspellings-blind", [336, 325, 323]),
     ("phrases", [39, 40, 39]),
-    ("regional", [37, 37, 34]),
-    ("swaps", [39, 40, 37]),
+    ("regional", [40, 38, 35]),
+    ("swaps", [39, 40, 39]),
 ];
 
 #[test]
@@ -22,6 +22,23 @@ fn bundled_suggestions() {
             .expect("import")
             .with_bundle(&path, &aff, &dic);
         assert!(dictionary.has_ranking());
+        // Check the recovered first hits individually, including a cache hit.
+        let swaps: &[(&str, &str)] = match locale {
+            "de_AT" => &[
+                ("Pickrel", "Pickerl"),
+                ("Watshcen", "Watschen"),
+                ("YouTubre", "YouTuber"),
+            ],
+            "de_DE" => &[("YouTubre", "YouTuber")],
+            "en_US" => &[("esprots", "esports")],
+            _ => unreachable!(),
+        };
+        for &(typo, target) in swaps {
+            for _ in 0..2 {
+                let list = dictionary.suggest_within(typo, None);
+                assert_eq!(list.words[0], target, "{locale}: {typo}");
+            }
+        }
         for (sample, minimum) in MINIMUM {
             let cases = fs::read_to_string(format!("../../tests/data/{sample}.tsv"));
             let (mut first, mut all) = (0, 0);

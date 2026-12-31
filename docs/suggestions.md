@@ -84,6 +84,19 @@ below](#wider-search-and-keyboard-distance)). Other inputs, missing tables,
 invalid models and unsupported dictionary formats use ordinary suggestions.
 `with_extended_suggestions(false)` bypasses both expansion and ranking.
 
+In German and Austrian German v2 bundles, the dictionary's first suggestion
+keeps the first slot going into the model if it undoes one adjacent letter
+swap. The model can still change the order. In those bundles and US English,
+a leading swap gets no extra penalty for a missing frequency count. The
+frequency sample omits singletons, so absence alone is weak evidence.
+
+We compared the two changes against `ba83f73` on the same
+[ferrolex-words v0.6.0 fixtures](https://github.com/sebastian-software/ferrolex-words/tree/v0.6.0/languages).
+The first-place count rose from 359 to 364 on 387 cases. Austria includes
+the German cases. The gains were `Pickerl` and `Watschen` in Austria,
+`YouTuber` in both German dictionaries and `esports` in US English.
+These cases guided the change. The scores below use separate samples.
+
 To test the US English and both ranked German archives,
 unpack each ZIP into its own locale directory under `target/bundles`.
 No model data is included in the Rust or Node packages.
@@ -92,7 +105,7 @@ No model data is included in the Rust or Node packages.
 FERROLEX_BUNDLES="$PWD/target/bundles" cargo test --release -p ferrolex-hunspell --test bundles -- --ignored --nocapture
 ```
 
-On the 1,080 synthetic cases, the v0.6.0 bundles put 336 English, 324 German and
+On the 1,080 synthetic cases, the v0.6.0 bundles put 336 English, 325 German and
 323 Austrian German corrections first. The test uses no timeout.
 
 ## Hunspell dictionaries
@@ -305,7 +318,7 @@ word with the independent and blind samples and may guide development.
 
 These rows use the dictionaries alone. With [ranking data](#dictionary-bundles-with-learned-ranking),
 the English, German and Austrian German first places are 39, 40 and 39 for phrases,
-37, 37 and 34 for regional words, and 39, 40 and 37 for swaps. The bundle test
+40, 38 and 35 for regional words, and 39, 40 and 39 for swaps. The bundle test
 fails if one of these numbers drops. Frequencies still cost a few regional words
 their first place: `Kibrer` gives `Kinder` before the Austrian `Kiberer`.
 
