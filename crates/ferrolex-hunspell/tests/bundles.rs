@@ -8,10 +8,10 @@ use std::{env, fs, path::Path};
 
 /// The least number of correct first suggestions for `en_US`, `de_DE`, and `de_AT`.
 const MINIMUM: [(&str, [usize; 3]); 4] = [
-    ("misspellings-blind", [336, 325, 323]),
+    ("misspellings-blind", [336, 325, 324]),
     ("phrases", [39, 40, 39]),
-    ("regional", [40, 38, 35]),
-    ("swaps", [39, 40, 39]),
+    ("regional", [40, 38, 36]),
+    ("swaps", [39, 40, 40]),
 ];
 
 #[test]
@@ -28,17 +28,27 @@ fn bundled_suggestions() {
             .with_bundle(&path, &aff, &dic);
         assert!(dictionary.has_ranking());
         // Check the recovered first hits individually, including a cache hit.
-        let swaps: &[(&str, &str)] = match locale {
+        let recovered: &[(&str, &str)] = match locale {
             "de_AT" => &[
                 ("Pickrel", "Pickerl"),
                 ("Watshcen", "Watschen"),
                 ("YouTubre", "YouTuber"),
+                ("Burgre", "Burger"),
+                ("Traige", "Triage"),
+                ("Ukrainekrige", "Ukrainekriege"),
+                ("Hastag", "Hashtag"),
             ],
-            "de_DE" => &[("YouTubre", "YouTuber")],
-            "en_US" => &[("esprots", "esports")],
+            "de_DE" => &[
+                ("YouTubre", "YouTuber"),
+                ("Burgre", "Burger"),
+                ("Traige", "Triage"),
+                ("Ukrainekrige", "Ukrainekriege"),
+                ("Hastag", "Hashtag"),
+            ],
+            "en_US" => &[("esprots", "esports"), ("middlewear", "middleware")],
             _ => unreachable!(),
         };
-        for &(typo, target) in swaps {
+        for &(typo, target) in recovered {
             for _ in 0..2 {
                 let list = dictionary.suggest_within(typo, None);
                 assert_eq!(list.words[0], target, "{locale}: {typo}");
