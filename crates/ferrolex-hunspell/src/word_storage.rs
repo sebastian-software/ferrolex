@@ -233,6 +233,12 @@ impl WordStorage {
         self.filter.might_contain(hash)
     }
 
+    /// The number of entries in the dictionary file, including homonyms, and of those that
+    /// were added for other capitalizations.
+    pub(crate) fn entry_count(&self) -> usize {
+        self.hash_table.len()
+    }
+
     /// The hashes of all words.
     pub(crate) fn filter(&self) -> &HashFilter {
         &self.filter

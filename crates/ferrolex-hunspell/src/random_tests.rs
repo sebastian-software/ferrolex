@@ -105,7 +105,7 @@ proptest! {
             .collect();
         let dictionary = load_dictionary(&(directives + &rules), &entries);
         let cache = SuggesterCache::prepared(&dictionary, false);
-        let starts = cache.compound_starts.as_ref();
+        let starts = cache.compound_starts();
         let hunspell = Hunspell::new(&dictionary);
         let shared = Hunspell::for_batch(&dictionary, starts);
         for word in all_words(letters) {
@@ -113,7 +113,7 @@ proptest! {
             let fast = Hunspell::for_batch(&dictionary, starts);
             prop_assert_eq!(fast.check_word(&word), Ok(expected), "{:?}", word);
             prop_assert_eq!(shared.check_word(&word), Ok(expected), "{:?}", word);
-            if let Some(endings) = cache.endings.as_ref().filter(|_| expected) {
+            if let Some(endings) = cache.endings().filter(|_| expected) {
                 let ending = longest_ending(&fast, &word, endings).map(|(tail, _)| tail);
                 prop_assert_eq!(ending, Ok(0), "{:?}", word);
             }
@@ -132,7 +132,7 @@ proptest! {
     ) {
         let dictionary = load_dictionary(&(directives + &cleaning + &rules), &entries);
         let cache = SuggesterCache::prepared(&dictionary, false);
-        let mut derivations = Derivations::new(&dictionary, cache.compound_starts.as_ref());
+        let mut derivations = Derivations::new(&dictionary, cache.compound_starts());
         let accepts = |stem: &[char]| !stem.starts_with(&crate::to_chars(&other));
         for word in all_words(letters) {
             let word: String = word.into_iter().collect();
@@ -199,7 +199,7 @@ proptest! {
         let entries: Vec<_> = entries.iter().map(with_letters).collect();
         let dictionary = load_dictionary(&(map + &directives + &rules), &entries);
         let cache = SuggesterCache::prepared(&dictionary, false);
-        let speller = Hunspell::for_batch(&dictionary, cache.compound_starts.as_ref());
+        let speller = Hunspell::for_batch(&dictionary, cache.compound_starts());
         for word in words {
             let word = crate::to_chars(&with_letters(&word));
             let filter = EditFilter::new(&speller, Some(&cache), &word).unwrap();
@@ -295,12 +295,16 @@ proptest! {
             SuggesterCache::default(),
             SuggesterCache::prepared_with_small_index(&dictionary),
         ];
-        let suggester = Suggester::new(&dictionary);
-        for word in words {
+        let is_extended = [false, true];
+        for (word, is_extended) in words.iter().flat_map(|word| is_extended.map(|e| (word, e))) {
             let word: Vec<char> = word.chars().collect();
-            let expected = suggester.suggest(&word, None);
+            let suggester = || {
+                let suggester = Suggester::new(&dictionary);
+                if is_extended { suggester.proceeding_past_rep() } else { suggester }
+            };
+            let expected = suggester().suggest(&word, None);
             for cache in &caches {
-                let actual = Suggester::new(&dictionary).with_cache(cache).suggest(&word, None);
+                let actual = suggester().with_cache(cache).suggest(&word, None);
                 prop_assert_eq!(&actual, &expected, "{:?}", word);
             }
         }
