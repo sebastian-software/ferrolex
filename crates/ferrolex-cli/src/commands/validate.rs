@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::args::{OutputFormat, ValidateCommand, ValidationTarget};
 use crate::error::CliError;
 use crate::output::{RunOutcome, print_line};
-use crate::sources::{import_hunspell_files, import_options, load_artifact};
+use crate::sources::{Purpose, import_hunspell_files, import_options, load_artifact};
 
 pub(crate) fn validate(command: &ValidateCommand) -> Result<RunOutcome, CliError> {
     match command.target() {
@@ -25,7 +25,12 @@ fn validate_hunspell(
     dic_path: &Path,
     output_format: OutputFormat,
 ) -> Result<RunOutcome, CliError> {
-    match import_hunspell_files(aff_path, dic_path, import_options(tolerant)) {
+    match import_hunspell_files(
+        aff_path,
+        dic_path,
+        import_options(tolerant),
+        Purpose::Recognition,
+    ) {
         Ok(_) => {
             print_validation_result(dic_path, true, output_format)?;
             Ok(RunOutcome::Success)

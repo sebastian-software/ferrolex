@@ -178,6 +178,17 @@ The first query alone took 11.8 → 11.8 ms for English and 56.6 → 55.8 ms
 and 57.2 → 59.9 ms for the two German locales. One query per process
 does not measure steady-state throughput.
 
+In the CLI, only `suggest` and `analyze --suggest` load this data. Checking one
+word used to load it as well. We compared release builds of `5c96685` and
+the change on an Apple M1 Ultra. Each value is the median of 12 processes
+in alternating order, on a machine that was busy with other work.
+
+| Dictionary | Check one word (ms) | Peak RSS (MiB) |
+| --- | ---: | ---: |
+| `en_US` | 53.0 → 20.8 | 46 → 10 |
+| `de_DE` | 232.2 → 112.3 | 137 → 30 |
+| `de_AT` | 239.5 → 113.7 | 137 → 31 |
+
 Build the example and run it with each unpacked bundle. On macOS,
 `/usr/bin/time -l` reports peak RSS in bytes. The example prints import
 and first-query times separately in microseconds. Omit the query to measure

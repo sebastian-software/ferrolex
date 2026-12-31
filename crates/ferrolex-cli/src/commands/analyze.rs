@@ -20,7 +20,7 @@ use crate::args::{AnalyzeCommand, OutputFormat};
 use crate::commands::suggest::completeness_code;
 use crate::error::CliError;
 use crate::output::{LineIndex, Report, RunOutcome};
-use crate::sources::load_dictionaries;
+use crate::sources::{Purpose, load_dictionaries};
 
 const MAX_ANALYSIS_SUGGESTION_CACHE_ENTRIES: usize = 4_096;
 
@@ -59,7 +59,12 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
             .hunspell
             .extend(project.hunspell_paths().map(|path| base.join(path)));
     }
-    let dictionary = load_dictionaries(&sources)?;
+    let purpose = if command.suggest {
+        Purpose::Suggestions
+    } else {
+        Purpose::Recognition
+    };
+    let dictionary = load_dictionaries(&sources, purpose)?;
     let mut builder = Analyzer::builder(&dictionary);
     let mut include_patterns = command.include.clone();
     let mut exclude_patterns = command.exclude.clone();

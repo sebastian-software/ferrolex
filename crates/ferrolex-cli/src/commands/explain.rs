@@ -5,10 +5,11 @@ use ferrolex_hunspell::{AcceptedPiece, AffixKind, Derivation, Explanation, Rejec
 use crate::args::ExplainCommand;
 use crate::error::CliError;
 use crate::output::{RunOutcome, print_line};
-use crate::sources::load_hunspell_dictionary;
+use crate::sources::{Purpose, load_hunspell_dictionary};
 
 pub(crate) fn explain(command: &ExplainCommand) -> Result<RunOutcome, CliError> {
-    let dictionary = load_hunspell_dictionary(&command.hunspell, command.tolerant)?;
+    let dictionary =
+        load_hunspell_dictionary(&command.hunspell, command.tolerant, Purpose::Recognition)?;
     print_line(render_explanation(&dictionary.explain(&command.word)))?;
     Ok(RunOutcome::Success)
 }

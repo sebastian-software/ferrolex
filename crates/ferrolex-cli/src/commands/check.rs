@@ -11,14 +11,14 @@ use serde_json::json;
 use crate::args::{CheckCommand, OutputFormat};
 use crate::error::CliError;
 use crate::output::{LineIndex, Report, RunOutcome, print_line};
-use crate::sources::load_dictionaries;
+use crate::sources::{Purpose, load_dictionaries};
 
 pub(crate) fn check(command: &CheckCommand) -> Result<RunOutcome, CliError> {
     let files = &command.target.files;
     if files.iter().filter(|path| is_standard_input(path)).count() > 1 {
         return Err(CliError::usage("the standard input can only be read once"));
     }
-    let checker = load_dictionaries(&command.sources)?;
+    let checker = load_dictionaries(&command.sources, Purpose::Recognition)?;
 
     match &command.target.word {
         Some(word) => check_word(&checker, word, command.format),
