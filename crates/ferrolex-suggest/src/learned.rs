@@ -316,7 +316,8 @@ impl LearnedRanker {
         candidate: &[char],
         input: &[char],
         vowels: u32,
-        unseen_head: Option<&[String]>,
+        leader: Option<&[String]>,
+        unseen: bool,
     ) -> f64 {
         let Some([prefix, suffix, vowel]) = self.context else {
             return score;
@@ -342,7 +343,7 @@ impl LearnedRanker {
         score += vowel * f64::from(vowels);
         // The frequency sample drops singletons. A leading adjacent swap
         // or a capitalized German form with an intact ending can still be valid.
-        let capitalized = unseen_head.is_some_and(|head| head[0].starts_with(char::is_uppercase));
+        let capitalized = leader.is_some_and(|head| head[0].starts_with(char::is_uppercase));
         let internal_gap = capitalized
             && self.locale == "de_DE"
             && candidate.len().abs_diff(input.len()) == 1
@@ -354,7 +355,8 @@ impl LearnedRanker {
             && left + right + 2 == input.len()
             && candidate[left] == input[left + 1]
             && candidate[left + 1] == input[left];
-        if unseen_head.is_some()
+        if unseen
+            && leader.is_some()
             && matches!(self.locale.as_str(), "de_DE" | "en_US")
             && self.weights[5] < 0.
             && (swap || internal_gap)
@@ -362,7 +364,7 @@ impl LearnedRanker {
             score -= self.weights[5];
         }
         if self.locale == "de_DE"
-            && let Some(head) = unseen_head
+            && let Some(head) = leader
         {
             // The regional dictionary can put a contracted diminutive first.
             if capitalized
@@ -371,7 +373,7 @@ impl LearnedRanker {
                 && left + 2 == input.len()
                 && candidate.len() == left + 1
             {
-                score += 3. - self.weights[5].min(0.);
+                score += 3. - self.weights[5].min(0.) * f64::from(unseen);
             }
             let moved = capitalized
                 && left > 0
@@ -382,13 +384,15 @@ impl LearnedRanker {
                     &candidate[left..candidate.len() - right],
                 );
             // A final swap can be an insertion before the last letter instead.
-            if (moved || (swap && right > 0) || (internal_gap && candidate.len() < input.len()))
+            if (moved
+                || (unseen
+                    && ((swap && right > 0) || (internal_gap && candidate.len() < input.len()))))
                 && has_inflection(head)
             {
                 score += 2.;
                 if moved {
-                    // Waive the missing count and the cost of the second edit.
-                    score -= self.weights[5].min(0.) + self.weights[2].min(0.);
+                    // Refund the second edit and any missing-count penalty.
+                    score -= self.weights[5].min(0.) * f64::from(unseen) + self.weights[2].min(0.);
                 }
             }
         }
@@ -539,7 +543,8 @@ impl LearnedRanker {
                 &candidate,
                 &input,
                 vowels,
-                (i == 0 && count == 1).then_some(head),
+                (i == 0).then_some(head),
+                count == 1,
             );
         }
         sort_shortlist(head, &mut scores[..n]);
@@ -636,7 +641,7 @@ mod tests {
             let head = ["Karte".into(), other.into()];
             let input: Vec<_> = typo.to_lowercase().chars().collect();
             let word: Vec<_> = "karte".chars().collect();
-            ranker.compare(0., &word, &input, 0, Some(&head))
+            ranker.compare(0., &word, &input, 0, Some(&head), true)
         };
         assert!(bonus("Krate", "Karten") > 0.);
         assert!(bonus("Karet", "Karten") <= 0.);
@@ -645,6 +650,25 @@ mod tests {
         assert!(bonus("Ktare", "Karten") > 0.);
         assert!(bonus("Ktear", "Karten") <= 0.);
         assert!(bonus("Karte", "Karten") <= 0.);
+    }
+
+    #[test]
+    fn regional_evidence_survives_a_frequency_entry_without_refunding_an_absent_penalty() {
+        let ranker = LearnedRanker::from_tsv(
+            "ferrolex-errors-v2\tde\n0\t0\t0\t0\t0\t-1\t0\t0\t0\t0\t0\t0\t0\n",
+        )
+        .unwrap();
+        for (typo, word, other) in [
+            ("beisel", "Beisl", "Beispiel"),
+            ("gascht", "Gatsch", "Gatscht"),
+        ] {
+            let head = [word.to_owned(), other.to_owned()];
+            let input: Vec<_> = typo.chars().collect();
+            let candidate: Vec<_> = word.to_lowercase().chars().collect();
+            let seen = ranker.compare(0., &candidate, &input, 0, Some(&head), false);
+            let missing = ranker.compare(-1., &candidate, &input, 0, Some(&head), true);
+            assert!(seen > 0. && (seen - missing).abs() < f64::EPSILON);
+        }
     }
 
     #[test]
