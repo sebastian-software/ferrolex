@@ -554,7 +554,12 @@ impl Ranking {
                 // Preserve existing candidates and put the closest additions first.
                 expansion.add_forms(dictionary, forms, roots, words);
                 let costs = Costs::new(&data.locale, typo);
-                words[original..].sort_by_cached_key(|word| costs.of(word));
+                words[original..].sort_by_cached_key(|word| {
+                    (
+                        !indexes.model.restores_diacritics(typo, word),
+                        costs.of(word),
+                    )
+                });
                 words.truncate(original.max(24));
                 return self.finish(typo, words, neighbors, expired);
             }

@@ -28,8 +28,8 @@ fn everyday_suggestions() {
         ("en_GB", 98, 100),
         ("es_ES", 90, 97),
         ("fr_FR", 90, 97),
-        ("pt_PT", 91, 100),
-        ("pt_BR", 84, 99),
+        ("pt_PT", 92, 100),
+        ("pt_BR", 99, 100),
     ] {
         let path = root.join("dist").join(locale).join(format!("{locale}.aff"));
         let aff = fs::read(&path).unwrap();

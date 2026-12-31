@@ -217,6 +217,58 @@ fn plain_vowel(c: char) -> char {
     }
 }
 
+// Compare a single spelling change with an identical prefix and suffix.
+fn changed(typo: &str, word: &str, typed: &str, expected: &str) -> bool {
+    typo.match_indices(typed).any(|(i, _)| {
+        word.strip_prefix(&typo[..i])
+            .and_then(|tail| tail.strip_prefix(expected))
+            == Some(&typo[i + typed.len()..])
+    })
+}
+
+fn portuguese_context(typo: &str, word: &str, left: &str) -> f64 {
+    // Restore a vocalized final l, a reduced diphthong, or a consonant
+    // lost in a digraph or cluster. Require the rest of the word to match.
+    if typo
+        .strip_suffix('u')
+        .is_some_and(|stem| word.strip_suffix('l') == Some(stem))
+        || changed(typo, word, "er", "eir")
+        || changed(typo, word, "h", "nh")
+        || changed(typo, word, "t", "nt")
+        || changed(typo, word, "f", "sf")
+    {
+        return 10.;
+    }
+    // A determiner favors nouns over competing verb forms. Allow
+    // j for soft g and a repeated key alongside a missing stress mark.
+    if matches!(
+        left,
+        "o" | "a" | "um" | "uma" | "do" | "da" | "no" | "na" | "pelo" | "pela"
+    ) {
+        if (matches!(left, "o" | "um" | "do" | "no" | "pelo")
+            && word.strip_suffix('r') == Some(typo))
+            || changed(typo, word, "aji", "ági")
+            || changed(typo, word, "aje", "áge")
+        {
+            return 10.;
+        }
+        if word.ends_with(['ê', 'ô'])
+            && typo.is_ascii()
+            && typo.len() == word.chars().count() + 1
+            && typo.as_bytes().windows(2).enumerate().any(|(i, pair)| {
+                pair[0] == pair[1]
+                    && word
+                        .chars()
+                        .map(plain_vowel)
+                        .eq(typo[..i].chars().chain(typo[i + 1..].chars()))
+            })
+        {
+            return 14.;
+        }
+    }
+    0.
+}
+
 // Orthographic and agreement clues for shortlists from Romance dictionaries.
 // The signals only change ordering. Hunspell decides which forms are valid.
 fn romance_bonus(
@@ -281,6 +333,12 @@ fn romance_bonus(
             }
         }
         "pt" => {
+            if let Some(previous) = left {
+                bonus += portuguese_context(typo, word, previous);
+                if !word.is_ascii() && word.chars().map(plain_vowel).eq(typo.chars()) {
+                    bonus += 10.;
+                }
+            }
             if left.is_some()
                 && (typo
                     .strip_prefix('x')
@@ -550,12 +608,19 @@ impl LearnedRanker {
         score
     }
 
+    /// Keep Portuguese accent restorations within the bounded candidate list.
+    pub fn restores_diacritics(&self, typo: &str, word: &str) -> bool {
+        self.locale == "pt" && !word.is_ascii() && word.chars().map(plain_vowel).eq(typo.chars())
+    }
+
     pub(crate) fn shortlist_len(&self) -> usize {
         if self.context.is_some() { V2_LIMIT } else { 10 }
     }
 
     fn apply_agreement(
         &self,
+        input: &[char],
+        frequency: &impl Fn(&str) -> u64,
         typo: &str,
         previous: Option<&str>,
         head: &[String],
@@ -563,6 +628,14 @@ impl LearnedRanker {
     ) {
         if self.context.is_some() && matches!(self.locale.as_str(), "es" | "fr" | "pt") {
             for (score, word) in scores.iter_mut().zip(head) {
+                // Short swaps often produce unrelated, equally common words.
+                if self.locale == "pt"
+                    && previous.is_some()
+                    && input.len() >= 6
+                    && supported_swap(input, word, frequency)
+                {
+                    *score += 6.;
+                }
                 *score += romance_bonus(&self.locale, typo, word, previous, head);
             }
         }
@@ -605,11 +678,11 @@ impl LearnedRanker {
         let input: Vec<_> = typo.to_lowercase().chars().collect();
         let normalize = |word: &str| word.to_lowercase().replace('’', "'");
         let previous = previous.map(normalize);
+        let left = previous.as_deref();
 
         let costs = Costs::new(&self.locale, typo);
         let german = self.context.is_some() && self.locale == "de_DE";
-        let restoration = previous
-            .as_deref()
+        let restoration = left
             .filter(|_| german)
             .and_then(|left| restored_vowel(typo, left, next, head));
         let next = next.map(normalize);
@@ -620,11 +693,7 @@ impl LearnedRanker {
         let mut lower = String::new();
         for (i, word) in head.iter().enumerate() {
             lowercase_into(word, &mut lower);
-            let key = if lower.contains('’') {
-                Cow::Owned(lower.replace('’', "'"))
-            } else {
-                Cow::Borrowed(&lower[..])
-            };
+            let key = normalized_key(&lower);
             let mut count = frequency(&key).max(1);
             // Neighbors of a phrase are next to its first or last word.
             let (mut space, mut cost_of_phrase) = (MISSING_SPACE, None);
@@ -695,8 +764,16 @@ impl LearnedRanker {
                 count == 1,
             );
         }
-        self.apply_agreement(typo, previous.as_deref(), head, &mut scores);
+        self.apply_agreement(&input, &frequency, typo, left, head, &mut scores);
         sort_shortlist(head, &mut scores[..n]);
+    }
+}
+
+fn normalized_key(lower: &str) -> Cow<'_, str> {
+    if lower.contains('’') {
+        Cow::Owned(lower.replace('’', "'"))
+    } else {
+        Cow::Borrowed(lower)
     }
 }
 
@@ -1192,7 +1269,24 @@ mod tests {
 
 #[cfg(test)]
 mod romance_tests {
-    use super::romance_bonus;
+    use super::{portuguese_context, romance_bonus};
+
+    #[test]
+    fn portuguese_changes_require_a_matching_stem_and_context() {
+        for (typo, word) in [
+            ("papeu", "papel"),
+            ("fera", "feira"),
+            ("miha", "minha"),
+            ("cato", "canto"),
+            ("abaju", "abajur"),
+            ("metrro", "metrô"),
+        ] {
+            assert!(portuguese_context(typo, word, "o") > 0., "{typo}");
+        }
+        assert!(portuguese_context("televiso", "televisor", "a").abs() < f64::EPSILON);
+        assert!(portuguese_context("mettro", "método", "o").abs() < f64::EPSILON);
+        assert!(romance_bonus("pt", "varau", "varal", None, &[]).abs() < f64::EPSILON);
+    }
 
     #[test]
     fn agreement_depends_on_language_and_context() {

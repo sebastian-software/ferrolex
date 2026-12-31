@@ -1496,3 +1496,33 @@ with a C++17 compiler and scores the full suggestion lists against the intended 
 
 See [multilingual ranking](multilingual-ranking.md) for the Italian and Czech pilots,
 including the independent regression results and reproduction commands.
+
+## Portuguese spelling in context
+
+Portuguese bundles keep candidates that restore only accents or cedillas
+near the front of the expansion list before applying the 24-candidate
+limit. With a preceding word, the ranker also considers reduced diphthongs,
+final *u* for *l*, missing consonants and letter swaps. The dictionary
+still decides which candidates are valid.
+
+On the [everyday fixtures](https://github.com/sebastian-software/ferrolex-words/pull/49)
+used during development, first hits rose from 84 to 99 of 100 for Brazil
+and from 91 to 92 for Portugal compared with Ferrolex 952f9ff. All 200
+targets appeared in the suggestions. For *quitnada*, both *quintada* and
+*quitanda* are one swap away. The intended *quitanda* still ranks second.
+
+To replay the fixture thresholds, build the five context dictionaries
+in ferrolex-words, then run the following command here.
+
+```sh
+FERROLEX_WORDS=/path/to/ferrolex-words cargo test --release -p ferrolex-hunspell --test everyday -- --ignored
+```
+
+A separate local check used Portuguese Tatoeba sentences with one
+synthetic deletion, substitution or adjacent swap per example. We excluded
+previously tested typo and target strings within each locale. First hits
+rose from 1,433 to 1,435 of 2,000 for Brazil and from 1,520 to 1,522 for
+Portugal. Eight gains offset four losses (ajustar, sincero, quartos and
+banheiro). This small difference gives little evidence of a general gain.
+The sentences come from the same source as the frequency tables and have
+no regional filter. Only the dictionary and eligible words differ by locale.
