@@ -15,6 +15,16 @@ pub trait Dictionary: fmt::Debug + Send + Sync {
     /// Returns whether this dictionary recognizes `word`.
     fn contains(&self, word: &str) -> bool;
 
+    /// Returns a number that grows whenever an answer of [`Self::contains`] can
+    /// change, or `None` if this dictionary does not keep track of changes.
+    ///
+    /// Callers may remember answers for as long as the number stays the same. The
+    /// default `None` makes them ask every time. A dictionary that never changes
+    /// returns a constant.
+    fn revision(&self) -> Option<u64> {
+        None
+    }
+
     /// Returns the words that may be suggested, when the dictionary can list them.
     ///
     /// Checking-only dictionaries keep the default `None`. This optional
@@ -35,6 +45,10 @@ macro_rules! impl_for_pointers {
         impl<D: Dictionary + ?Sized> Dictionary for $pointer {
             fn contains(&self, word: &str) -> bool {
                 (**self).contains(word)
+            }
+
+            fn revision(&self) -> Option<u64> {
+                (**self).revision()
             }
 
             fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {
@@ -373,6 +387,10 @@ fn word_slice(arena: &str, (start, end): (u32, u32)) -> &str {
 impl Dictionary for WordList {
     fn contains(&self, word: &str) -> bool {
         self.contains(word)
+    }
+
+    fn revision(&self) -> Option<u64> {
+        Some(0)
     }
 
     fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {

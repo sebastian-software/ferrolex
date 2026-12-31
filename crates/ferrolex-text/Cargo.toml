@@ -18,6 +18,7 @@ all-features = true
 
 [dependencies]
 ferrolex-core.workspace = true
+rustc-hash.workspace = true
 unicode-normalization.workspace = true
 
 [lints]
