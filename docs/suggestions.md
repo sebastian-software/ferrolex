@@ -96,6 +96,11 @@ internal gap with a long matching ending. The model still gets the final say.
   more expensive edits lose up to two doublings of the frequency bonus.
   This keeps the full signal for an unseen final swap such as
   `Kontro` → `Kontor`, where `Konto` is a plausible alternative.
+- A rare German first suggestion gains weight if another suggestion adds
+  a common inflectional ending. This applies to swaps with an intact ending
+  and to capitalized forms that remove an extra internal letter before a
+  long matching ending or move a letter across a cluster. For the latter,
+  the model discounts one edit and waives the missing-count penalty.
 - When a capitalized German input ends in `e`, the model favors a candidate
   that preserves that ending and restores one missing letter inside the
   stem. Both forms must be in the shortlist and absent from the counts.
@@ -106,19 +111,14 @@ internal gap with a long matching ending. The model still gets the final say.
 
 We compared these changes with `d5cd810` using the
 [ferrolex-words v0.6.0 fixtures](https://github.com/sebastian-software/ferrolex-words/tree/v0.6.0/languages).
-The first-place count rose from 364 to 373 on 387 cases. Austria includes
+The first-place count rose from 364 to 377 on 387 cases. Austria includes
 the German cases. Both German dictionaries gained `Burger`, `Hashtag`,
-`Triage` and `Ukrainekriege`. US English gained `middleware`. These cases
+`Triage`, `Ukrainekriege` and `gendert`. US English gained `middleware`. These cases
 guided development. The synthetic and regional samples below are separate.
 
-Four cases still lose first place compared with plain dictionary order.
-The model now sees `Gatsch` in the shortlist, up from rank 46.
-
-| Locale | Input | Target | First suggestion | Final rank |
-| --- | --- | --- | --- | ---: |
-| de_AT | Gascht | Gatsch | Gesicht | 19 |
-| de_AT | Gescheiterl | Gscheiterl | Gescheitert | 4 |
-| de_AT, de_DE | gednert | gendert | geändert | 2 |
+Austrian German also gained `Gatsch` and `Gscheiterl`. The expanded ranking
+now retains every first hit from plain dictionary order in these fixtures.
+Ten corrections still miss first place in both orders.
 
 No model data is included in the Rust or Node packages. The following test downloads the
 US English and both German archives and checks how many first suggestions are correct:

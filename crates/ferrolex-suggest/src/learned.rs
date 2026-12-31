@@ -59,6 +59,25 @@ fn space_weight(locale: &str, typo: &str, position: usize, count: u64) -> f64 {
     }
 }
 
+// A longer form in the shortlist is a clue that a rare stem is genuine.
+// Only count common inflectional endings, not arbitrary compounds.
+fn has_inflection(head: &[String]) -> bool {
+    head[1..].iter().any(|other| {
+        matches!(
+            other.strip_prefix(&head[0]),
+            Some("e" | "en" | "n" | "s" | "t")
+        )
+    })
+}
+
+// Moving a single letter across a cluster looks like two edits to the aligner.
+fn moved_letter(a: &[char], b: &[char]) -> bool {
+    a.len() == b.len()
+        && a.len() > 2
+        && ((a[0] == b[b.len() - 1] && a[1..] == b[..b.len() - 1])
+            || (b[0] == a[a.len() - 1] && b[1..] == a[..a.len() - 1]))
+}
+
 // A leading swap preserves all letters. If it also keeps the ending or
 // has corpus support, discount the first two frequency doublings of more
 // expensive alternatives. A final swap can also be an extra penultimate
@@ -256,8 +275,7 @@ impl LearnedRanker {
         candidate: &[char],
         input: &[char],
         vowels: u32,
-        leading_unknown: bool,
-        capitalized: bool,
+        unseen_head: Option<&[String]>,
     ) -> f64 {
         let Some([prefix, suffix, vowel]) = self.context else {
             return score;
@@ -283,6 +301,7 @@ impl LearnedRanker {
         score += vowel * f64::from(vowels);
         // The frequency sample drops singletons. A leading adjacent swap
         // or a capitalized German form with an intact ending can still be valid.
+        let capitalized = unseen_head.is_some_and(|head| head[0].starts_with(char::is_uppercase));
         let internal_gap = capitalized
             && self.locale == "de_DE"
             && candidate.len().abs_diff(input.len()) == 1
@@ -294,12 +313,34 @@ impl LearnedRanker {
             && left + right + 2 == input.len()
             && candidate[left] == input[left + 1]
             && candidate[left + 1] == input[left];
-        if leading_unknown
+        if unseen_head.is_some()
             && matches!(self.locale.as_str(), "de_DE" | "en_US")
             && self.weights[5] < 0.
             && (swap || internal_gap)
         {
             score -= self.weights[5];
+        }
+        if self.locale == "de_DE"
+            && let Some(head) = unseen_head
+        {
+            let moved = capitalized
+                && left > 0
+                && candidate.len() == input.len()
+                && left + right < input.len()
+                && moved_letter(
+                    &input[left..input.len() - right],
+                    &candidate[left..candidate.len() - right],
+                );
+            // A final swap can be an insertion before the last letter instead.
+            if (moved || (swap && right > 0) || (internal_gap && candidate.len() < input.len()))
+                && has_inflection(head)
+            {
+                score += 2.;
+                if moved {
+                    // Waive the missing count and the cost of the second edit.
+                    score -= self.weights[5].min(0.) + self.weights[2].min(0.);
+                }
+            }
         }
         // Swapping the first two letters always changes the first one, so
         // this alone says nothing against the word.
@@ -444,8 +485,7 @@ impl LearnedRanker {
                 &candidate,
                 &input,
                 vowels,
-                i == 0 && count == 1,
-                word.starts_with(char::is_uppercase),
+                (i == 0 && count == 1).then_some(head),
             );
         }
         sort_shortlist(head, &mut scores[..n]);
@@ -530,6 +570,27 @@ mod tests {
         assert!(supported_swap(&letters("Burgre"), "Burger", &|_| 9));
         assert!(!supported_swap(&letters("Kontro"), "Kontor", &|_| 0));
         assert!(!supported_swap(&letters("Kontro"), "Konto", &|_| 99));
+    }
+
+    #[test]
+    fn inflection_support_requires_a_short_ending_and_excludes_final_swaps() {
+        let ranker = LearnedRanker::from_tsv(
+            "ferrolex-errors-v2\tde\n0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        )
+        .unwrap();
+        let bonus = |typo: &str, other: &str| {
+            let head = ["Karte".into(), other.into()];
+            let input: Vec<_> = typo.to_lowercase().chars().collect();
+            let word: Vec<_> = "karte".chars().collect();
+            ranker.compare(0., &word, &input, 0, Some(&head))
+        };
+        assert!(bonus("Krate", "Karten") > 0.);
+        assert!(bonus("Karet", "Karten") <= 0.);
+        assert!(bonus("Krate", "Kartei") <= 0.);
+        assert!(bonus("Katre", "Karten") > 0.);
+        assert!(bonus("Ktare", "Karten") > 0.);
+        assert!(bonus("Ktear", "Karten") <= 0.);
+        assert!(bonus("Karte", "Karten") <= 0.);
     }
 
     #[test]

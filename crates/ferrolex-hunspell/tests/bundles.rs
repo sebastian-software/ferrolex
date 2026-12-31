@@ -30,6 +30,9 @@ fn bundled_suggestions() {
         // Check the recovered first hits individually, including a cache hit.
         let recovered: &[(&str, &str)] = match locale {
             "de_AT" => &[
+                ("Gascht", "Gatsch"),
+                ("Gescheiterl", "Gscheiterl"),
+                ("Juase", "Jause"),
                 ("Pickrel", "Pickerl"),
                 ("Watshcen", "Watschen"),
                 ("YouTubre", "YouTuber"),
@@ -37,6 +40,7 @@ fn bundled_suggestions() {
                 ("Traige", "Triage"),
                 ("Ukrainekrige", "Ukrainekriege"),
                 ("Hastag", "Hashtag"),
+                ("gednert", "gendert"),
             ],
             "de_DE" => &[
                 ("YouTubre", "YouTuber"),
@@ -44,6 +48,7 @@ fn bundled_suggestions() {
                 ("Traige", "Triage"),
                 ("Ukrainekrige", "Ukrainekriege"),
                 ("Hastag", "Hashtag"),
+                ("gednert", "gendert"),
             ],
             "en_US" => &[("esprots", "esports"), ("middlewear", "middleware")],
             _ => unreachable!(),
