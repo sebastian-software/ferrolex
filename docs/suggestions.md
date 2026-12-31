@@ -39,7 +39,14 @@ The [v0.6.0 catalog](dictionary-fetching.md#catalog) includes these models.
 Readers prefer v2 weights and fall back to the original `.errors.tsv` file
 for older bundles. The other 31 catalog entries use ordinary suggestions.
 
-When `en.pairs.tsv` or `de.pairs.tsv` is present, the bundle automatically
+Newer bundles also support en_GB, pt_PT and pt_BR. The filenames use the
+language code inside each locale directory. British English expands candidates
+like US English and protects the leading plain suggestion. Spanish and both
+Portuguese variants can add checked roots and inflections when a pair table
+is supplied. French reranks the existing candidates. Accent and inflection
+features use the locale, so keep each set of weights with its dictionary.
+
+With matching pair files for en, de, es, fr or pt in these locales, the bundle
 uses [calibrated context scores](#calibrating-tatoeba-counts) for queries
 with neighboring words. The pair file must be a regular file of at most
 8 MiB with sorted, unique pairs. Its language and source SHA-256 header

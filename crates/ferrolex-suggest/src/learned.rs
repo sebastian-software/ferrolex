@@ -205,6 +205,106 @@ fn restored_vowel<'a>(
         .then_some(word)
 }
 
+fn plain_vowel(c: char) -> char {
+    match c {
+        'à' | 'á' | 'â' | 'ã' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'î' | 'ï' => 'i',
+        'ó' | 'ô' | 'õ' => 'o',
+        'ú' | 'ü' | 'ù' | 'û' => 'u',
+        'ç' => 'c',
+        _ => c,
+    }
+}
+
+// Orthographic and agreement clues for shortlists from Romance dictionaries.
+// The signals only change ordering. Hunspell decides which forms are valid.
+fn romance_bonus(
+    language: &str,
+    typo: &str,
+    word: &str,
+    left: Option<&str>,
+    head: &[String],
+) -> f64 {
+    let plural = match (language, left) {
+        ("es", Some("las" | "los" | "unas" | "unos"))
+        | ("fr", Some("les" | "des" | "ces" | "mes" | "ses"))
+        | ("pt", Some("os" | "as" | "uns" | "umas")) => Some(true),
+        ("es", Some("el" | "la" | "un" | "una"))
+        | ("fr", Some("le" | "la" | "un" | "une" | "du" | "au"))
+        | ("pt", Some("o" | "a" | "um" | "uma" | "do" | "da")) => Some(false),
+        _ => None,
+    };
+    let mut bonus = 0.;
+    if (language == "pt" || left.is_some())
+        && !word.is_ascii()
+        && word.chars().map(plain_vowel).eq(typo.chars())
+    {
+        bonus += 5.;
+    }
+    let ending =
+        match (language, left) {
+            ("es", Some("la" | "una" | "las" | "unas"))
+            | ("pt", Some("a" | "uma" | "as" | "umas")) => Some('a'),
+            ("es", Some("el" | "un" | "los" | "unos"))
+            | ("pt", Some("o" | "um" | "os" | "uns")) => Some('o'),
+            _ => None,
+        };
+    if let Some(vowel) = ending
+        && word.trim_end_matches('s').ends_with(vowel)
+    {
+        bonus += 1.;
+    }
+    if plural == Some(word.ends_with('s')) {
+        bonus += 2.;
+    }
+    match language {
+        "es" => {
+            if let Some(stem) = typo.strip_suffix("sion")
+                && word.strip_suffix("ción") == Some(stem)
+            {
+                bonus += 16.;
+            }
+            if matches!(left, Some("he" | "has" | "ha" | "hemos" | "habéis" | "han"))
+                && (word.ends_with("ado") || word.ends_with("ido"))
+            {
+                bonus += 6.;
+            }
+        }
+        "fr" => {
+            // An extra final e can otherwise favor a plural in -s.
+            if typo.strip_suffix('e') == Some(word)
+                && plural != Some(true)
+                && head.iter().any(|w| w.strip_suffix('s') == Some(word))
+            {
+                bonus += 5.;
+            }
+        }
+        "pt" => {
+            if left.is_some()
+                && (typo
+                    .strip_prefix('x')
+                    .is_some_and(|tail| word.strip_prefix("ch") == Some(tail))
+                    || typo
+                        .strip_prefix("ch")
+                        .is_some_and(|tail| word.strip_prefix('x') == Some(tail))
+                    || (typo.contains("ss") && typo.replacen("ss", "ç", 1) == word))
+            {
+                bonus += 6.;
+            }
+            if let Some(stem) = word.strip_suffix('s')
+                && typo.ends_with('s')
+                && plural != Some(false)
+                && head.iter().any(|w| w == stem)
+            {
+                bonus += 4.;
+            }
+        }
+        _ => {}
+    }
+    bonus
+}
+
 // An unobserved split competes with an existing single-word correction
 // sharing the entire first component. Keep case boundaries and known pairs.
 fn unsupported_split(typo: &str, word: &str, head: &[String]) -> bool {
@@ -288,7 +388,8 @@ impl LearnedRanker {
     /// Languages without a calibration retain the raw pair score.
     #[must_use]
     pub fn with_tatoeba_context(mut self) -> Self {
-        self.tatoeba_context = matches!(self.locale.as_str(), "de_DE" | "en_US" | "it" | "cs");
+        self.tatoeba_context =
+            matches!(self.locale.as_str(), "de_DE" | "en_US" | "it" | "cs" | "pt");
         self
     }
 
@@ -453,6 +554,20 @@ impl LearnedRanker {
         if self.context.is_some() { V2_LIMIT } else { 10 }
     }
 
+    fn apply_agreement(
+        &self,
+        typo: &str,
+        previous: Option<&str>,
+        head: &[String],
+        scores: &mut [f64],
+    ) {
+        if self.context.is_some() && matches!(self.locale.as_str(), "es" | "fr" | "pt") {
+            for (score, word) in scores.iter_mut().zip(head) {
+                *score += romance_bonus(&self.locale, typo, word, previous, head);
+            }
+        }
+    }
+
     /// Reranks the first 10 (v1) or 24 (v2) candidates in place.
     /// The callback receives a lowercase
     /// spelling with straight apostrophes. Return zero or one for unknown words.
@@ -580,6 +695,7 @@ impl LearnedRanker {
                 count == 1,
             );
         }
+        self.apply_agreement(typo, previous.as_deref(), head, &mut scores);
         sort_shortlist(head, &mut scores[..n]);
     }
 }
@@ -1071,5 +1187,28 @@ mod tests {
         model.rerank("Tur", &mut words, |_| 1);
         assert_eq!(words, original);
         model.rerank(&"a".repeat(65), &mut words, |_| unreachable!());
+    }
+}
+
+#[cfg(test)]
+mod romance_tests {
+    use super::romance_bonus;
+
+    #[test]
+    fn agreement_depends_on_language_and_context() {
+        let bonus = |lang, typo, word, left| romance_bonus(lang, typo, word, left, &[]);
+        assert!(bonus("es", "estasion", "estación", None) > bonus("es", "estasion", "están", None));
+        assert!(bonus("es", "comio", "comido", Some("he")) > bonus("es", "comio", "comido", None));
+        assert!(
+            bonus("fr", "porte", "portes", Some("les"))
+                > bonus("fr", "porte", "portes", Some("la"))
+        );
+        assert!(
+            bonus("pt", "comoda", "cômoda", Some("a")) > bonus("pt", "comoda", "comida", Some("a"))
+        );
+        assert!(
+            bonus("pt", "passoca", "paçoca", Some("uma")) > bonus("pt", "passoca", "paçoca", None)
+        );
+        assert!(bonus("es", "gat", "gata", Some("la")) > bonus("es", "gat", "gato", Some("la")));
     }
 }
