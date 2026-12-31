@@ -11,6 +11,7 @@ mod commands;
 mod error;
 mod online;
 mod output;
+mod parallel;
 mod sources;
 mod user_dictionary;
 

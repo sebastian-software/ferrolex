@@ -1,5 +1,6 @@
 //! Runs the command line tool as a process.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -680,6 +681,26 @@ fn analyze_skips_metadata_and_files_without_text() {
         analyzed.stderr.contains("skipping non-UTF-8 input"),
         "{analyzed:?}"
     );
+}
+
+#[test]
+fn analyze_reports_files_in_the_order_of_their_paths() {
+    let project = Project::new(&[("words.txt", "receive\n")]);
+    let mut expected = String::new();
+    for number in 10..60 {
+        let path = Path::new("src").join(format!("{number}.txt"));
+        // Some files take much longer than those after them.
+        let lines = if number % 8 == 0 { 2_000 } else { 1 };
+        project.write(&path.to_string_lossy(), "recieve\n".repeat(lines));
+        for line in 1..=lines {
+            let place = format!("{}:{line}:1", path.display());
+            writeln!(expected, "{place}: misspelled: recieve").unwrap();
+            writeln!(expected, "{place}: suggestion: receive").unwrap();
+        }
+    }
+    project
+        .run("analyze --dictionary words.txt --suggest src")
+        .assert(1, &expected);
 }
 
 #[test]
