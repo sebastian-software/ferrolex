@@ -8,6 +8,10 @@ const V2_LIMIT: usize = 24;
 /// models learned from single words, so they reject every phrase.
 const MISSING_SPACE: f64 = -2.5;
 
+/// The least weight of a missing space before a capital letter that follows a small one.
+/// More than this hides words with a capital letter by mistake.
+const MISSING_SPACE_BEFORE_CAPITAL: f64 = 2.;
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum Edit {
     Swap(char, char),
@@ -36,6 +40,23 @@ pub struct LearnedRanker {
     weights: [f64; 10],
     context: Option<[f64; 3]>,
     edits: FxHashMap<Edit, f64>,
+}
+
+/// The least weight of a missing space at a position in the typo, given in bytes.
+fn space_weight(locale: &str, typo: &str, position: usize, count: u64) -> f64 {
+    if matches!(locale, "de_DE" | "en_US")
+        && let Some((first, second)) = typo.split_at_checked(position)
+        && second.starts_with(char::is_uppercase)
+        && first.ends_with(char::is_lowercase)
+        // A single small letter is more likely a late shift key.
+        && first.chars().nth(1).is_some()
+    {
+        MISSING_SPACE_BEFORE_CAPITAL
+    } else if count > 1 {
+        0.
+    } else {
+        MISSING_SPACE
+    }
 }
 
 fn weight(s: &str) -> Option<f64> {
@@ -240,6 +261,7 @@ impl LearnedRanker {
             };
             let mut count = frequency(&key).max(1);
             // Neighbors of a phrase are next to its first or last word.
+            let (mut space, mut cost_of_phrase) = (MISSING_SPACE, None);
             let mut first = (&key[..], count);
             let mut last = first;
             if let Some((a, b)) = key.split_once(' ')
@@ -248,9 +270,15 @@ impl LearnedRanker {
                 count = count.max(pair_count(a, b).into());
                 first = (a, frequency(a));
                 last = (b, frequency(b));
+                space = space_weight(&self.locale, typo, a.len(), count);
+                cost_of_phrase = Some(costs.of_phrase(word));
             }
-            let cost = costs.of(word);
+            let cost = cost_of_phrase.unwrap_or_else(|| costs.of(word));
             let w = &self.weights;
+            let mut has_other_initial = word.chars().next() != typo.chars().next();
+            if cost_of_phrase.is_some() && self.locale != "de_DE" {
+                has_other_initial = lower.chars().next() != input.first().copied();
+            }
             #[expect(
                 clippy::cast_precision_loss,
                 reason = "log frequencies need only approximate counts and lengths are bounded"
@@ -258,7 +286,7 @@ impl LearnedRanker {
             let base = w[0] / (i + 1) as f64
                 + w[1] * (count as f64).log2() / 8.
                 + w[2] * cost as f64 / 8.
-                + w[3] * f64::from(word.chars().next() != typo.chars().next())
+                + w[3] * f64::from(has_other_initial)
                 + w[4] * f64::from(word.chars().next_back() != typo.chars().next_back())
                 + w[5] * f64::from(count == 1);
             scores[i] = base;
@@ -281,7 +309,7 @@ impl LearnedRanker {
                 }
                 let mut learned = self.edits.get(&edit).copied().unwrap_or_default();
                 if edit == Edit::Omit(' ') && self.context.is_some() {
-                    learned = learned.max(if count > 1 { 0. } else { MISSING_SPACE });
+                    learned = learned.max(space);
                 }
                 scores[i] += w[edit.index()] + learned;
             });
@@ -441,6 +469,57 @@ mod tests {
         assert_eq!(rerank(&hyphen(-2.4), 0, 32), 2);
         assert_eq!(rerank(&hyphen(-2.6).replace("-4", "-2.7"), 0, 32), 1);
         assert_eq!(rerank(&hyphen(-2.4).replace("-4", "-2.3"), 0, 32), 1);
+    }
+
+    #[test]
+    fn a_capital_letter_in_a_word_is_a_sign_of_a_missing_space() {
+        // The space costs more than the hyphen, unless the typo shows where it belongs.
+        let rerank = |language: &str, typo: &str, phrase: &str, hyphen: f64| {
+            let model = LearnedRanker::from_tsv(&format!(
+                "ferrolex-errors-v2\t{language}\n0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n-\t\t{hyphen}"
+            ))
+            .expect("model");
+            let mut words = [phrase.replace(' ', "-"), phrase.to_owned()];
+            model.rerank(typo, &mut words, |_| 1);
+            words[0] == phrase
+        };
+        for language in ["de", "en"] {
+            assert!(rerank(language, "anTür", "an Tür", 1.9));
+            assert!(rerank(language, "anTür", "an tür", 1.9));
+            assert!(!rerank(language, "anTür", "an Tür", 2.1));
+        }
+        for (typo, phrase) in [
+            ("antür", "an Tür"),
+            ("AnTür", "AnT ür"),
+            ("ANTür", "AN Tür"),
+            ("aTür", "a Tür"),
+        ] {
+            assert!(!rerank("de", typo, phrase, 1.9), "{typo}");
+        }
+        assert!(!rerank("it", "anTür", "an Tür", 1.9));
+    }
+
+    #[test]
+    fn capital_initials_of_a_phrase_are_not_errors() {
+        // Two points for each edit, and one for a different first letter.
+        for (language, typo, words, expected) in [
+            ("de", "jedesmal", ["jedes Mal", "jedes mal"], "jedes Mal"),
+            ("de", "jedesmal", ["jedes mal", "jedes Mal"], "jedes mal"),
+            ("de", "ilove", ["I love", "i love"], "i love"),
+            ("en", "ilove", ["I love", "i love"], "I love"),
+            ("en", "ilove", ["U love", "i love"], "i love"),
+            // The other first letter still counts in words, and in German.
+            ("en", "lisa", ["Lisa", "lisat"], "lisat"),
+            ("de", "ilove", ["I love", "ilovexy"], "ilovexy"),
+        ] {
+            let model = LearnedRanker::from_tsv(&format!(
+                "ferrolex-errors-v2\t{language}\n0\t0\t-2\t-1\t0\t0\t0\t0\t0\t0\t0\t0\t0"
+            ))
+            .expect("model");
+            let mut words = words.map(str::to_owned);
+            model.rerank(typo, &mut words, |_| 1);
+            assert_eq!(words[0], expected, "{language} {words:?}");
+        }
     }
 
     #[test]

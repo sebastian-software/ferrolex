@@ -92,10 +92,8 @@ No model data is included in the Rust or Node packages.
 FERROLEX_BUNDLES="$PWD/target/bundles" cargo test --release -p ferrolex-hunspell --test bundles -- --ignored --nocapture
 ```
 
-On the 1,080 synthetic cases, the three local bundles from
-[ferrolex-words #31](https://github.com/sebastian-software/ferrolex-words/pull/31)
-put 335 English, 321 German and 319 Austrian German corrections first.
-The test uses no timeout. The 975 combined hits match the offline replay.
+On the 1,080 synthetic cases, the v0.6.0 bundles put 336 English, 324 German and
+323 Austrian German corrections first. The test uses no timeout.
 
 ## Hunspell dictionaries
 
@@ -306,7 +304,7 @@ word with the independent and blind samples and may guide development.
 | Swaps Lucene mode de_AT | 40 | 39 | 39 | 39 |
 
 These rows use the dictionaries alone. With [ranking data](#dictionary-bundles-with-learned-ranking),
-the English, German and Austrian German first places are 39, 36 and 35 for phrases,
+the English, German and Austrian German first places are 39, 40 and 39 for phrases,
 37, 37 and 34 for regional words, and 39, 40 and 37 for swaps. The bundle test
 fails if one of these numbers drops. Frequencies still cost a few regional words
 their first place: `Kibrer` gives `Kinder` before the Austrian `Kiberer`.
@@ -1196,11 +1194,63 @@ The external pairs come from the corpora of the
 
 Most of the losses are open to debate, such as `he can` instead of `can` for `hecan`.
 The space weights were chosen on these pairs, so this is a development result.
-About half of the German phrases are still missing from the list. English searches
-execute 0.7% more instructions, German ones the same number.
+English searches execute 0.7% more instructions, German ones the same number.
 
 Model files stay unchanged. Exported candidate lists contain no pair counts, so the
 trainer applies the lower limit to all phrases with a count of one.
+
+### Phrases that Hunspell does not find
+
+Hunspell only splits a word if it finds nothing better, and keeps its case. About half
+of the external German phrases were therefore missing: `zumbeispiel` did not give
+`zum Beispiel`, since the noun needs a capital letter. The bundles for US English,
+German and Austrian German now try every position themselves. A split needs one of these:
+
+- a pair that the pair table knows,
+- a capital letter after a small one, as in `derSchule`,
+- two words with at least two letters from the frequency table. Those with up to three
+  letters need a count of 30, because the rarer ones often are endings. One of the
+  words can also be missing from the table if it has seven letters or more, which
+  mostly are compounds.
+
+Both words have to be correct, and `NOSUGGEST` words never appear. That is why `nagut`
+still does not give `na gut`: the German dictionary marks `na` this way.
+
+Some second words are correct with and without a capital letter. The list then has
+both phrases. The noun comes first after words such as `jedes`, `zum` or `mein`, and
+after `zu` unless it is an infinitive. It comes second after pronouns. In all other
+cases, the pair table tells whether the word is more common after articles or after
+pronouns. In 460,000 such places in Tatoeba sentences, this rule is right in 92%,
+while always keeping the small letter is right in 71%.
+
+A capital letter in the middle also changes the score in German and English. The space
+there gets a weight of at least 2, unless only one letter precedes it, since `hAus` is
+a late shift key. The case of the second word no longer counts as an error, nor does
+that of the first one in English, so `ilove` gives `I love`.
+
+These first places compare the v0.6.0 bundles before and after this change:
+
+| Sample | Locale | Pairs | Before | After | Won | Lost |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| External phrases | en_US | 485 | 307 | 329 | 22 | 0 |
+| External phrases | de_DE | 569 | 244 | 278 | 34 | 0 |
+| External words | en_US | 1,125 | 945 | 941 | 0 | 4 |
+| External words | de_DE | 7,762 | 5,013 | 5,010 | 0 | 3 |
+| Neighbors in Tatoeba | en_US | 4,000 | 3,437 | 3,556 | 119 | 0 |
+| Neighbors in Tatoeba | de_DE | 4,000 | 2,650 | 3,477 | 847 | 20 |
+
+The last two rows join random neighboring words of a sentence, with a small letter in
+the middle. The pair table comes from the same corpus, so they only show what is
+possible with known pairs. Of the external German phrases, 322 instead of 272 are now
+in the list. Most of the others are contractions such as `gibts`. The typos of
+ferrolex-words lose one first place: `middlewear` gives `middle wear` before
+`middleware`. A weight below -2.5 would avoid this, but lose correct phrases such as
+`is aloof`.
+
+A stray capital letter within 5,667 common words costs six of them their first place.
+A weight of 4 would win more phrases, but cost 29 such words. Polish would lose 141 of
+1,200 already with a weight of 2, so other languages do not use it. German searches
+execute 1.0% more instructions, and English ones 0.8%.
 
 ### Swapped first letters
 

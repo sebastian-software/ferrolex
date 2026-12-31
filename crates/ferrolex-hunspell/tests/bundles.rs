@@ -4,8 +4,8 @@ use std::{env, fs, path::Path};
 
 /// The least number of correct first suggestions for `en_US`, `de_DE`, and `de_AT`.
 const MINIMUM: [(&str, [usize; 3]); 4] = [
-    ("misspellings-blind", [335, 321, 319]),
-    ("phrases", [39, 36, 35]),
+    ("misspellings-blind", [336, 324, 323]),
+    ("phrases", [39, 40, 39]),
     ("regional", [37, 37, 34]),
     ("swaps", [39, 40, 37]),
 ];
@@ -60,6 +60,11 @@ fn phrases_and_swapped_letters_come_first() {
         ("imld", "mild"),
         ("Seig", "Sieg"),
         ("ratistischen", "artistischen"),
+        ("zumbeispiel", "zum Beispiel"),
+        ("amWochenende", "am Wochenende"),
+        ("jedesmal", "jedes Mal"),
+        ("zuende", "zu Ende"),
+        ("vielzeit", "viel Zeit"),
     ] {
         let list = dictionary.suggest_within(word, None);
         assert_eq!(list.words[0], target, "{word}");
