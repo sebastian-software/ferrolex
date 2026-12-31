@@ -149,8 +149,9 @@ languages.
   condition can also cover at most 127 characters of the remaining word. Otherwise, the
   dictionary cannot be loaded. The same applies if nested repetitions make it too much
   work to compare the condition with the removed text.
-- With `COMPLEXPREFIXES`, the search for the roots of a word ends once 256 more prefixes
-  were removed in a row, even if there are others to try. If prefixes do not make a word
+- With `COMPLEXPREFIXES`, the search for the roots of a word ends once removing two or more
+  prefixes led to 256 different remaining words, even if there are others to try. The same
+  word counts again if another prefix was removed last. If prefixes do not make a word
   shorter, Lucene searches until it exceeds the stack.
 
 Errors have the same cause as in Lucene but another text.

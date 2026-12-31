@@ -220,6 +220,22 @@ fn endless_prefixes() {
 }
 
 #[test]
+fn many_ways_to_remove_prefixes() {
+    // Two rules can remove each "a" after the first one, which makes 2^39 ways.
+    let prefixes = "a".repeat(40);
+    let rules = "COMPLEXPREFIXES\nPFX A Y 1\nPFX A 0 a .\n\
+        PFX B Y 1\nPFX B 0 a/A .\nPFX C Y 1\nPFX C 0 a/A .\n";
+    let dictionary = load(rules, "1\nx/B\n");
+    assert!(dictionary.contains(&format!("{prefixes}x")));
+    assert!(!dictionary.contains(&format!("{prefixes}y")));
+    assert_eq!(dictionary.stems(&format!("{prefixes}x")), ["x"]);
+
+    // Another rule adds an "a" again and again, but only after all others were removed.
+    let rules = rules.replace("A 0 a .", "A b 0 .") + "PFX D Y 2\nPFX D aa b .\nPFX D ba b .\n";
+    use_with(&load(&rules, "1\nx/B\n"), "y");
+}
+
+#[test]
 fn long_words_and_entries() {
     let long = "straße".repeat(2_000);
     use_with(dictionary(), &long);
