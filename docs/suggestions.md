@@ -84,45 +84,41 @@ below](#wider-search-and-keyboard-distance)). Other inputs, missing tables,
 invalid models and unsupported dictionary formats use ordinary suggestions.
 `with_extended_suggestions(false)` bypasses both expansion and ranking.
 
-In German and Austrian German v2 bundles, the dictionary's first suggestion
-keeps the first slot going into the model if it undoes one adjacent letter
-swap. The model can still change the order. In those bundles and US English,
-a leading swap gets no extra penalty for a missing frequency count. The
-frequency sample omits singletons, so absence alone is weak evidence.
+In German and Austrian German v2 bundles, the first dictionary correction
+keeps its place going into the model for an adjacent swap. An unlisted
+capitalized word can also keep this place for one moved letter or a single
+internal gap with a long matching ending. The model still gets the final say.
 
-We compared the two changes against `ba83f73` on the same
+- A leading swap gets no missing-count penalty in German or US English.
+  German also waives it for a leading capitalized form with a single internal
+  gap and a long matching ending. The frequency sample drops singletons.
+- For a leading German swap supported by a count or an unchanged ending,
+  more expensive edits lose up to two doublings of the frequency bonus.
+  This keeps the full signal for an unseen final swap such as
+  `Kontro` → `Kontor`, where `Konto` is a plausible alternative.
+- A rare German first suggestion gains weight if another suggestion adds
+  a common inflectional ending. This applies to swaps with an intact ending
+  and to capitalized forms that remove an extra internal letter before a
+  long matching ending or move a letter across a cluster. For the latter,
+  the model discounts one edit and waives the missing-count penalty.
+- When a capitalized German input ends in `e`, the model favors a candidate
+  that preserves that ending and restores one missing letter inside the
+  stem. Both forms must be in the shortlist and absent from the counts.
+  This is a spelling heuristic for one plural pattern.
+- For lowercase US English, the model discounts an unobserved split such
+  as `middle wear` when a single word such as `middleware` shares the first
+  component of at least four letters. An observed pair keeps its score.
+
+We compared these changes with `d5cd810` using the
 [ferrolex-words v0.6.0 fixtures](https://github.com/sebastian-software/ferrolex-words/tree/v0.6.0/languages).
-The first-place count rose from 359 to 364 on 387 cases. Austria includes
-the German cases. The gains were `Pickerl` and `Watschen` in Austria,
-`YouTuber` in both German dictionaries and `esports` in US English.
-These cases guided the change. The scores below use separate samples.
+The first-place count rose from 364 to 377 on 387 cases. Austria includes
+the German cases. Both German dictionaries gained `Burger`, `Hashtag`,
+`Triage`, `Ukrainekriege` and `gendert`. US English gained `middleware`. These cases
+guided development. The synthetic and regional samples below are separate.
 
-Compared with the same dictionaries without ranking, 13 targets lost
-first place and seven gained it. Five losses occur in both German
-dictionaries. All eight distinct targets still appear in the results.
-
-| Input | Target | First suggestion | Rank before v2 | Final rank |
-| --- | --- | --- | ---: | ---: |
-| Gascht | Gatsch | Gesicht | 46 | 46 |
-| Gescheiterl | Gscheiterl | Gescheitert | 3 | 7 |
-| Burgre | Burger | Bürger | 1 | 2 |
-| Hastag | Hashtag | Hastig | 3 | 5 |
-| Traige | Triage | Trage | 1 | 2 |
-| Ukrainekrige | Ukrainekriege | Ukrainekrieg | 2 | 2 |
-| gednert | gendert | geändert | 1 | 2 |
-| middlewear | middleware | middle wear | 2 | 2 |
-
-The shortlist excludes `Gatsch` before the model runs. Both `Ukrainekrieg` and
-`Ukrainekriege` have no count in the German sample, so frequency cannot
-distinguish them. In English, phrase expansion adds `middle wear` and
-the edit cost of inserting a space is half the cost of the expected edit.
-The phrase already ranked first on `ba83f73`.
-
-In a diagnostic run we halved the v2 log-frequency coefficient for all
-candidates when the leading candidate undid one adjacent swap. This
-recovered `Burger` and `Triage` in both German dictionaries but moved
-`gefragt` and `Konto` out of first place in the synthetic sample. The net
-synthetic score fell from 984 to 983. We kept the original coefficient.
+Austrian German also gained `Gatsch` and `Gscheiterl`. The expanded ranking
+now retains every first hit from plain dictionary order in these fixtures.
+Ten corrections still miss first place in both orders.
 
 No model data is included in the Rust or Node packages. The following test downloads the
 US English and both German archives and checks how many first suggestions are correct:
@@ -133,7 +129,7 @@ FERROLEX_BUNDLES="$PWD/target/bundles" cargo test --release -p ferrolex-hunspell
 ```
 
 On the 1,080 synthetic cases, the v0.6.0 bundles put 336 English, 325 German and
-323 Austrian German corrections first. The test uses no timeout. CI runs it with the
+324 Austrian German corrections first. The test uses no timeout. CI runs it with the
 [comparison with Lucene](compatibility-testing.md) and fails if one of these numbers, or
 one of those for phrases, regional words, and swapped letters, gets smaller.
 
@@ -347,9 +343,8 @@ word with the independent and blind samples and may guide development.
 
 These rows use the dictionaries alone. With [ranking data](#dictionary-bundles-with-learned-ranking),
 the English, German and Austrian German first places are 39, 40 and 39 for phrases,
-40, 38 and 35 for regional words, and 39, 40 and 39 for swaps. The bundle test
-fails if one of these numbers drops. Frequencies still cost a few regional words
-their first place: `Kibrer` gives `Kinder` before the Austrian `Kiberer`.
+40, 38 and 36 for regional words, and 39, 40 and 40 for swaps. The bundle test
+fails if one of these numbers drops.
 
 ### Blind evaluation of frequency ranking
 

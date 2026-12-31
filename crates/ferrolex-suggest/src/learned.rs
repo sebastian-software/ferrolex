@@ -59,6 +59,91 @@ fn space_weight(locale: &str, typo: &str, position: usize, count: u64) -> f64 {
     }
 }
 
+// A longer form in the shortlist is a clue that a rare stem is genuine.
+// Only count common inflectional endings, not arbitrary compounds.
+fn has_inflection(head: &[String]) -> bool {
+    head[1..].iter().any(|other| {
+        matches!(
+            other.strip_prefix(&head[0]),
+            Some("e" | "en" | "n" | "s" | "t")
+        )
+    })
+}
+
+// Moving a single letter across a cluster looks like two edits to the aligner.
+fn moved_letter(a: &[char], b: &[char]) -> bool {
+    a.len() == b.len()
+        && a.len() > 2
+        && ((a[0] == b[b.len() - 1] && a[1..] == b[..b.len() - 1])
+            || (b[0] == a[a.len() - 1] && b[1..] == a[..a.len() - 1]))
+}
+
+// A leading swap preserves all letters. If it also keeps the ending or
+// has corpus support, discount the first two frequency doublings of more
+// expensive alternatives. A final swap can also be an extra penultimate
+// letter, so keep the full frequency signal there for unseen words.
+fn supported_swap(input: &[char], word: &str, frequency: &impl Fn(&str) -> u64) -> bool {
+    let lower = word.to_lowercase();
+    let mut chars = lower.chars();
+    for (i, &letter) in input.iter().enumerate() {
+        let Some(next) = chars.next() else {
+            return false;
+        };
+        if next != letter {
+            return input.get(i + 1) == Some(&next)
+                && chars.next() == Some(letter)
+                && chars.eq(input[i + 2..].iter().copied())
+                && (i + 2 < input.len() || frequency(&lower) > 1);
+        }
+    }
+    false
+}
+
+// An inflected German noun can retain its final -e despite a missing
+// letter inside the stem. Only use this clue when neither form has a count.
+fn preserves_ending(
+    input: &[char],
+    word: &str,
+    head: &[String],
+    frequency: &impl Fn(&str) -> u64,
+) -> bool {
+    let Some(stem) = word.strip_suffix('e') else {
+        return false;
+    };
+    if !word.starts_with(char::is_uppercase) || !head.iter().any(|w| w == stem) {
+        return false;
+    }
+    let lower = stem.to_lowercase();
+    if frequency(&lower) > 1 {
+        return false;
+    }
+    let letters: Vec<_> = lower.chars().collect();
+    if letters.len() != input.len() {
+        return false;
+    }
+    let common = letters
+        .iter()
+        .zip(input)
+        .take_while(|(a, b)| a == b)
+        .count();
+    common >= 3
+        && common + 1 < letters.len()
+        && letters[common + 1..] == input[common..input.len() - 1]
+}
+
+// An unobserved split competes with an existing single-word correction
+// sharing the entire first component. Keep case boundaries and known pairs.
+fn unsupported_split(typo: &str, word: &str, head: &[String]) -> bool {
+    let Some((prefix, _)) = word.split_once(' ') else {
+        return false;
+    };
+    prefix.chars().count() >= 4
+        && typo.chars().all(char::is_lowercase)
+        && head
+            .iter()
+            .any(|s| !s.contains(' ') && s.starts_with(prefix))
+}
+
 fn weight(s: &str) -> Option<f64> {
     s.parse::<f64>().ok().filter(|v| v.abs() <= 1e6)
 }
@@ -156,6 +241,33 @@ impl LearnedRanker {
         weight * (1. + discounted).log2()
     }
 
+    fn score_edits(
+        &self,
+        candidate: &[char],
+        input: &[char],
+        distances: &mut Vec<usize>,
+        space: f64,
+        score: &mut f64,
+    ) -> u32 {
+        let mut vowels = 0_u32;
+        align(candidate, input, distances, |edit| {
+            if self.context.is_some()
+                && let Edit::Replace(x, y) = edit
+                && "aeiouyäöü".contains(x)
+                && "aeiouyäöü".contains(y)
+            {
+                vowels += 1;
+            }
+            let mut learned = self.edits.get(&edit).copied().unwrap_or_default();
+            if edit == Edit::Omit(' ') && self.context.is_some() {
+                learned = learned.max(space);
+            }
+            *score += self.weights[edit.index()] + learned;
+        });
+
+        vowels
+    }
+
     /// Adds the signals of version 2 that compare the whole words.
     fn compare(
         &self,
@@ -163,7 +275,7 @@ impl LearnedRanker {
         candidate: &[char],
         input: &[char],
         vowels: u32,
-        leading_unknown: bool,
+        unseen_head: Option<&[String]>,
     ) -> f64 {
         let Some([prefix, suffix, vowel]) = self.context else {
             return score;
@@ -188,16 +300,47 @@ impl LearnedRanker {
         score += suffix * ratio(right);
         score += vowel * f64::from(vowels);
         // The frequency sample drops singletons. A leading adjacent swap
-        // should not pay an extra penalty just because its count is missing.
-        if leading_unknown
-            && matches!(self.locale.as_str(), "de_DE" | "en_US")
-            && self.weights[5] < 0.
-            && candidate.len() == input.len()
+        // or a capitalized German form with an intact ending can still be valid.
+        let capitalized = unseen_head.is_some_and(|head| head[0].starts_with(char::is_uppercase));
+        let internal_gap = capitalized
+            && self.locale == "de_DE"
+            && candidate.len().abs_diff(input.len()) == 1
+            && left > 0
+            && right >= left
+            && right >= 2
+            && left + right == input.len().min(candidate.len());
+        let swap = candidate.len() == input.len()
             && left + right + 2 == input.len()
             && candidate[left] == input[left + 1]
-            && candidate[left + 1] == input[left]
+            && candidate[left + 1] == input[left];
+        if unseen_head.is_some()
+            && matches!(self.locale.as_str(), "de_DE" | "en_US")
+            && self.weights[5] < 0.
+            && (swap || internal_gap)
         {
             score -= self.weights[5];
+        }
+        if self.locale == "de_DE"
+            && let Some(head) = unseen_head
+        {
+            let moved = capitalized
+                && left > 0
+                && candidate.len() == input.len()
+                && left + right < input.len()
+                && moved_letter(
+                    &input[left..input.len() - right],
+                    &candidate[left..candidate.len() - right],
+                );
+            // A final swap can be an insertion before the last letter instead.
+            if (moved || (swap && right > 0) || (internal_gap && candidate.len() < input.len()))
+                && has_inflection(head)
+            {
+                score += 2.;
+                if moved {
+                    // Waive the missing count and the cost of the second edit.
+                    score -= self.weights[5].min(0.) + self.weights[2].min(0.);
+                }
+            }
         }
         // Swapping the first two letters always changes the first one, so
         // this alone says nothing against the word.
@@ -262,6 +405,9 @@ impl LearnedRanker {
         let previous = previous.map(normalize);
         let next = next.map(normalize);
         let costs = Costs::new(&self.locale, typo);
+        let german = self.context.is_some() && self.locale == "de_DE";
+        let discount = german && supported_swap(&input, &head[0], &frequency);
+        let plural = german && typo.starts_with(char::is_uppercase) && input.ends_with(&['e']);
         let mut scores = [0.; V2_LIMIT];
         let (mut candidate, mut distances) = (Vec::new(), Vec::new());
         let mut lower = String::new();
@@ -298,17 +444,32 @@ impl LearnedRanker {
             if cost_of_phrase.is_some() && self.locale != "de_DE" {
                 has_other_initial = lower.chars().next() != input.first().copied();
             }
+            #[expect(clippy::cast_precision_loss, reason = "relative counts only")]
+            let log_count = (count as f64).log2();
             #[expect(
                 clippy::cast_precision_loss,
                 reason = "log frequencies need only approximate counts and lengths are bounded"
             )]
             let base = w[0] / (i + 1) as f64
-                + w[1] * (count as f64).log2() / 8.
+                + w[1] * log_count / 8.
                 + w[2] * cost as f64 / 8.
                 + w[3] * f64::from(has_other_initial)
                 + w[4] * f64::from(word.chars().next_back() != typo.chars().next_back())
                 + w[5] * f64::from(count == 1);
             scores[i] = base;
+            if discount && i > 0 && cost >= 8 && w[1] > 0. {
+                scores[i] -= w[1] * log_count.min(2.) / 8.;
+            }
+            if count == 1 && plural && preserves_ending(&input, word, head, &frequency) {
+                scores[i] += 2.;
+            }
+            if count == 1
+                && self.context.is_some()
+                && self.locale == "en_US"
+                && unsupported_split(typo, word, head)
+            {
+                scores[i] -= 1.;
+            }
             if let Some(left) = &previous {
                 scores[i] += self.pair_score(pair_count(left, first.0), first.1);
             }
@@ -317,31 +478,28 @@ impl LearnedRanker {
             }
             candidate.clear();
             candidate.extend(lower.chars());
-            let mut vowels = 0_u32;
-            align(&candidate, &input, &mut distances, |edit| {
-                if self.context.is_some()
-                    && let Edit::Replace(x, y) = edit
-                    && "aeiouyäöü".contains(x)
-                    && "aeiouyäöü".contains(y)
-                {
-                    vowels += 1;
-                }
-                let mut learned = self.edits.get(&edit).copied().unwrap_or_default();
-                if edit == Edit::Omit(' ') && self.context.is_some() {
-                    learned = learned.max(space);
-                }
-                scores[i] += w[edit.index()] + learned;
-            });
-            scores[i] = self.compare(scores[i], &candidate, &input, vowels, i == 0 && count == 1);
+            let vowels =
+                self.score_edits(&candidate, &input, &mut distances, space, &mut scores[i]);
+            scores[i] = self.compare(
+                scores[i],
+                &candidate,
+                &input,
+                vowels,
+                (i == 0 && count == 1).then_some(head),
+            );
         }
-        // Stable insertion sort on the bounded shortlist.
-        for i in 1..n {
-            let mut j = i;
-            while j > 0 && scores[j] > scores[j - 1] {
-                scores.swap(j, j - 1);
-                head.swap(j, j - 1);
-                j -= 1;
-            }
+        sort_shortlist(head, &mut scores[..n]);
+    }
+}
+
+// Stable insertion sort on the bounded shortlist.
+fn sort_shortlist(head: &mut [String], scores: &mut [f64]) {
+    for i in 1..head.len() {
+        let mut j = i;
+        while j > 0 && scores[j] > scores[j - 1] {
+            scores.swap(j, j - 1);
+            head.swap(j, j - 1);
+            j -= 1;
         }
     }
 }
@@ -404,6 +562,53 @@ mod tests {
     use super::*;
 
     const MODEL: &str = "ferrolex-errors-v1\tde\n0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n";
+
+    #[test]
+    fn swap_discount_requires_support_for_a_final_swap() {
+        let letters = |word: &str| word.to_lowercase().chars().collect::<Vec<_>>();
+        assert!(supported_swap(&letters("Traige"), "Triage", &|_| 0));
+        assert!(supported_swap(&letters("Burgre"), "Burger", &|_| 9));
+        assert!(!supported_swap(&letters("Kontro"), "Kontor", &|_| 0));
+        assert!(!supported_swap(&letters("Kontro"), "Konto", &|_| 99));
+    }
+
+    #[test]
+    fn inflection_support_requires_a_short_ending_and_excludes_final_swaps() {
+        let ranker = LearnedRanker::from_tsv(
+            "ferrolex-errors-v2\tde\n0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        )
+        .unwrap();
+        let bonus = |typo: &str, other: &str| {
+            let head = ["Karte".into(), other.into()];
+            let input: Vec<_> = typo.to_lowercase().chars().collect();
+            let word: Vec<_> = "karte".chars().collect();
+            ranker.compare(0., &word, &input, 0, Some(&head))
+        };
+        assert!(bonus("Krate", "Karten") > 0.);
+        assert!(bonus("Karet", "Karten") <= 0.);
+        assert!(bonus("Krate", "Kartei") <= 0.);
+        assert!(bonus("Katre", "Karten") > 0.);
+        assert!(bonus("Ktare", "Karten") > 0.);
+        assert!(bonus("Ktear", "Karten") <= 0.);
+        assert!(bonus("Karte", "Karten") <= 0.);
+    }
+
+    #[test]
+    fn plural_evidence_requires_a_matching_unseen_stem() {
+        let head = ["Briefe".into(), "Brief".into()];
+        let input: Vec<_> = "brife".chars().collect();
+        assert!(preserves_ending(&input, "Briefe", &head, &|_| 0));
+        assert!(!preserves_ending(&input, "Briefe", &head, &|_| 30));
+        assert!(!preserves_ending(&input, "Briefe", &head[..1], &|_| 0));
+    }
+
+    #[test]
+    fn a_split_needs_a_competing_word_with_the_same_prefix() {
+        let head = ["middle wear".into(), "middleware".into()];
+        assert!(unsupported_split("middlewear", "middle wear", &head));
+        assert!(!unsupported_split("middleWear", "middle wear", &head));
+        assert!(!unsupported_split("middlewear", "middle wear", &head[..1]));
+    }
 
     #[test]
     fn context_weights_use_case_insensitive_edges_and_aligned_vowels() {

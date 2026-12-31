@@ -108,7 +108,7 @@ struct Indexes<'a> {
     pairs: Option<pairs::Pairs>,
     counts: FxHashMap<&'a str, u64>,
     expansion: Option<Expansion<'a>>,
-    preserve_swap: bool,
+    german_v2: bool,
 }
 
 self_cell::self_cell!(
@@ -382,6 +382,38 @@ fn undoes_swap(input: &[char], word: &str) -> bool {
     false
 }
 
+// An unseen German noun can be a regional form. Keep the dictionary's lead
+// for one internal gap with a long intact ending or a single moved letter.
+fn regional_candidate(input: &[char], word: &str) -> bool {
+    if !input[0].is_uppercase() || !word.starts_with(input[0]) {
+        return false;
+    }
+    let letters: Vec<_> = word.chars().collect();
+    let left = letters
+        .iter()
+        .zip(input)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let right = letters
+        .iter()
+        .rev()
+        .zip(input.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let shorter = input.len().min(letters.len());
+    if input.len().abs_diff(letters.len()) == 1 {
+        return left + right == shorter && right >= left && right >= 2;
+    }
+    if letters.len() != input.len() || left + right >= shorter {
+        return false;
+    }
+    let end = shorter - right;
+    let a = &input[left..end];
+    let b = &letters[left..end];
+    (a[0] == b[b.len() - 1] && a[1..] == b[..b.len() - 1])
+        || (b[0] == a[a.len() - 1] && b[1..] == a[..a.len() - 1])
+}
+
 impl Ranking {
     pub(super) fn uses_context(&self) -> bool {
         self.borrow_dependent().pairs.is_some()
@@ -480,7 +512,7 @@ impl Ranking {
                     pairs,
                     counts,
                     expansion,
-                    preserve_swap: language == "de" && weights.starts_with("ferrolex-errors-v2\t"),
+                    german_v2: language == "de" && weights.starts_with("ferrolex-errors-v2\t"),
                 })
             })
         })
@@ -571,8 +603,9 @@ impl Ranking {
                     // still demote it on the basis of edits or sentence context.
                     let lead = position == 0
                         && original > 0
-                        && indexes.preserve_swap
-                        && undoes_swap(&input, &word);
+                        && indexes.german_v2
+                        && (undoes_swap(&input, &word)
+                            || (count.is_none() && regional_candidate(&input, &word)));
                     ((!lead, score), word)
                 })
                 .collect();
@@ -638,6 +671,27 @@ mod tests {
     const DIC: &[u8] = b"3\ncat\ncut\ncot/!\n";
     const FREQ: &str = "# ferrolex-frequency-v1 en\ncat\t5\ncut\t100\ncot\t500\n";
     const MODEL: &str = "ferrolex-errors-v1\ten\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0";
+
+    #[test]
+    fn rare_nouns_can_keep_a_moved_letter_or_an_intact_ending() {
+        for (typo, word, expected) in [
+            ("Gascht", "Gatsch", true),
+            ("Gatsch", "Gascht", true),
+            ("Hastag", "Hashtag", true),
+            ("Gescheiterl", "Gscheiterl", true),
+            ("Gascht", "Gesicht", false),
+            ("gascht", "gatsch", false),
+            ("Haus", "Haus", false),
+            ("Haus", "Haust", false),
+            ("Haus", "Häuser", false),
+        ] {
+            assert_eq!(
+                super::regional_candidate(&typo.chars().collect::<Vec<_>>(), word),
+                expected,
+                "{typo}"
+            );
+        }
+    }
 
     #[test]
     fn only_a_single_adjacent_swap_can_keep_the_dictionary_lead() {
