@@ -1,4 +1,8 @@
-//! Run with `FERROLEX_BUNDLES` pointing at three unpacked locale directories.
+//! Checks the first suggestions with the ranking data of the published dictionaries.
+//!
+//! `FERROLEX_BUNDLES` names a directory from `scripts/fetch-dictionaries.sh` with `en_US`,
+//! `de_DE`, and `de_AT`. CI runs this together with the comparison with Lucene.
+
 use ferrolex_hunspell::import;
 use std::{env, fs, path::Path};
 
@@ -14,6 +18,7 @@ const MINIMUM: [(&str, [usize; 3]); 4] = [
 #[ignore = "requires released dictionaries with ranking data"]
 fn bundled_suggestions() {
     let dir = env::var("FERROLEX_BUNDLES").expect("FERROLEX_BUNDLES");
+    let mut worse = Vec::new();
     for (index, locale) in ["en_US", "de_DE", "de_AT"].into_iter().enumerate() {
         let path = Path::new(&dir).join(locale).join(format!("{locale}.aff"));
         let aff = fs::read(&path).expect("aff");
@@ -37,9 +42,16 @@ fn bundled_suggestions() {
                 }
             }
             println!("{sample} {locale} {first}/{all}");
-            assert!(first >= minimum[index], "{sample} {locale}: {first}");
+            if first < minimum[index] {
+                worse.push(format!("{sample} {locale}: {first} < {}", minimum[index]));
+            }
         }
     }
+    // All of them at once, because a gain in one sample can hide a loss in another.
+    assert_eq!(
+        worse, [""; 0],
+        "scripts/compare-ranking.sh shows the lost words"
+    );
 }
 
 // Corpora of single words do not show if a ranking rejects correct phrases.

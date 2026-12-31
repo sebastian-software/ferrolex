@@ -238,7 +238,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - name: Compare with Lucene and Hunspell's test suite
+      - name: Compare with Lucene and Hunspell's test suite and check the suggestion quality
         if: steps.changes.outputs.relevant == 'true'
         env:
           FERROLEX_LUCENE_SAMPLE: 300 60

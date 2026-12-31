@@ -15,6 +15,7 @@ hide a loss in another. This needs unpacked [bundles](suggestions.md#dictionary-
 such as `target/bundles/en_US`.
 
 ```bash
+scripts/fetch-dictionaries.sh target/bundles en_US de_DE de_AT
 bash scripts/compare-ranking.sh origin/main target/bundles \
   ../ferrolex-words/languages/{en_US,de_DE,de_AT}/tests/typos.tsv target/external/*.tsv
 ```
@@ -45,7 +46,8 @@ cargo xtask external-pairs target/corpora target/bundles target/external \
   target/observed.tsv target/pilot.tsv
 ```
 
-After an improvement, raise the minimum in
+CI only checks the blind and regression samples in `tests/data`, and only how many first
+places there are. After an improvement, raise the minimum in
 [bundles.rs](../crates/ferrolex-hunspell/tests/bundles.rs).
 
 ## Compare all 39 dictionaries

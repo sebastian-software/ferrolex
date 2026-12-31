@@ -84,16 +84,18 @@ below](#wider-search-and-keyboard-distance)). Other inputs, missing tables,
 invalid models and unsupported dictionary formats use ordinary suggestions.
 `with_extended_suggestions(false)` bypasses both expansion and ranking.
 
-To test the US English and both ranked German archives,
-unpack each ZIP into its own locale directory under `target/bundles`.
-No model data is included in the Rust or Node packages.
+No model data is included in the Rust or Node packages. The following test downloads the
+US English and both German archives and checks how many first suggestions are correct:
 
 ```sh
+scripts/fetch-dictionaries.sh target/bundles en_US de_DE de_AT
 FERROLEX_BUNDLES="$PWD/target/bundles" cargo test --release -p ferrolex-hunspell --test bundles -- --ignored --nocapture
 ```
 
 On the 1,080 synthetic cases, the v0.6.0 bundles put 336 English, 324 German and
-323 Austrian German corrections first. The test uses no timeout.
+323 Austrian German corrections first. The test uses no timeout. CI runs it with the
+[comparison with Lucene](compatibility-testing.md) and fails if one of these numbers, or
+one of those for phrases, regional words, and swapped letters, gets smaller.
 
 ## Hunspell dictionaries
 
