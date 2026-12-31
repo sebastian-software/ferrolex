@@ -318,6 +318,29 @@ impl Costs {
         self.within(typo, candidate, longest)
     }
 
+    /// As [`Self::of`], but the case of the second word of a phrase does not count, because
+    /// nobody writes a capital letter within a word. In languages other than German, the
+    /// case of the first one does not count either, as in `ilove`.
+    #[must_use]
+    pub fn of_phrase(&self, candidate: &str) -> usize {
+        if !candidate.contains(' ') {
+            return self.of(candidate);
+        }
+        let mut typo = self.typo.iter().map(|letter| letter.char);
+        let mut is_initial = !self.german;
+        let phrase = candidate.chars().map(|char| {
+            if char == ' ' {
+                is_initial = true;
+                return char;
+            }
+            let is_same = |typed: &char| to_lower_case(*typed) == to_lower_case(char);
+            let typed = typo.next().filter(is_same);
+            let typed = typed.filter(|_| std::mem::take(&mut is_initial));
+            typed.unwrap_or(char)
+        });
+        self.of(&phrase.collect::<String>())
+    }
+
     /// The cost of the best alignment in which the positions in the words differ by at
     /// most `band` more than the lengths of the words.
     fn within(&self, a: &[TypoLetter], b: &[Letter], band: usize) -> usize {
@@ -386,6 +409,26 @@ impl Costs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_initials_in_phrases_can_have_another_case() {
+        for (locale, typo, candidate, same) in [
+            ("de_DE", "zumbeispiel", "zum Beispiel", "zum beispiel"),
+            ("de_DE", "zumBeispiel", "zum beispiel", "zum Beispiel"),
+            ("de_DE", "menschenmit", "Menschen mit", "Menschen mit"),
+            ("de_DE", "zumbeispiel", "zum BeispieL", "zum beispieL"),
+            ("de_DE", "zumbeispiel", "zum Geispiel", "zum Geispiel"),
+            ("de_DE", "beispiel", "Beispiel", "Beispiel"),
+            ("en_US", "london", "London", "London"),
+            ("en_US", "ilove", "I love", "i love"),
+            ("en_US", "ilove", "I LOve", "i lOve"),
+            ("en_US", "ilove", "U love", "U love"),
+            ("en_US", "i", "I love", "i love"),
+        ] {
+            let costs = Costs::new(locale, typo);
+            assert_eq!(costs.of_phrase(candidate), costs.of(same), "{candidate}");
+        }
+    }
 
     #[test]
     fn layout_distance_includes_diagonals_and_switches_y_and_z() {

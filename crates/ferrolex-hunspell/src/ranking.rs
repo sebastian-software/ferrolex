@@ -5,6 +5,7 @@ mod common;
 mod expansion;
 mod multi;
 mod pairs;
+mod phrases;
 mod search;
 
 use crate as engine;
@@ -20,6 +21,7 @@ use beginnings::Beginning;
 use common::Matcher;
 use expansion::Expansion;
 use ferrolex_suggest::{LearnedRanker, error_model::Costs};
+use phrases::Phrases;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -512,6 +514,17 @@ impl Ranking {
             if expired() {
                 return false;
             }
+            let phrases = Phrases {
+                dictionary,
+                counts: &indexes.counts,
+                pairs: indexes.pairs.as_ref(),
+                is_german: data.locale != "en_US",
+            };
+            let phrases_from = words.len();
+            phrases.add(&input, words);
+            if expired() {
+                return false;
+            }
             let costs = Costs::new(&data.locale, typo);
             let mut key = String::new();
             let mut scored: Vec<_> = words
@@ -528,9 +541,14 @@ impl Ranking {
                         indexes.counts.get(key.as_str())
                     };
                     let order = if position < original { position } else { 2 };
-                    let score =
-                        costs.of(&word) + common::prior(typo, &word, order, count.is_some()) + 12
-                            - count.copied().unwrap_or(1).ilog2().min(12) as usize;
+                    // The steps in between only add single words.
+                    let cost = if (original..phrases_from).contains(&position) {
+                        costs.of(&word)
+                    } else {
+                        costs.of_phrase(&word)
+                    };
+                    let score = cost + common::prior(typo, &word, order, count.is_some()) + 12
+                        - count.copied().unwrap_or(1).ilog2().min(12) as usize;
                     (score, word)
                 })
                 .collect();
