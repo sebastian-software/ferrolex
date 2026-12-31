@@ -131,6 +131,47 @@ fn preserves_ending(
         && letters[common + 1..] == input[common..input.len() - 1]
 }
 
+// Use a related corpus form only for a single missing letter in a noun.
+// A plural in -s or an infinitive behind an agent noun can survive the
+// frequency cutoff even when the noun itself does not.
+fn supported_noun(
+    typo: &str,
+    word: &str,
+    key: &str,
+    count: u64,
+    head: &[String],
+    frequency: &impl Fn(&str) -> u64,
+) -> bool {
+    if !typo.starts_with(char::is_uppercase) || !word.starts_with(char::is_uppercase) {
+        return false;
+    }
+    let mut typed = typo.chars();
+    let mut letters = word.chars();
+    let missing = loop {
+        let (Some(letter), Some(next)) = (letters.next(), typed.next()) else {
+            return false;
+        };
+        if next != letter {
+            break letters.eq(std::iter::once(next).chain(typed));
+        }
+    };
+    if !missing {
+        return false;
+    }
+    if count > 1 {
+        // Preserve a typed plural ending when both forms are common.
+        return word.strip_suffix('s').is_some_and(|stem| {
+            typo.ends_with('s')
+                && head[0] == stem
+                && count.saturating_mul(2) >= frequency(&stem.to_lowercase())
+        });
+    }
+    (head.iter().any(|w| w.strip_suffix('s') == Some(word)) && frequency(&format!("{key}s")) > 1)
+        || key
+            .strip_suffix("er")
+            .is_some_and(|stem| frequency(&format!("{stem}en")) > 1)
+}
+
 // An unobserved split competes with an existing single-word correction
 // sharing the entire first component. Keep case boundaries and known pairs.
 fn unsupported_split(typo: &str, word: &str, head: &[String]) -> bool {
@@ -323,6 +364,15 @@ impl LearnedRanker {
         if self.locale == "de_DE"
             && let Some(head) = unseen_head
         {
+            // The regional dictionary can put a contracted diminutive first.
+            if capitalized
+                && input.ends_with(&['e', 'l'])
+                && candidate.ends_with(&['l'])
+                && left + 2 == input.len()
+                && candidate.len() == left + 1
+            {
+                score += 3. - self.weights[5].min(0.);
+            }
             let moved = capitalized
                 && left > 0
                 && candidate.len() == input.len()
@@ -457,6 +507,10 @@ impl LearnedRanker {
                 + w[4] * f64::from(word.chars().next_back() != typo.chars().next_back())
                 + w[5] * f64::from(count == 1);
             scores[i] = base;
+            if german && supported_noun(typo, word, &key, count, head, &frequency) {
+                // Related forms support the correction without inventing a count.
+                scores[i] += 2. - w[5].min(0.) * f64::from(count == 1);
+            }
             if discount && i > 0 && cost >= 8 && w[1] > 0. {
                 scores[i] -= w[1] * log_count.min(2.) / 8.;
             }
@@ -591,6 +645,27 @@ mod tests {
         assert!(bonus("Ktare", "Karten") > 0.);
         assert!(bonus("Ktear", "Karten") <= 0.);
         assert!(bonus("Karte", "Karten") <= 0.);
+    }
+
+    #[test]
+    fn noun_support_requires_a_missing_letter_and_a_related_count() {
+        let frequency = |key: &str| match key {
+            "fahren" | "teams" => 3,
+            "team" => 8,
+            _ => 0,
+        };
+        let head = ["Team".into(), "Teams".into()];
+        let supported = |typo: &str, word: &str, count| {
+            supported_noun(typo, word, &word.to_lowercase(), count, &head, &frequency)
+        };
+        assert!(supported("Faher", "Fahrer", 1));
+        assert!(!supported("Faher", "Falter", 1));
+        assert!(!supported("Fahr", "Fahrer", 1));
+        assert!(!supported("faher", "Fahrer", 1));
+        assert!(supported("Tem", "Team", 1));
+        assert!(!supported("Tems", "Teams", 3));
+        assert!(supported("Tems", "Teams", 4));
+        assert!(!supported("Team", "Teams", 4));
     }
 
     #[test]

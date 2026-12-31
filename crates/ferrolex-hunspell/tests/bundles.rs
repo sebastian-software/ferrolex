@@ -10,7 +10,7 @@ use std::{env, fs, path::Path};
 const MINIMUM: [(&str, [usize; 3]); 4] = [
     ("misspellings-blind", [336, 325, 324]),
     ("phrases", [39, 40, 39]),
-    ("regional", [40, 38, 36]),
+    ("regional", [40, 38, 37]),
     ("swaps", [39, 40, 40]),
 ];
 
@@ -30,6 +30,9 @@ fn bundled_suggestions() {
         // Check the recovered first hits individually, including a cache hit.
         let recovered: &[(&str, &str)] = match locale {
             "de_AT" => &[
+                ("Beisel", "Beisl"),
+                ("Hendel", "Hendl"),
+                ("Schwazfahrer", "Schwarzfahrer"),
                 ("Gascht", "Gatsch"),
                 ("Gescheiterl", "Gscheiterl"),
                 ("Juase", "Jause"),
@@ -41,6 +44,8 @@ fn bundled_suggestions() {
                 ("Ukrainekrige", "Ukrainekriege"),
                 ("Hastag", "Hashtag"),
                 ("gednert", "gendert"),
+                ("Chabot", "Chatbot"),
+                ("Podcats", "Podcasts"),
             ],
             "de_DE" => &[
                 ("YouTubre", "YouTuber"),
@@ -49,6 +54,8 @@ fn bundled_suggestions() {
                 ("Ukrainekrige", "Ukrainekriege"),
                 ("Hastag", "Hashtag"),
                 ("gednert", "gendert"),
+                ("Chabot", "Chatbot"),
+                ("Podcats", "Podcasts"),
             ],
             "en_US" => &[("esprots", "esports"), ("middlewear", "middleware")],
             _ => unreachable!(),
