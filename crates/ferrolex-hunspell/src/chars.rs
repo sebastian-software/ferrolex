@@ -27,6 +27,9 @@ impl ShortWord {
     }
 }
 
+/// Hardly any word is longer.
+const MAX_BUFFERED_LENGTH: usize = 48;
+
 const UPPER: u8 = 1;
 const LOWER: u8 = 2;
 const LETTER: u8 = 4;
@@ -183,6 +186,20 @@ pub(crate) fn to_chars(text: &str) -> Vec<char> {
     text.chars().collect()
 }
 
+/// Passes the characters of a text to a function. Only long texts need an allocation.
+pub(crate) fn with_chars<T>(text: &str, read: impl FnOnce(&[char]) -> T) -> T {
+    let mut buffer = ['\0'; MAX_BUFFERED_LENGTH];
+    let mut length = 0;
+    for c in text.chars() {
+        let Some(slot) = buffer.get_mut(length) else {
+            return read(&to_chars(text));
+        };
+        *slot = c;
+        length += 1;
+    }
+    read(&buffer[..length])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +227,14 @@ mod tests {
         assert_eq!(upper("straße"), "STRASSE");
         assert_eq!(upper("ŉ"), "ʼN");
         assert_eq!(upper("éa"), "ÉA");
+    }
+
+    #[test]
+    fn passes_all_characters_of_a_text() {
+        for length in [0, 1, MAX_BUFFERED_LENGTH, MAX_BUFFERED_LENGTH + 1, 1000] {
+            let text: String = "aß𐐨".chars().cycle().take(length).collect();
+            with_chars(&text, |chars| assert_eq!(chars, to_chars(&text)));
+        }
     }
 
     #[test]

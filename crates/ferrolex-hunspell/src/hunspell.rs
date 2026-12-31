@@ -292,8 +292,8 @@ impl<'d> Hunspell<'d> {
             }
             return Ok(true);
         }
-        if let Some(root) = self.find_stem(word, None, WordContext::SimpleWord)? {
-            return Ok(self.accept_simple_word(word, root));
+        if let Some(is_accepted) = self.accept_simple_word(word, None)? {
+            return Ok(is_accepted);
         }
         if self.check_compounds(word, None)? {
             return Ok(true);
@@ -341,21 +341,33 @@ impl<'d> Hunspell<'d> {
     }
 
     fn check_word_in_case(&self, word: &[char], original_case: Option<WordCase>) -> Checked<bool> {
-        match self.find_stem(word, original_case, WordContext::SimpleWord)? {
-            Some(root) => Ok(self.accept_simple_word(word, root)),
+        match self.accept_simple_word(word, original_case)? {
+            Some(is_accepted) => Ok(is_accepted),
             None => self.check_compounds(word, original_case),
         }
     }
 
-    fn accept_simple_word(&self, word: &[char], root: Root) -> bool {
-        let is_accepted = !self.is_forbidden(&root);
-        if is_accepted {
-            self.record(|| {
-                let text = word.to_vec();
-                Finding::Word(vec![FoundPart { text, root }])
-            });
+    /// Like [`Self::check_simple_word`], but also notes how an accepted word was found.
+    fn accept_simple_word(
+        &self,
+        word: &[char],
+        original_case: Option<WordCase>,
+    ) -> Checked<Option<bool>> {
+        // Only a finding needs its own copy of the root.
+        if self.findings.is_none() {
+            return self.check_simple_word(word, original_case);
         }
-        is_accepted
+        let root = self.find_stem(word, original_case, WordContext::SimpleWord)?;
+        Ok(root.map(|root| {
+            let is_accepted = !self.is_forbidden(&root);
+            if is_accepted {
+                self.record(|| {
+                    let text = word.to_vec();
+                    Finding::Word(vec![FoundPart { text, root }])
+                });
+            }
+            is_accepted
+        }))
     }
 
     /// Whether the word is correct without being a compound, or `None` if it was not
@@ -365,8 +377,10 @@ impl<'d> Hunspell<'d> {
         word: &[char],
         original_case: Option<WordCase>,
     ) -> Checked<Option<bool>> {
-        let root = self.find_stem(word, original_case, WordContext::SimpleWord)?;
-        Ok(root.map(|root| !self.is_forbidden(&root)))
+        let forbidden = self.dictionary.directives.forbidden_word;
+        self.find_root(word, original_case, WordContext::SimpleWord, |root| {
+            !self.dictionary.has_flag(root.flag_set, forbidden)
+        })
     }
 
     /// Whether the word is a form of a dictionary entry that the function accepts, or `None`
@@ -517,10 +531,10 @@ impl<'d> Hunspell<'d> {
         if original_case.is_none()
             && let Some(cache) = self.compound_cache_for(context)
         {
-            let search = || self.find_stem_uncached(word, None, context);
+            let search = || self.find_root(word, None, context, |root| Root::from(root));
             return cached(cache, word, search, Root::clone);
         }
-        self.find_stem_uncached(word, original_case, context)
+        self.find_root(word, original_case, context, |root| Root::from(root))
     }
 
     /// Whether a part of a compound that [might have a root](Place::might_have_root) really
@@ -543,18 +557,20 @@ impl<'d> Hunspell<'d> {
         self.compound_cache.as_ref().map(|caches| &caches[index])
     }
 
-    fn find_stem_uncached(
+    /// Reads the root that [`Self::find_stem`] finds, without the cache for compounds.
+    fn find_root<T>(
         &self,
         word: &[char],
         original_case: Option<WordCase>,
         context: WordContext,
-    ) -> Checked<Option<Root>> {
+        read: impl FnMut(&FoundRoot<'_>) -> T,
+    ) -> Checked<Option<T>> {
         self.spend(Self::LOOKUP_WORK)?;
         // Almost all words are misses when many candidates are checked.
         if self.compound_cache.is_some() && !self.place(context).might_have_root(word) {
             return Ok(None);
         }
-        self.search_stem(word, original_case, context)
+        self.search_root(word, original_case, context, read)
     }
 
     /// What can be at this place of a word.

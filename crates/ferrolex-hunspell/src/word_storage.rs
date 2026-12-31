@@ -395,6 +395,16 @@ impl WordStorage {
             if position == 0 {
                 return false;
             }
+            // Most characters and distances take up one byte each.
+            if let Some(&[c, distance]) = self.word_data[position as usize..].first_chunk()
+                && (c | distance) & 0x80 == 0
+            {
+                if u32::from(c) != u32::from(expected) {
+                    return false;
+                }
+                position -= u32::from(distance);
+                continue;
+            }
             let mut reader = self.reader(position);
             if reader.read() != u32::from(expected) {
                 return false;

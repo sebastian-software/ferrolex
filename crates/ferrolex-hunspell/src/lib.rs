@@ -85,7 +85,7 @@ pub use error::{ImportError, SourceFile};
 pub use explanation::{AcceptedPiece, AppliedAffix, Derivation, Explanation, Rejection};
 pub use loading::ImportOptions;
 
-use chars::to_chars;
+use chars::{to_chars, with_chars};
 use dictionary::Dictionary;
 use hunspell::Hunspell;
 use stemmer::Stemmer;
@@ -156,7 +156,9 @@ impl HunspellDictionary {
     #[must_use]
     pub fn contains(&self, word: &str) -> bool {
         // There is no time limit, so the check cannot be stopped.
-        Hunspell::new(&self.dictionary).spell(&to_chars(word)) == Ok(true)
+        with_chars(word, |word| {
+            Hunspell::new(&self.dictionary).spell(word) == Ok(true)
+        })
     }
 
     /// Finds corrections for a misspelled word within

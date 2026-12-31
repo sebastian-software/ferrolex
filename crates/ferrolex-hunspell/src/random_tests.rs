@@ -144,6 +144,23 @@ proptest! {
         }
     }
 
+    // Noting how a word was found reads the same roots in another way.
+    #[test]
+    fn findings_do_not_change_the_answer(
+        directives in WORD_FORMATION,
+        restrictions in "(FORBIDDENWORD B\n)?(KEEPCASE C\n)?(ONLYINCOMPOUND D\n)?",
+        rules in affix_rules(),
+        entries in prop::collection::vec("([aAb]{1,4}|[ab1]{1,3}|[a-]{1,3})/[A-D]{1,4}", 1..5),
+        letters in prop::sample::select(vec![['a', 'b'], ['A', 'b'], ['b', '1'], ['a', '-']]),
+    ) {
+        let dictionary = load_dictionary(&(directives + &restrictions + &rules), &entries);
+        let hunspell = Hunspell::new(&dictionary);
+        let recording = Hunspell::new(&dictionary).recording();
+        for word in all_words(letters) {
+            prop_assert_eq!(hunspell.spell(&word), recording.spell(&word), "{:?}", word);
+        }
+    }
+
     // Entries can be restricted, and their spelling can change before they are looked up.
     #[test]
     fn plain_entries_are_correct(
