@@ -1,5 +1,6 @@
 //! Optional ranking for the reviewed UTF-8 dictionary bundles.
 mod affix;
+mod alternatives;
 mod beginnings;
 mod common;
 mod expansion;
@@ -108,7 +109,8 @@ struct Indexes<'a> {
     pairs: Option<pairs::Pairs>,
     counts: FxHashMap<&'a str, u64>,
     expansion: Option<Expansion<'a>>,
-    german_v2: bool,
+    noun_evidence: bool,
+    bounded: bool,
 }
 
 self_cell::self_cell!(
@@ -168,7 +170,15 @@ impl HunspellDictionary {
         let contextual = match locale {
             "de_DE" | "de_AT" | "en_US" | "en_GB" | "es_ES" | "fr_FR" | "pt_PT" | "pt_BR"
             | "it_IT" | "cs_CZ" => true,
-            // Synthetic pilots lack calibrated context measurements.
+            // Further locales can opt in by shipping contextual rules.
+            _ if locale.len() == 5
+                && locale.is_ascii()
+                && path
+                    .with_file_name(format!("{}.rules.tsv", &locale[..2]))
+                    .is_file() =>
+            {
+                true
+            }
             "pl_PL" | "ru_RU" | "sk_SK" | "tr_TR" => false,
             _ => return self,
         };
@@ -415,6 +425,30 @@ fn regional_candidate(input: &[char], word: &str) -> bool {
         || (b[0] == a[a.len() - 1] && b[1..] == a[..a.len() - 1])
 }
 
+fn load_model(
+    weights: &str,
+    locale: &str,
+    language: &str,
+    pair_path: Option<&Path>,
+) -> Result<LearnedRanker> {
+    if weights.len() > 4_194_304 {
+        return Err("unsupported model size".into());
+    }
+    let mut model = LearnedRanker::from_tsv(weights).ok_or("invalid weights")?;
+    if let Some(path) = pair_path {
+        let file = path.with_file_name(format!("{language}.rules.tsv"));
+        if let Ok(meta) = file.symlink_metadata()
+            && (!meta.is_file()
+                || meta.len() > 16384
+                || !model.load_rules(locale, &std::fs::read_to_string(file)?))
+        {
+            return Err("invalid spelling rules".into());
+        }
+    }
+
+    Ok(model)
+}
+
 impl Ranking {
     pub(super) fn uses_context(&self) -> bool {
         self.borrow_dependent().pairs.is_some()
@@ -437,8 +471,15 @@ impl Ranking {
         {
             return Err("unsupported ranking locale".into());
         }
-        let expand = matches!(locale, "en_US" | "en_GB" | "de_DE" | "de_AT")
-            || (matches!(locale, "es_ES" | "pt_PT" | "pt_BR") && pair_path.is_some());
+        let model = load_model(weights, locale, language, pair_path)?;
+        let bounded = model.policy(
+            "expand",
+            matches!(locale, "es_ES" | "pt_PT" | "pt_BR") && pair_path.is_some(),
+        );
+        let expand = model.policy(
+            "full-search",
+            matches!(locale, "en_US" | "en_GB" | "de_DE" | "de_AT"),
+        ) || bounded;
         if (expand && (aff.len() > 4_194_304 || dic.len() > 16_777_216))
             || freq.len() > 4_194_304
             || weights.len() > 4_194_304
@@ -456,7 +497,7 @@ impl Ranking {
         {
             return Err("wrong language".into());
         }
-        let model = LearnedRanker::from_tsv(weights).ok_or("invalid weights")?;
+
         let data = Data {
             locale: locale.to_owned(),
             aff: if expand {
@@ -504,7 +545,10 @@ impl Ranking {
                     None
                 };
                 let pairs = pairs();
+                let noun_evidence = model.policy("noun-evidence", language == "de")
+                    && weights.starts_with("ferrolex-errors-v2\t");
                 Ok(Indexes {
+                    bounded,
                     model: if pairs.is_some() {
                         model.with_tatoeba_context()
                     } else {
@@ -514,7 +558,7 @@ impl Ranking {
                     pairs,
                     counts,
                     expansion,
-                    german_v2: language == "de" && weights.starts_with("ferrolex-errors-v2\t"),
+                    noun_evidence,
                 })
             })
         })
@@ -539,6 +583,15 @@ impl Ranking {
         let expired = || limit.is_some_and(|budget| started.elapsed() >= budget);
         let data = self.borrow_owner();
         let indexes = self.borrow_dependent();
+        if indexes.pairs.is_some() {
+            alternatives::add(
+                dictionary,
+                &indexes.model,
+                typo,
+                words,
+                limit.map(|d| d.saturating_sub(started.elapsed())),
+            );
+        }
         let original = words.len();
         if expired() {
             return false;
@@ -550,7 +603,7 @@ impl Ranking {
             if expired() {
                 return false;
             }
-            if matches!(data.locale.as_str(), "es_ES" | "pt_PT" | "pt_BR") {
+            if indexes.bounded {
                 // Preserve existing candidates and put the closest additions first.
                 expansion.add_forms(dictionary, forms, roots, words);
                 let costs = Costs::new(&data.locale, typo);
@@ -633,14 +686,15 @@ impl Ranking {
                 // still demote it on the basis of edits or sentence context.
                 let lead = position == 0
                     && original > 0
-                    && indexes.german_v2
+                    && indexes.noun_evidence
                     && (undoes_swap(input, &word)
                         || ((count.is_none()
-                            || (data.locale == "de_AT" && input.len() == word.chars().count()))
+                            || (indexes.model.policy("regional", data.locale == "de_AT")
+                                && input.len() == word.chars().count()))
                             && regional_candidate(input, &word)));
                 // Keep Austrian diminutives such as Beisl for Beisel in contention.
-                let contracted = indexes.german_v2
-                    && data.locale == "de_AT"
+                let contracted = indexes.noun_evidence
+                    && indexes.model.policy("regional", data.locale == "de_AT")
                     && position < original
                     && typo.starts_with(char::is_uppercase)
                     && typo.ends_with("el")
@@ -650,7 +704,11 @@ impl Ranking {
                     (
                         !(lead
                             || contracted
-                            || (data.locale == "en_GB" && position == 0 && original > 0)),
+                            || (indexes
+                                .model
+                                .policy("protect-first", data.locale == "en_GB")
+                                && position == 0
+                                && original > 0)),
                         score,
                     ),
                     word,
@@ -953,6 +1011,36 @@ mod tests {
                 );
             }
         }
+        // A locale outside the legacy list needs no new engine branch.
+        std::fs::write(
+            dir.join("nl.errors-v2.tsv"),
+            "ferrolex-errors-v2\tnl\n0\t1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0",
+        )
+        .unwrap();
+        let load = || {
+            import(AFF, DIC)
+                .unwrap()
+                .with_bundle(&dir.join("nl_NL.aff"), AFF, DIC)
+        };
+        std::fs::write(
+            dir.join("nl.rules.tsv"),
+            "ferrolex-rules-v1\tnl_NL\nscore\t30\tleft=the\tedit=e:a",
+        )
+        .unwrap();
+        let dictionary = load();
+        assert_eq!(
+            dictionary
+                .suggest_with_context("cet", Some("the"), None, None)
+                .words[0],
+            "cat"
+        );
+        assert_eq!(dictionary.suggest_within("cet", None).words[0], "cut");
+        std::fs::write(
+            dir.join("nl.rules.tsv"),
+            "ferrolex-rules-v1\tnl_BE\nscore\t30\tleft=the",
+        )
+        .unwrap();
+        assert!(!load().has_ranking());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

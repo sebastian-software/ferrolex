@@ -443,6 +443,20 @@ fn ranking_files_follow_cache_conflict_policy() {
     let context = |pairs: &[u8], replace| {
         installed.store_ranking_with_pairs(b"freq", v2, Some(pairs), b"notice", replace)
     };
+    installed
+        .store_ranking_bundle(
+            b"freq",
+            v2,
+            Some(b"pairs"),
+            Some(b"rules"),
+            b"notice",
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        fs::read(path.with_file_name("en.rules.tsv")).unwrap(),
+        b"rules"
+    );
     context(b"pairs", false).unwrap();
     assert!(matches!(
         context(b"updated", false),
