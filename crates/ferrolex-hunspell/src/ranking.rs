@@ -166,9 +166,10 @@ impl HunspellDictionary {
             return self;
         };
         let contextual = match locale {
-            "de_DE" | "de_AT" | "en_US" | "it_IT" | "cs_CZ" => true,
+            "de_DE" | "de_AT" | "en_US" | "en_GB" | "es_ES" | "fr_FR" | "pt_PT" | "pt_BR"
+            | "it_IT" | "cs_CZ" => true,
             // Synthetic pilots lack calibrated context measurements.
-            "es_ES" | "fr_FR" | "pl_PL" | "ru_RU" | "sk_SK" | "tr_TR" => false,
+            "pl_PL" | "ru_RU" | "sk_SK" | "tr_TR" => false,
             _ => return self,
         };
         let file_for = |kind: &str| {
@@ -436,7 +437,8 @@ impl Ranking {
         {
             return Err("unsupported ranking locale".into());
         }
-        let expand = matches!(locale, "en_US" | "de_DE" | "de_AT");
+        let expand = matches!(locale, "en_US" | "en_GB" | "de_DE" | "de_AT")
+            || (matches!(locale, "es_ES" | "pt_PT" | "pt_BR") && pair_path.is_some());
         if (expand && (aff.len() > 4_194_304 || dic.len() > 16_777_216))
             || freq.len() > 4_194_304
             || weights.len() > 4_194_304
@@ -548,6 +550,14 @@ impl Ranking {
             if expired() {
                 return false;
             }
+            if matches!(data.locale.as_str(), "es_ES" | "pt_PT" | "pt_BR") {
+                // Preserve existing candidates and put the closest additions first.
+                expansion.add_forms(dictionary, forms, roots, words);
+                let costs = Costs::new(&data.locale, typo);
+                words[original..].sort_by_cached_key(|word| costs.of(word));
+                words.truncate(original.max(24));
+                return self.finish(typo, words, neighbors, expired);
+            }
             expansion
                 .roots
                 .add_forms(dictionary, &data.locale, typo, words);
@@ -568,61 +578,92 @@ impl Ranking {
                 dictionary,
                 counts: &indexes.counts,
                 pairs: indexes.pairs.as_ref(),
-                is_german: data.locale != "en_US",
+                is_german: data.locale.starts_with("de_"),
             };
             let phrases_from = words.len();
             phrases.add(&input, words);
             if expired() {
                 return false;
             }
-            let costs = Costs::new(&data.locale, typo);
-            let mut key = String::new();
-            let mut scored: Vec<_> = words
-                .drain(..)
-                .enumerate()
-                .map(|(position, word)| {
-                    let count = if word.is_ascii() {
-                        key.clear();
-                        key.push_str(&word);
-                        key.make_ascii_lowercase();
-                        indexes.counts.get(key.as_str())
-                    } else {
-                        let key = word.replace('’', "'").to_lowercase();
-                        indexes.counts.get(key.as_str())
-                    };
-                    let order = if position < original { position } else { 2 };
-                    // The steps in between only add single words.
-                    let cost = if (original..phrases_from).contains(&position) {
-                        costs.of(&word)
-                    } else {
-                        costs.of_phrase(&word)
-                    };
-                    let score = cost + common::prior(typo, &word, order, count.is_some()) + 12
-                        - count.copied().unwrap_or(1).ilog2().min(12) as usize;
-                    // Preserve the dictionary's lead going into v2, which can
-                    // still demote it on the basis of edits or sentence context.
-                    let lead = position == 0
-                        && original > 0
-                        && indexes.german_v2
-                        && (undoes_swap(&input, &word)
-                            || ((count.is_none()
-                                || (data.locale == "de_AT"
-                                    && input.len() == word.chars().count()))
-                                && regional_candidate(&input, &word)));
-                    // Keep Austrian diminutives such as Beisl for Beisel in contention.
-                    let contracted = indexes.german_v2
-                        && data.locale == "de_AT"
-                        && position < original
-                        && typo.starts_with(char::is_uppercase)
-                        && typo.ends_with("el")
-                        && word.ends_with('l')
-                        && typo.strip_suffix("el") == word.strip_suffix('l');
-                    ((!(lead || contracted), score), word)
-                })
-                .collect();
-            scored.sort_by_key(|pair| pair.0);
-            words.extend(scored.into_iter().map(|(_, word)| word));
+            self.order_candidates(typo, &input, words, original, phrases_from);
         }
+        self.finish(typo, words, neighbors, expired)
+    }
+
+    fn order_candidates(
+        &self,
+        typo: &str,
+        input: &[char],
+        words: &mut Vec<String>,
+        original: usize,
+        phrases_from: usize,
+    ) {
+        let data = self.borrow_owner();
+        let indexes = self.borrow_dependent();
+        let costs = Costs::new(&data.locale, typo);
+        let mut key = String::new();
+        let mut scored: Vec<_> = words
+            .drain(..)
+            .enumerate()
+            .map(|(position, word)| {
+                let count = if word.is_ascii() {
+                    key.clear();
+                    key.push_str(&word);
+                    key.make_ascii_lowercase();
+                    indexes.counts.get(key.as_str())
+                } else {
+                    let key = word.replace('’', "'").to_lowercase();
+                    indexes.counts.get(key.as_str())
+                };
+                let order = if position < original { position } else { 2 };
+                // The steps in between only add single words.
+                let cost = if (original..phrases_from).contains(&position) {
+                    costs.of(&word)
+                } else {
+                    costs.of_phrase(&word)
+                };
+                let score = cost + common::prior(typo, &word, order, count.is_some()) + 12
+                    - count.copied().unwrap_or(1).ilog2().min(12) as usize;
+                // Preserve the dictionary's lead going into v2, which can
+                // still demote it on the basis of edits or sentence context.
+                let lead = position == 0
+                    && original > 0
+                    && indexes.german_v2
+                    && (undoes_swap(input, &word)
+                        || ((count.is_none()
+                            || (data.locale == "de_AT" && input.len() == word.chars().count()))
+                            && regional_candidate(input, &word)));
+                // Keep Austrian diminutives such as Beisl for Beisel in contention.
+                let contracted = indexes.german_v2
+                    && data.locale == "de_AT"
+                    && position < original
+                    && typo.starts_with(char::is_uppercase)
+                    && typo.ends_with("el")
+                    && word.ends_with('l')
+                    && typo.strip_suffix("el") == word.strip_suffix('l');
+                (
+                    (
+                        !(lead
+                            || contracted
+                            || (data.locale == "en_GB" && position == 0 && original > 0)),
+                        score,
+                    ),
+                    word,
+                )
+            })
+            .collect();
+        scored.sort_by_key(|pair| pair.0);
+        words.extend(scored.into_iter().map(|(_, word)| word));
+    }
+
+    fn finish(
+        &self,
+        typo: &str,
+        words: &mut [String],
+        neighbors: (Option<&str>, Option<&str>),
+        expired: impl Fn() -> bool,
+    ) -> bool {
+        let indexes = self.borrow_dependent();
         if expired() {
             return false;
         }
@@ -880,11 +921,12 @@ mod tests {
     }
 
     #[test]
-    fn synthetic_pilots_load_without_uncalibrated_context() {
+    fn only_contextual_locales_load_matching_pairs() {
         let dir = std::env::temp_dir().join(format!("ferrolex-pilot-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         for locale in [
-            "es_ES", "fr_FR", "pl_PL", "ru_RU", "sk_SK", "tr_TR", "pt_PT",
+            "en_GB", "es_ES", "fr_FR", "pl_PL", "ru_RU", "sk_SK", "tr_TR", "pt_PT", "pt_BR",
+            "nl_NL",
         ] {
             let code = &locale[..2];
             let source = format!("# Source SHA-256: {}", "a".repeat(64));
@@ -898,9 +940,12 @@ mod tests {
                 import(AFF, DIC)
                     .unwrap()
                     .with_bundle(&dir.join(format!("{locale}.aff")), AFF, DIC);
-            assert_eq!(dict.has_ranking(), locale != "pt_PT");
+            assert_eq!(dict.has_ranking(), locale != "nl_NL");
             if let Some(ranking) = dict.ranking.as_ref() {
-                assert!(!ranking.uses_context());
+                assert_eq!(
+                    ranking.uses_context(),
+                    matches!(locale, "en_GB" | "es_ES" | "fr_FR" | "pt_PT" | "pt_BR")
+                );
             }
         }
         std::fs::remove_dir_all(dir).unwrap();

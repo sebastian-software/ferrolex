@@ -18,6 +18,7 @@ use crate::dictionary::{AffixId, Dictionary};
 use crate::flags::Flag;
 use crate::hash_filter::HashFilter;
 use crate::part_roots::PartRoots;
+use crate::ranking::background;
 use crate::timeout::{Checked, TimeLimit, spend};
 use crate::word_storage::{EndingHash, WordHash};
 
@@ -267,12 +268,17 @@ pub(crate) struct CompoundStarts {
 impl CompoundStarts {
     const LIMIT: usize = 8;
 
-    pub(crate) fn new(dictionary: &Dictionary) -> Self {
-        Self {
-            parts: Self::parts(dictionary),
-            rule_initials: Self::rule_initials(dictionary),
-            roots: PartRoots::new(dictionary),
-        }
+    pub(crate) fn new(dictionary: &Dictionary, use_threads: bool) -> Self {
+        // Each of them goes through all entries.
+        std::thread::scope(|scope| {
+            let parts = background(scope, use_threads, || Self::parts(dictionary));
+            let roots = background(scope, use_threads, || PartRoots::new(dictionary));
+            Self {
+                rule_initials: Self::rule_initials(dictionary),
+                parts: parts(),
+                roots: roots(),
+            }
+        })
     }
 
     fn rule_initials(dictionary: &Dictionary) -> BTreeSet<char> {
@@ -436,7 +442,7 @@ mod tests {
                      SFX S Y 1\nSFX S y ies/CB y\n";
         let (dictionary, beginnings) =
             beginnings(affix, "sun/B\nplay/BP\nberry/S\nlight/E\nabcdefghij/B\n");
-        let filter = CompoundStarts::new(&dictionary);
+        let filter = CompoundStarts::new(&dictionary, false);
         let plain = Hunspell::new(&dictionary);
         let fast = Hunspell::for_batch(&dictionary, Some(&filter));
         for text in ["sunlight", "replaylight", "berrieslight", "abcdefghijlight"] {
@@ -508,7 +514,10 @@ mod tests {
         ] {
             let affix = format!("COMPOUNDFLAG B\nCOMPOUNDPERMITFLAG C\n{rules}");
             let (dictionary, _) = beginnings(&affix, "word/B\n");
-            assert!(CompoundStarts::new(&dictionary).parts.is_none(), "{rules}");
+            assert!(
+                CompoundStarts::new(&dictionary, false).parts.is_none(),
+                "{rules}"
+            );
         }
     }
 

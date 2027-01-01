@@ -51,6 +51,7 @@ impl<'a> Index<'a> {
         for line in aff.lines() {
             let mut fields = line.split_whitespace();
             match fields.next() {
+                Some("FLAG") if fields.clone().next() == Some("UTF-8") => {}
                 Some("FLAG" | "AF") => return Err("unsupported flag encoding or alias".into()),
                 Some(
                     kind @ ("NOSUGGEST" | "FORBIDDENWORD" | "ONLYINCOMPOUND" | "NEEDAFFIX"
@@ -134,7 +135,7 @@ impl<'a> Index<'a> {
         {
             return;
         }
-        let letters = if locale == "en_US" {
+        let letters = if matches!(locale, "en_US" | "en_GB") {
             "abcdefghijklmnopqrstuvwxyz"
         } else {
             "abcdefghijklmnopqrstuvwxyzäöüß"
@@ -214,7 +215,7 @@ mod tests {
 
     #[test]
     fn fallback_finds_inflections_and_compounds_and_respects_restrictions() {
-        let aff = "SET UTF-8\nCOMPOUNDFLAG C\nNOSUGGEST !\nSFX S Y 1\nSFX S 0 s .\n";
+        let aff = "SET UTF-8\nFLAG UTF-8\nCOMPOUNDFLAG C\nNOSUGGEST !\nSFX S Y 1\nSFX S 0 s .\n";
         let dic = "4\nplant/S\nsun/C\nflower/C\nplanet/S!\n";
         let dictionary =
             super::super::engine::import(aff.as_bytes(), dic.as_bytes()).expect("fixture");

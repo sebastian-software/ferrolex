@@ -277,6 +277,10 @@ impl CoreDictionary for HunspellDictionary {
         self.contains(word)
     }
 
+    fn revision(&self) -> Option<u64> {
+        Some(0)
+    }
+
     fn as_suggestion_source(&self) -> Option<&dyn SuggestionSource> {
         Some(self)
     }

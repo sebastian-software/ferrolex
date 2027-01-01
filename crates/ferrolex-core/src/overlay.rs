@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LockResult, PoisonError, RwLock};
 
 use crate::lexicon::{text_entries, trim_entry};
@@ -87,6 +88,9 @@ impl Error for UserDictionaryError {
 pub struct UserDictionary {
     normalization: Normalization,
     words: RwLock<BTreeSet<Box<str>>>,
+    /// How often the words have changed. It only grows after the change, so that nobody
+    /// can take an old answer for a new one.
+    changes: AtomicU64,
 }
 
 impl fmt::Debug for UserDictionary {
@@ -106,6 +110,7 @@ impl UserDictionary {
         Self {
             normalization,
             words: RwLock::new(BTreeSet::new()),
+            changes: AtomicU64::new(0),
         }
     }
 
@@ -133,6 +138,7 @@ impl UserDictionary {
         Ok(Self {
             normalization,
             words: RwLock::new(words),
+            changes: AtomicU64::new(0),
         })
     }
 
@@ -170,13 +176,22 @@ impl UserDictionary {
     /// represent the word.
     pub fn insert(&self, word: &str) -> Result<bool, UserWordError> {
         let word = stored_form(self.normalization, word)?;
-        Ok(recover_lock(self.words.write()).insert(Box::from(word)))
+        Ok(self.change(|words| words.insert(Box::from(word))))
     }
 
     /// Removes `word` and returns whether it existed.
     pub fn remove(&self, word: &str) -> bool {
         let word = self.normalization.normalize(word);
-        recover_lock(self.words.write()).remove(word.as_ref())
+        self.change(|words| words.remove(word.as_ref()))
+    }
+
+    fn change(&self, apply: impl FnOnce(&mut BTreeSet<Box<str>>) -> bool) -> bool {
+        let mut words = recover_lock(self.words.write());
+        let has_changed = apply(&mut words);
+        if has_changed {
+            self.changes.fetch_add(1, Ordering::Release);
+        }
+        has_changed
     }
 
     /// Returns whether the overlay has this word after normalization.
@@ -218,6 +233,10 @@ impl Dictionary for UserDictionary {
         self.contains(word)
     }
 
+    fn revision(&self) -> Option<u64> {
+        Some(self.changes.load(Ordering::Acquire))
+    }
+
     fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {
         Some(self)
     }
@@ -252,7 +271,7 @@ mod tests {
 
     use proptest::prelude::*;
 
-    use crate::{Normalization, UserDictionary, UserWordError};
+    use crate::{Dictionary, Normalization, UserDictionary, UserWordError};
 
     const NORMALIZATIONS: [Normalization; 3] = [
         Normalization::Exact,
@@ -299,6 +318,21 @@ mod tests {
         assert!(dictionary.remove("cafe\u{301}"));
         assert!(!dictionary.contains("café"));
         assert!(!dictionary.remove("café"));
+    }
+
+    #[test]
+    fn only_changes_lead_to_a_new_revision() {
+        let dictionary = UserDictionary::new(Normalization::Exact);
+        let mut revisions = vec![dictionary.revision()];
+        for (is_change, word) in [(true, "word"), (false, "word"), (false, "")] {
+            assert_eq!(dictionary.insert(word).unwrap_or(false), is_change);
+            revisions.push(dictionary.revision());
+        }
+        for is_change in [true, false] {
+            assert_eq!(dictionary.remove("word"), is_change);
+            revisions.push(dictionary.revision());
+        }
+        assert_eq!(revisions, [0, 1, 1, 1, 2, 2].map(Some));
     }
 
     #[test]

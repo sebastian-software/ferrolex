@@ -178,7 +178,7 @@ impl Loader {
             unescape_entry(line, &mut entries.text);
             // If we have not seen any custom morphological data, try to parse some.
             if !self.has_custom_morph_data
-                && let Some((_, data)) = entries.text[start..].split_once(MORPH_SEPARATOR)
+                && let Some((_, data)) = split_once(&entries.text[start..], MORPH_SEPARATOR)
                 && !data.is_empty()
             {
                 let source =
@@ -210,13 +210,12 @@ impl Loader {
         word: &mut Vec<char>,
     ) -> Result<(), String> {
         let line = &entries.text[start..];
-        let has_flags = line.contains(FLAG_SEPARATOR);
-        let separator = if has_flags {
-            FLAG_SEPARATOR
-        } else {
-            MORPH_SEPARATOR
-        };
-        let mut end = start + line.find(separator).unwrap_or(line.len());
+        let flags = split_once(line, FLAG_SEPARATOR);
+        let has_flags = flags.is_some();
+        let (text, _) = flags
+            .or_else(|| split_once(line, MORPH_SEPARATOR))
+            .unwrap_or((line, ""));
+        let mut end = start + text.len();
         if end == start {
             entries.text.truncate(start);
             return Ok(());
@@ -256,8 +255,8 @@ impl Loader {
         let mut morph_data = MorphData::default();
         let mut word_chars = Vec::new();
         for line in entries.iter() {
-            let (entry, data) = line.split_once(MORPH_SEPARATOR).unwrap_or((line, ""));
-            let (word, flags) = match entry.split_once(FLAG_SEPARATOR) {
+            let (entry, data) = split_once(line, MORPH_SEPARATOR).unwrap_or((line, ""));
+            let (word, flags) = match split_once(entry, FLAG_SEPARATOR) {
                 Some((word, flags)) => {
                     let (is_hidden, flags) = match flags.strip_prefix(HIDDEN_FLAG_CHAR) {
                         Some(flags) => (true, flags),
@@ -433,13 +432,17 @@ fn unescape_entry(entry: &str, unescaped: &mut String) {
     let word_end = morph_boundary(entry);
     // All special characters are ASCII, so they cannot be a part of another one.
     let bytes = entry.as_bytes();
+    let is_special = |&byte: &u8| matches!(byte, b'\\' | b'/') || is_boundary(byte);
     let mut copied = 0;
     let mut index = 0;
-    while index < word_end {
-        let c = char::from(bytes[index]);
-        let is_escape = c == '\\' && index + 1 < bytes.len();
-        let is_separator = c == '/' && index > 0;
-        if is_escape || is_separator || should_skip(c) {
+    // Most entries have at most one special character, the slash before the flags.
+    while let Some(rest) = bytes.get(index..word_end)
+        && let Some(offset) = rest.iter().position(is_special)
+    {
+        index += offset;
+        let is_escape = bytes[index] == b'\\' && index + 1 < bytes.len();
+        let is_separator = bytes[index] == b'/' && index > 0;
+        if is_escape || is_separator || is_boundary(bytes[index]) {
             unescaped.push_str(&entry[copied..index]);
             copied = index + 1;
         }
@@ -451,12 +454,21 @@ fn unescape_entry(entry: &str, unescaped: &mut String) {
     }
     unescaped.push_str(&entry[copied..index.max(word_end)]);
     unescaped.push(MORPH_SEPARATOR);
-    unescaped.extend(entry[word_end..].split(should_skip));
+    let data = &entry[word_end..];
+    unescaped.extend(data.split([FLAG_SEPARATOR, MORPH_SEPARATOR]));
 }
 
-/// Some dictionaries contain binary data.
-fn should_skip(c: char) -> bool {
-    c == FLAG_SEPARATOR || c == MORPH_SEPARATOR
+/// Whether the byte is a separator. Some dictionaries contain binary data, in which it is
+/// left out.
+fn is_boundary(byte: u8) -> bool {
+    [FLAG_SEPARATOR, MORPH_SEPARATOR].contains(&char::from(byte))
+}
+
+/// Like [`str::split_once`], but faster for the few bytes of an entry.
+fn split_once(text: &str, separator: char) -> Option<(&str, &str)> {
+    let mut bytes = text.bytes();
+    let position = bytes.position(|byte| char::from(byte) == separator)?;
+    Some((&text[..position], &text[position + 1..]))
 }
 
 /// The position of the white space before the morphological data.
@@ -498,6 +510,11 @@ mod tests {
             ("word\tany thing", "word\u{1e}\tany thing"),
             ("word\\", "word\\\u{1e}"),
             ("w\u{1f}ord", "word\u{1e}"),
+            ("Öl\\é/A/B", "Ölé\u{1f}A\u{1f}B\u{1e}"),
+            ("a\\ po:b", "a \u{1e} po:b"),
+            ("a\u{1e}/A po:b\u{1f}\u{1e}c", "a\u{1f}A\u{1e} po:bc"),
+            // An escaped separator is a part of the word.
+            ("a\\\u{1e}b/A", "a\u{1e}b\u{1f}A\u{1e}"),
         ] {
             let mut unescaped = String::new();
             unescape_entry(entry, &mut unescaped);

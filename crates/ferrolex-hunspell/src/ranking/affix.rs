@@ -78,6 +78,7 @@ impl<'a> Flags<'a> {
         for line in aff.lines() {
             let mut fields = line.split_whitespace();
             match fields.next() {
+                Some("FLAG") if fields.clone().next() == Some("UTF-8") => {}
                 Some("FLAG" | "AF") => return Err("unsupported flag encoding or alias".into()),
                 Some("NOSUGGEST" | "SUBSTANDARD" | "FORBIDDENWORD") => {
                     let flag = fields.next().ok_or("missing restriction flag")?;

@@ -97,7 +97,7 @@ impl SuggesterCache {
     #[cfg(test)]
     pub(crate) fn prepared_with_small_index(dictionary: &Dictionary) -> Self {
         let mut entries = SuggestibleEntryCache::new(dictionary);
-        entries.index(dictionary, 1);
+        entries.index(dictionary, 1, false);
         let cache = Self::prepared(dictionary, false);
         cache.replace_entries(entries);
         cache
@@ -121,10 +121,10 @@ impl SuggesterCache {
             });
             let entries = background(scope, use_threads, || {
                 let mut entries = SuggestibleEntryCache::new(dictionary);
-                entries.index(dictionary, MIN_INDEXED_WORDS);
+                entries.index(dictionary, MIN_INDEXED_WORDS, use_threads);
                 entries
             });
-            let compound_starts = CompoundStarts::new(dictionary);
+            let compound_starts = CompoundStarts::new(dictionary, use_threads);
             self.compound_starts.get_or_init(|| compound_starts);
             self.endings.get_or_init(endings);
             self.replace_entries(entries());
@@ -427,7 +427,7 @@ mod tests {
                 .expect("there was a search")
         };
         let first = dictionary.suggest_within("wrod17x", None);
-        assert!(!first.words.is_empty());
+        assert_eq!(first.words[0], "word117");
         let scanned = Arc::downgrade(&entries());
         for _ in 1..FEW_SEARCHES {
             assert_eq!(dictionary.suggest_within("wrod17x", None), first);

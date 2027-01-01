@@ -125,7 +125,8 @@ ferrolex analyze --dictionary language.txt --dictionary technical.txt src/
 ```
 
 `analyze` accepts either one file or a directory. Directories are traversed
-recursively in deterministic path order. Use repeated `--include <GLOB>` and
+recursively in deterministic path order. Several files are analyzed at the same
+time, but reported in that order. Use repeated `--include <GLOB>` and
 `--exclude <GLOB>` options to select relative paths; `*` stays within one
 directory, while `**` may cross directory boundaries. Patterns also support
 character classes such as `[a-z]`, alternatives such as `*.{js,ts}`, and
