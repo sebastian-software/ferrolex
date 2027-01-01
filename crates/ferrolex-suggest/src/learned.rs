@@ -226,15 +226,21 @@ fn changed(typo: &str, word: &str, typed: &str, expected: &str) -> bool {
     })
 }
 
+const DOUBLED_KEY_STRESS_BONUS: f64 = 14.;
+
 fn portuguese_context(typo: &str, word: &str, left: &str) -> f64 {
     // Restore a vocalized final l, a reduced diphthong, or a consonant
     // lost in a digraph or cluster. Require the rest of the word to match.
+    if changed(typo, word, "t", "nt") {
+        return 5.;
+    }
+    if changed(typo, word, "er", "eir") {
+        return 7.;
+    }
     if typo
         .strip_suffix('u')
         .is_some_and(|stem| word.strip_suffix('l') == Some(stem))
-        || changed(typo, word, "er", "eir")
         || changed(typo, word, "h", "nh")
-        || changed(typo, word, "t", "nt")
         || changed(typo, word, "f", "sf")
     {
         return 10.;
@@ -263,10 +269,34 @@ fn portuguese_context(typo: &str, word: &str, left: &str) -> f64 {
                         .eq(typo[..i].chars().chain(typo[i + 1..].chars()))
             })
         {
-            return 14.;
+            return DOUBLED_KEY_STRESS_BONUS;
         }
     }
     0.
+}
+
+// Use the leader before spelling bonuses. Ties keep the original order.
+fn apply_portuguese_context(
+    typo: &str,
+    left: &str,
+    head: &[String],
+    scores: &mut [f64],
+    pairs: &[u32],
+) {
+    let mut leader = 0;
+    for i in 1..head.len() {
+        if scores[i] > scores[leader] {
+            leader = i;
+        }
+    }
+    let supported = pairs[leader] >= 10;
+    for (i, word) in head.iter().enumerate() {
+        let bonus = portuguese_context(typo, word, left);
+        // Keep the separate stress restoration rule for doubled keys.
+        if !supported || pairs[i] > 0 || bonus >= DOUBLED_KEY_STRESS_BONUS {
+            scores[i] += bonus;
+        }
+    }
 }
 
 // Orthographic and agreement clues for shortlists from Romance dictionaries.
@@ -333,11 +363,9 @@ fn romance_bonus(
             }
         }
         "pt" => {
-            if let Some(previous) = left {
-                bonus += portuguese_context(typo, word, previous);
-                if !word.is_ascii() && word.chars().map(plain_vowel).eq(typo.chars()) {
-                    bonus += 10.;
-                }
+            if left.is_some() && !word.is_ascii() && word.chars().map(plain_vowel).eq(typo.chars())
+            {
+                bonus += 10.;
             }
             if left.is_some()
                 && (typo
@@ -617,6 +645,10 @@ impl LearnedRanker {
         if self.context.is_some() { V2_LIMIT } else { 10 }
     }
 
+    fn penalize_split(&self, typo: &str, word: &str, head: &[String]) -> bool {
+        self.context.is_some() && self.locale == "en_US" && unsupported_split(typo, word, head)
+    }
+
     fn apply_agreement(
         &self,
         input: &[char],
@@ -688,6 +720,7 @@ impl LearnedRanker {
         let next = next.map(normalize);
         let discount = german && supported_swap(&input, &head[0], &frequency);
         let plural = german && typo.starts_with(char::is_uppercase) && input.ends_with(&['e']);
+        let mut left_pairs = [0; V2_LIMIT];
         let mut scores = [0.; V2_LIMIT];
         let (mut candidate, mut distances) = (Vec::new(), Vec::new());
         let mut lower = String::new();
@@ -738,15 +771,12 @@ impl LearnedRanker {
             if count == 1 && plural && preserves_ending(&input, word, head, &frequency) {
                 scores[i] += 2.;
             }
-            if count == 1
-                && self.context.is_some()
-                && self.locale == "en_US"
-                && unsupported_split(typo, word, head)
-            {
+            if count == 1 && self.penalize_split(typo, word, head) {
                 scores[i] -= 1.;
             }
             if let Some(left) = &previous {
-                scores[i] += self.pair_score(pair_count(left, first.0), first.1);
+                left_pairs[i] = pair_count(left, first.0);
+                scores[i] += self.pair_score(left_pairs[i], first.1);
             }
             if let Some(right) = &next {
                 scores[i] += self.pair_score(pair_count(last.0, right), last.1);
@@ -765,6 +795,12 @@ impl LearnedRanker {
             );
         }
         self.apply_agreement(&input, &frequency, typo, left, head, &mut scores);
+        if self.locale == "pt"
+            && self.context.is_some()
+            && let Some(left) = left
+        {
+            apply_portuguese_context(typo, left, head, &mut scores, &left_pairs);
+        }
         sort_shortlist(head, &mut scores[..n]);
     }
 }
@@ -1269,7 +1305,17 @@ mod tests {
 
 #[cfg(test)]
 mod romance_tests {
-    use super::{portuguese_context, romance_bonus};
+    use super::{apply_portuguese_context, portuguese_context, romance_bonus};
+
+    #[test]
+    fn frequent_left_pair_blocks_only_unseen_alternatives() {
+        let head = ["quartos".to_owned(), "quantos".to_owned()];
+        for (pairs, expected) in [([9, 0], 5.), ([10, 0], 0.), ([10, 1], 5.)] {
+            let mut scores = [1., 0.];
+            apply_portuguese_context("quatos", "os", &head, &mut scores, &pairs);
+            assert!((scores[1] - expected).abs() < f64::EPSILON);
+        }
+    }
 
     #[test]
     fn portuguese_changes_require_a_matching_stem_and_context() {

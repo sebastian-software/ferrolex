@@ -1521,8 +1521,12 @@ FERROLEX_WORDS=/path/to/ferrolex-words cargo test --release -p ferrolex-hunspell
 A separate local check used Portuguese Tatoeba sentences with one
 synthetic deletion, substitution or adjacent swap per example. We excluded
 previously tested typo and target strings within each locale. First hits
-rose from 1,433 to 1,435 of 2,000 for Brazil and from 1,520 to 1,522 for
-Portugal. Eight gains offset four losses (ajustar, sincero, quartos and
-banheiro). This small difference gives little evidence of a general gain.
+rose from 1,433 to 1,436 of 2,000 for Brazil and from 1,520 to 1,525 for
+Portugal. The first run lost four first hits. We reduced the bonuses for
+*t → nt* and *er → eir* and protected the leading candidate when its pair
+with the preceding word occurs at least ten times and the alternative pair
+is absent. The doubled-key stress rule remains independent. This recovered
+*ajustar*, *sincero*, *quartos* and *banheiro* without losing other first
+hits. These cases now inform tuning and serve as regression tests.
 The sentences come from the same source as the frequency tables and have
 no regional filter. Only the dictionary and eligible words differ by locale.
