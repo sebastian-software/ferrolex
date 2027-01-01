@@ -28,8 +28,8 @@ fn everyday_suggestions() {
         ("en_GB", 98, 100),
         ("es_ES", 90, 97),
         ("fr_FR", 90, 97),
-        ("pt_PT", 91, 100),
-        ("pt_BR", 84, 99),
+        ("pt_PT", 92, 100),
+        ("pt_BR", 99, 100),
     ] {
         let path = root.join("dist").join(locale).join(format!("{locale}.aff"));
         let aff = fs::read(&path).unwrap();
@@ -64,6 +64,21 @@ fn everyday_suggestions() {
             first >= min_first && found >= min_found,
             "{locale}: {first} first, {found} found"
         );
+        for (region, left, typo, right, expected) in [
+            ("pt_BR", "pode", "ajutar", "as", "ajustar"),
+            ("pt_PT", "e", "sinero", "e", "sincero"),
+            ("pt_PT", "os", "quatos", "são", "quartos"),
+            ("pt_PT", "no", "baiheiro", "quando", "banheiro"),
+        ] {
+            if locale == region {
+                let result = dictionary.suggest_with_context(typo, Some(left), Some(right), None);
+                assert_eq!(
+                    result.words.first().map(String::as_str),
+                    Some(expected),
+                    "{locale} {typo}"
+                );
+            }
+        }
         if locale == "en_GB" {
             for row in fs::read_to_string(tests.join("suppressed.tsv"))
                 .unwrap()
