@@ -18,9 +18,12 @@
 
 #![forbid(unsafe_code)]
 
+mod recent_words;
+
 use std::ops::Range;
 
-use ferrolex_core::{Dictionary, contains_normalized};
+use ferrolex_core::Dictionary;
+use recent_words::RecentWords;
 use unicode_normalization::char::is_combining_mark;
 
 /// The most parts of a hyphenated word that is looked up as a whole.
@@ -55,6 +58,7 @@ impl<'text> Misspelling<'text> {
 pub struct Misspellings<'dictionary, 'text> {
     dictionary: &'dictionary dyn Dictionary,
     tokens: WordTokens<'text>,
+    recent_words: RecentWords<'text>,
     /// Where the last hyphenated word ends whose parts are checked on their own.
     in_parts_until: usize,
 }
@@ -68,14 +72,16 @@ impl<'text> Iterator for Misspellings<'_, 'text> {
             if range.start >= self.in_parts_until {
                 let (whole, parts) = hyphenated_word(text, &range, self.in_parts_until);
                 if (2..=MAX_HYPHENATED_PARTS).contains(&parts)
-                    && contains_normalized(self.dictionary, &text[whole.clone()])
+                    && self
+                        .recent_words
+                        .is_accepted(self.dictionary, &text[whole.clone()])
                 {
                     self.tokens.next_byte = whole.end;
                     continue;
                 }
                 self.in_parts_until = whole.end;
             }
-            if !contains_normalized(self.dictionary, word) {
+            if !self.recent_words.is_accepted(self.dictionary, word) {
                 return Some(Misspelling { word, range });
             }
         }
@@ -95,6 +101,9 @@ impl<'text> Iterator for Misspellings<'_, 'text> {
 /// A word with hyphens, such as `arc-en-ciel` or `COVID-19`, is accepted if
 /// `dictionary` contains it as a whole. Otherwise, or if it has more than eight
 /// parts, each part is a token of its own.
+///
+/// In a text of 1 KiB or more, the iterator remembers the answers for recent words, as long
+/// as the [`Dictionary::revision`] stays the same.
 #[must_use]
 pub fn check_text<'dictionary, 'text>(
     dictionary: &'dictionary dyn Dictionary,
@@ -103,6 +112,7 @@ pub fn check_text<'dictionary, 'text>(
     Misspellings {
         dictionary,
         tokens: WordTokens::new(text),
+        recent_words: RecentWords::for_text(text),
         in_parts_until: 0,
     }
 }

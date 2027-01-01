@@ -52,6 +52,14 @@ impl Dictionary for Checker {
         self.contains(word)
     }
 
+    fn revision(&self) -> Option<u64> {
+        // No revision ever gets smaller, so the sum tells whether one of them grew.
+        let mut dictionaries = self.dictionaries.iter();
+        dictionaries.try_fold(0, |sum: u64, dictionary| {
+            Some(sum.wrapping_add(dictionary.revision()?))
+        })
+    }
+
     fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {
         self.candidate_sources().next().map(|_| self as _)
     }
@@ -166,7 +174,8 @@ mod tests {
     use std::time::Duration;
 
     use crate::{
-        CandidateSource, Checker, Completeness, Dictionary, SuggestionSource, Suggestions, WordList,
+        CandidateSource, Checker, Completeness, Dictionary, Normalization, SuggestionSource,
+        Suggestions, UserDictionary, WordList,
     };
 
     fn assert_send_sync<T: Send + Sync>() {}
@@ -185,6 +194,41 @@ mod tests {
         assert!(checker.contains("authentication"));
         assert!(checker.contains("OAuth"));
         assert!(!checker.contains("authentcation"));
+    }
+
+    #[test]
+    fn has_a_new_revision_when_a_constituent_changes() {
+        let words = WordList::new(["word"]).expect("all test entries are non-empty");
+        let user_words = [(); 2].map(|()| Arc::new(UserDictionary::new(Normalization::Exact)));
+        let mut builder = Checker::builder().dictionary(words);
+        for dictionary in &user_words {
+            builder = builder.dictionary(Arc::clone(dictionary));
+        }
+        let checker = builder.build();
+
+        let mut last = checker.revision();
+        for dictionary in &user_words {
+            assert_eq!(checker.revision(), last);
+            dictionary.insert("typo").expect("the word is valid");
+            assert!(checker.revision() > last);
+            last = checker.revision();
+        }
+        assert!(user_words[0].remove("typo"));
+        assert!(checker.revision() > last);
+    }
+
+    #[test]
+    fn has_no_revision_if_a_constituent_has_none() {
+        #[derive(Debug)]
+        struct Untracked;
+        impl Dictionary for Untracked {
+            fn contains(&self, _word: &str) -> bool {
+                false
+            }
+        }
+        let builder = Checker::builder().dictionary(UserDictionary::new(Normalization::Exact));
+        let checker = builder.dictionary(Untracked).build();
+        assert_eq!(checker.revision(), None);
     }
 
     #[test]

@@ -647,6 +647,7 @@ name = "ferrolex-text"
 version = "0.8.0"
 dependencies = [
  "ferrolex-core",
+ "rustc-hash",
  "unicode-normalization",
 ]
 

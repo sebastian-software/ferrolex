@@ -287,6 +287,10 @@ impl Dictionary for CompiledDictionary {
         self.contains(word)
     }
 
+    fn revision(&self) -> Option<u64> {
+        Some(0)
+    }
+
     fn as_candidate_source(&self) -> Option<&dyn CandidateSource> {
         Some(self)
     }
