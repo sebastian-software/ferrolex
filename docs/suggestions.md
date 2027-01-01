@@ -202,7 +202,7 @@ dictionaries of the catalog. The limit does not interrupt it, but the time count
 is left for the first search.
 
 After 32 searches, the next one prepares more data, which [speeds up all later
-searches](performance.md#suggestions-without-ranking-data). This takes up to 0.4 seconds,
+searches](performance.md#suggestions-without-ranking-data). This takes up to 0.3 seconds,
 which do not count towards the limit. Dictionaries with ranking data do it while loading.
 
 The limit also depends on the speed of the machine. Turn it off if results must be the

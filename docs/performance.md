@@ -144,7 +144,7 @@ FERROLEX_LUCENE_ORDER=1 reference/measure.sh target/compatibility/results/catalo
   text. A dictionary can be used by several threads at the same time.
 - **The first suggestion** takes up to 0.2 seconds longer, because it builds an index of
   the dictionary. For most languages, it is less than 0.05 seconds. After 32 suggestions,
-  the next one takes up to 0.4 seconds longer to
+  the next one takes up to 0.3 seconds longer to
   [speed up all later ones](#suggestions-without-ranking-data).
 - **Single suggestions** can take much longer than the average, most of all for long
   words in languages with compounds, such as Dutch and German. By default, the search
@@ -216,23 +216,23 @@ now get the same index after 32 searches. Building it takes about as long as it 
 20 to 40 more searches, so a program that only needs a few suggestions does not pay for it.
 The suggestions stay the same.
 
-We compared release builds of `eb5d49b` and the change on an Apple M1 Ultra. Each process
-searched suggestions for 100 synthetic errors without a time limit. The median covers the
-searches after the index was built. The one-time cost is that of search 33. Times are the
-fastest of seven processes, because the machine was busy with other work. Peak RSS is
-their median.
+We compared release builds of `eb5d49b` and the change, which also builds the index on
+several threads, on an Apple M1 Ultra. Each process searched suggestions for 100 synthetic
+errors without a time limit. The median covers the searches after the index was built. The
+one-time cost is that of search 33. Times are the fastest of seven processes, because the
+machine was busy with other work. Peak RSS is their median.
 
 | Dictionary | Median search (ms) | One-time cost (ms) | Peak RSS (MiB) |
 | --- | ---: | ---: | ---: |
-| `en_US` | 0.88 → 0.07 | 23 | 12 → 23 |
-| `de_DE` | 2.84 → 0.19 | 122 | 58 → 104 |
-| `cs_CZ` | 3.87 → 0.42 | 145 | 54 → 128 |
-| `fr_FR` | 1.56 → 0.34 | 46 | 23 → 43 |
-| `pl_PL` | 3.18 → 0.33 | 230 | 81 → 193 |
-| `hu_HU` | 2.65 → 1.44 | 51 | 42 → 61 |
-| `ar` | 1.77 → 0.94 | 64 | 58 → 90 |
-| `nn_NO` | 7.90 → 0.95 | 325 | 87 → 269 |
-| `nb_NO` | 9.79 → 3.68 | 415 | 127 → 333 |
+| `en_US` | 0.88 → 0.07 | 12 | 11 → 24 |
+| `de_DE` | 2.78 → 0.21 | 67 | 56 → 118 |
+| `cs_CZ` | 4.06 → 0.43 | 89 | 54 → 135 |
+| `fr_FR` | 1.62 → 0.37 | 30 | 23 → 47 |
+| `pl_PL` | 3.43 → 0.35 | 140 | 78 → 208 |
+| `hu_HU` | 2.79 → 1.42 | 30 | 42 → 65 |
+| `ar` | 1.94 → 1.02 | 59 | 58 → 95 |
+| `nn_NO` | 8.07 → 0.97 | 186 | 90 → 273 |
+| `nb_NO` | 9.67 → 3.77 | 228 | 128 → 328 |
 
 All 19 dictionaries that we compared returned the same suggestions as before for 150
 errors each.
