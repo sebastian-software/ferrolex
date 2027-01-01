@@ -299,6 +299,84 @@ fn apply_portuguese_context(
     }
 }
 
+// A missing acute accent can coincide with a b/v substitution.
+fn spanish_bv(typo: &str, word: &str) -> bool {
+    typo.contains('v')
+        && word
+            .chars()
+            .map(plain_vowel)
+            .eq(typo.chars().map(|c| if c == 'v' { 'b' } else { c }))
+}
+
+// A frequent left pair can disambiguate stress after a b/v error.
+fn apply_spanish_accents(typo: &str, head: &[String], scores: &mut [f64], pairs: &[u32]) {
+    for (i, word) in head.iter().enumerate() {
+        if pairs[i] >= 10 && !word.is_ascii() && spanish_bv(typo, word) {
+            scores[i] += 14.;
+        }
+    }
+}
+
+fn ending_changed(typo: &str, word: &str, from: &str, to: &str) -> bool {
+    typo.strip_suffix(from)
+        .is_some_and(|stem| word.strip_suffix(to) == Some(stem))
+}
+
+fn spanish_bonus(typo: &str, word: &str, left: &str) -> f64 {
+    if ending_changed(typo, word, "dució", "dujo")
+        || ending_changed(typo, word, "ducieron", "dujeron")
+    {
+        return 22.;
+    }
+    if changed(typo, word, "ge", "je")
+        || changed(typo, word, "gi", "gui")
+        || changed(typo, word, "ls", "lz")
+    {
+        return 13.;
+    }
+    if matches!(left, "las" | "los" | "unas" | "unos")
+        && (ending_changed(typo, word, "nas", "anas") || ending_changed(typo, word, "nes", "ones"))
+    {
+        return 12.;
+    }
+    if matches!(left, "he" | "has" | "ha" | "hemos" | "habéis" | "han")
+        && ending_changed(typo, word, "ao", "ado")
+    {
+        return 10.;
+    }
+    0.
+}
+
+fn french_bonus(
+    typo: &str,
+    word: &str,
+    left: Option<&str>,
+    frequency: &impl Fn(&str) -> u64,
+    leader_count: u64,
+) -> f64 {
+    if ending_changed(typo, word, "als", "aux")
+        || ending_changed(typo, word, "quet", "cket")
+        || ending_changed(typo, word, "quets", "ckets")
+        || (matches!(left, Some("les" | "des" | "ces")) && ending_changed(typo, word, "aux", "ots"))
+    {
+        return 22.;
+    }
+    // Before a final e, a missing consonant can compete with the accent change.
+    if (changed(typo, word, "u", "ou") && frequency(word) >= leader_count.max(10))
+        || (changed(typo, word, "é", "è") && frequency(word) >= 10)
+        || (!typo.ends_with("èe") && changed(typo, word, "è", "é") && frequency(word) > 1)
+    {
+        return 12.;
+    }
+    if left == Some("le") && typo.ends_with("ait") && typo.strip_suffix('t') == Some(word) {
+        return 10.;
+    }
+    if typo.ends_with("is") && typo.strip_suffix('s') == Some(word) {
+        return 7.;
+    }
+    0.
+}
+
 // Orthographic and agreement clues for shortlists from Romance dictionaries.
 // The signals only change ordering. Hunspell decides which forms are valid.
 fn romance_bonus(
@@ -342,6 +420,9 @@ fn romance_bonus(
     }
     match language {
         "es" => {
+            if let Some(l) = left {
+                bonus += spanish_bonus(typo, word, l);
+            }
             if let Some(stem) = typo.strip_suffix("sion")
                 && word.strip_suffix("ción") == Some(stem)
             {
@@ -636,9 +717,14 @@ impl LearnedRanker {
         score
     }
 
-    /// Keep Portuguese accent restorations within the bounded candidate list.
+    /// Keep Portuguese and Spanish accent restorations within the bounded candidate list.
     pub fn restores_diacritics(&self, typo: &str, word: &str) -> bool {
-        self.locale == "pt" && !word.is_ascii() && word.chars().map(plain_vowel).eq(typo.chars())
+        !word.is_ascii()
+            && match self.locale.as_str() {
+                "pt" => word.chars().map(plain_vowel).eq(typo.chars()),
+                "es" => spanish_bv(typo, word),
+                _ => false,
+            }
     }
 
     pub(crate) fn shortlist_len(&self) -> usize {
@@ -647,6 +733,33 @@ impl LearnedRanker {
 
     fn penalize_split(&self, typo: &str, word: &str, head: &[String]) -> bool {
         self.context.is_some() && self.locale == "en_US" && unsupported_split(typo, word, head)
+    }
+
+    fn apply_left_pairs(
+        &self,
+        typo: &str,
+        left: Option<&str>,
+        head: &[String],
+        scores: &mut [f64],
+        pairs: &[u32],
+    ) {
+        if self.context.is_some()
+            && let Some(previous) = left
+        {
+            match self.locale.as_str() {
+                "pt" => apply_portuguese_context(typo, previous, head, scores, pairs),
+                "fr" => {
+                    for (i, word) in head.iter().enumerate() {
+                        if pairs[i] >= 10 && !typo.ends_with("èe") && changed(typo, word, "è", "ai")
+                        {
+                            scores[i] += 12.;
+                        }
+                    }
+                }
+                "es" => apply_spanish_accents(typo, head, scores, pairs),
+                _ => {}
+            }
+        }
     }
 
     fn apply_agreement(
@@ -659,14 +772,41 @@ impl LearnedRanker {
         scores: &mut [f64],
     ) {
         if self.context.is_some() && matches!(self.locale.as_str(), "es" | "fr" | "pt") {
+            // Compare against the scored leader, which may differ from
+            // the first candidate in dictionary order.
+            let leader_count = if self.locale == "pt" {
+                0
+            } else {
+                let mut best = 0;
+                for i in 1..head.len() {
+                    if scores[i] > scores[best] {
+                        best = i;
+                    }
+                }
+                frequency(&head[best])
+            };
             for (score, word) in scores.iter_mut().zip(head) {
                 // Short swaps often produce unrelated, equally common words.
-                if self.locale == "pt"
-                    && previous.is_some()
+                if previous.is_some()
+                    && !(self.locale == "fr"
+                        && previous == Some("tu")
+                        && typo.ends_with("es")
+                        && !word.ends_with("es"))
                     && input.len() >= 6
+                    && (self.locale == "pt" || frequency(word) >= leader_count.max(10))
                     && supported_swap(input, word, frequency)
                 {
                     *score += 6.;
+                }
+                if self.locale == "es"
+                    && previous.is_some()
+                    && spanish_bv(typo, word)
+                    && frequency(word) > 1
+                {
+                    *score += 13.;
+                }
+                if self.locale == "fr" {
+                    *score += french_bonus(typo, word, previous, frequency, leader_count);
                 }
                 *score += romance_bonus(&self.locale, typo, word, previous, head);
             }
@@ -795,12 +935,7 @@ impl LearnedRanker {
             );
         }
         self.apply_agreement(&input, &frequency, typo, left, head, &mut scores);
-        if self.locale == "pt"
-            && self.context.is_some()
-            && let Some(left) = left
-        {
-            apply_portuguese_context(typo, left, head, &mut scores, &left_pairs);
-        }
+        self.apply_left_pairs(typo, left, head, &mut scores, &left_pairs);
         sort_shortlist(head, &mut scores[..n]);
     }
 }
@@ -1306,6 +1441,18 @@ mod tests {
 #[cfg(test)]
 mod romance_tests {
     use super::{apply_portuguese_context, portuguese_context, romance_bonus};
+
+    #[test]
+    fn spanish_and_french_spelling_clues_require_matching_stems() {
+        assert!(super::spanish_bonus("tradució", "tradujo", "ella") > 0.);
+        assert!(
+            super::spanish_bonus("cantao", "cantado", "hemos")
+                > super::spanish_bonus("cantao", "cantado", "los")
+        );
+        assert!(super::french_bonus("journals", "journaux", Some("les"), &|_| 1, 1) > 0.);
+        assert!(super::french_bonus("crule", "croule", None, &|_| 6, 1).abs() < f64::EPSILON);
+        assert!(super::french_bonus("crule", "croule", None, &|_| 20, 1) > 0.);
+    }
 
     #[test]
     fn frequent_left_pair_blocks_only_unseen_alternatives() {

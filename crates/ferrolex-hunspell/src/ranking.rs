@@ -6,6 +6,7 @@ mod expansion;
 mod multi;
 mod pairs;
 mod phrases;
+mod romance;
 mod search;
 
 use crate as engine;
@@ -539,6 +540,15 @@ impl Ranking {
         let expired = || limit.is_some_and(|budget| started.elapsed() >= budget);
         let data = self.borrow_owner();
         let indexes = self.borrow_dependent();
+        if indexes.pairs.is_some() {
+            romance::add(
+                dictionary,
+                &data.locale,
+                typo,
+                words,
+                limit.map(|d| d.saturating_sub(started.elapsed())),
+            );
+        }
         let original = words.len();
         if expired() {
             return false;
