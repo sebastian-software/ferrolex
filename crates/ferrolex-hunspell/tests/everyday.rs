@@ -26,8 +26,8 @@ fn everyday_suggestions() {
     let root = PathBuf::from(env::var_os("FERROLEX_WORDS").expect("FERROLEX_WORDS"));
     for (locale, min_first, min_found) in [
         ("en_GB", 98, 100),
-        ("es_ES", 90, 97),
-        ("fr_FR", 90, 97),
+        ("es_ES", 99, 100),
+        ("fr_FR", 99, 100),
         ("pt_PT", 92, 100),
         ("pt_BR", 99, 100),
     ] {
@@ -65,6 +65,10 @@ fn everyday_suggestions() {
             "{locale}: {first} first, {found} found"
         );
         for (region, left, typo, right, expected) in [
+            ("es_ES", "ha", "silvado", "la", "salvado"),
+            ("fr_FR", "pour", "cédre", "son", "céder"),
+            ("fr_FR", "la", "crèe", "glacée", "crème"),
+            ("fr_FR", "tu", "preses", "sur", "presses"),
             ("pt_BR", "pode", "ajutar", "as", "ajustar"),
             ("pt_PT", "e", "sinero", "e", "sincero"),
             ("pt_PT", "os", "quatos", "são", "quartos"),

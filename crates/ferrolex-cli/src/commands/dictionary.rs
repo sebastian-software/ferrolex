@@ -136,10 +136,11 @@ fn install_archive(
     .map_err(CliError::Cache)?;
     if let Some(data) = files.ranking {
         installed
-            .store_ranking_with_pairs(
+            .store_ranking_bundle(
                 &data.frequencies,
                 &data.weights,
                 data.pairs.as_deref(),
+                data.rules.as_deref(),
                 &data.notice,
                 replace,
             )

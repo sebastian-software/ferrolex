@@ -18,6 +18,7 @@ pub(crate) struct DictionaryFiles {
 pub(crate) struct RankingFiles {
     pub(crate) weights: Vec<u8>,
     pub(crate) frequencies: Vec<u8>,
+    pub(crate) rules: Option<Vec<u8>>,
     pub(crate) pairs: Option<Vec<u8>>,
     pub(crate) notice: Vec<u8>,
 }
@@ -38,6 +39,11 @@ pub(crate) fn unpack(archive: &[u8], dictionary: CatalogDictionary) -> io::Resul
             weights,
             frequencies: read(&format!("{code}.freq.tsv"))?,
             notice: read("RANKING.md")?,
+            rules: match read_file(archive, &format!("{code}.rules.tsv"), 16384) {
+                Ok(data) => Some(data),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            },
             pairs: match read(&format!("{code}.pairs.tsv")) {
                 Ok(data) => Some(data),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -142,9 +148,11 @@ mod tests {
         assert_eq!(data.pairs, None);
         let mut both = files.to_vec();
         both.push(("de.errors-v2.tsv", b"context"));
+        both.push(("de.rules.tsv", b"rules"));
         both.push(("de.pairs.tsv", b"neighbors"));
         let selected = unpack(&archive(&both), german()).unwrap().ranking.unwrap();
         assert_eq!(selected.weights, b"context");
+        assert_eq!(selected.rules.unwrap(), b"rules");
         assert_eq!(selected.pairs.unwrap(), b"neighbors");
     }
 

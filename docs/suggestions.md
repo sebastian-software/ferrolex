@@ -43,8 +43,32 @@ Newer bundles also support en_GB, pt_PT and pt_BR. The filenames use the
 language code inside each locale directory. British English expands candidates
 like US English and protects the leading plain suggestion. Spanish and both
 Portuguese variants can add checked roots and inflections when a pair table
-is supplied. French reranks the existing candidates. Accent and inflection
+is supplied. French and Spanish also check a small set of alternative
+endings with Hunspell before ranking. Accent and inflection
 features use the locale, so keep each set of weights with its dictionary.
+
+### Dictionary rules
+
+Contextual dictionaries can supply a `<language>.rules.tsv` file beside
+their v2 weights and pair counts. The CLI installs it with the ranking
+tables. A matching locale header allows a new two-letter language and
+region to opt in without extending the legacy locale list. Use a clean
+directory when changing releases. Without the rules, older packages
+still use their basic ranking but may order suggestions differently,
+especially for Spanish, French and Portuguese.
+
+Prefer Hunspell REP and MAP for normal replacements. The rule reader
+accepts bounded suffix generation and two additive scoring passes.
+Hunspell checks all generated forms including NOSUGGEST. Only candidate
+lists are cached, so a new neighbor can change the order on a cache hit.
+A malformed rule file disables bundle ranking. Rules are limited to
+16 KiB, 64 active lines, eight generated endings and eight tests per score.
+See the [rule reference](https://github.com/sebastian-software/ferrolex-words/blob/b9fdac5cf01cc35173cef7c09976b21baae7bb82/models/README.md)
+for the grammar and data. The older German and English search algorithms
+remain available to existing packages. New packages choose search,
+word-pair calibration and noun or split handling through their tables.
+
+### Context tables
 
 With matching pair files for en, de, es, fr or pt in these locales, the bundle
 uses [calibrated context scores](#calibrating-tatoeba-counts) for queries
@@ -1534,3 +1558,34 @@ is absent. The doubled-key stress rule remains independent. This recovered
 hits. These cases now inform tuning and serve as regression tests.
 The sentences come from the same source as the frequency tables and have
 no regional filter. Only the dictionary and eligible words differ by locale.
+
+## Spanish and French spelling in context
+
+Spanish and French bundles with valid context tables check alternative
+endings such as *-dució → -dujo* and *-als → -aux* using Hunspell's
+suggestion rules. The ranker uses neighboring words, frequencies and
+spelling patterns to distinguish candidates. For example, *las sábanas*
+supports restoring both the accent and the b in *savanas*. French
+corrections after *tu* preserve an existing *-es* ending when deciding
+whether to boost a letter swap.
+
+The everyday test above uses the same five dictionaries. Compared with
+c6e6198, Spanish and French each moved from 90 to 99 first hits out of
+100. The Spanish REP overlay now places *croquetas* second for *cocretas*. French lists
+*gones* second after *gens* for *goens*. The test also checks regressions
+found during tuning, including *la crèe glacée* and *tu preses sur*.
+
+Local first-hit counts on additional examples follow. The contextual
+samples used one deletion, adjacent swap or substitution in an accepted
+word from a Tatoeba sentence. The isolated examples combine the dictionary
+catalog with synthetic errors from frequency tables and dictionary entries.
+
+| Sample | Spanish | French |
+| --- | ---: | ---: |
+| Context used during development, 6,000 per locale | 5,256 → 5,257 | 5,257 → 5,262 |
+| Isolated words, 1,923 Spanish and 1,931 French | 1,730 → 1,730 | 1,738 → 1,739 |
+| Fresh context, 1,000 per locale | 875 → 875 | 859 → 860 |
+
+The final sample excluded earlier targets and typos within each language.
+It shares the source corpus with the frequency tables. One additional
+first hit across 2,000 examples gives little evidence of a general gain.

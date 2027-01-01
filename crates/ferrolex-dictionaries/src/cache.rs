@@ -182,6 +182,23 @@ impl InstalledDictionary {
         notice: &[u8],
         replace: bool,
     ) -> Result<(), CacheError> {
+        self.store_ranking_bundle(frequencies, weights, pairs, None, notice, replace)
+    }
+
+    /// Stores ranking data, including optional contextual spelling rules.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error on a write failure or a conflict without replacement.
+    pub fn store_ranking_bundle(
+        &self,
+        frequencies: &[u8],
+        weights: &[u8],
+        pairs: Option<&[u8]>,
+        rules: Option<&[u8]>,
+        notice: &[u8],
+        replace: bool,
+    ) -> Result<(), CacheError> {
         let Some(code) = self
             .aff_path
             .file_stem()
@@ -201,7 +218,8 @@ impl InstalledDictionary {
             (format!("{code}.{model}.tsv"), weights),
         ];
         let context = pairs.map(|data| (format!("{code}.pairs.tsv"), data));
-        for (name, data) in files.into_iter().chain(context) {
+        let rules = rules.map(|data| (format!("{code}.rules.tsv"), data));
+        for (name, data) in files.into_iter().chain(context).chain(rules) {
             let path = self.aff_path.with_file_name(name);
             let digest = hex_sha256(data);
             match is_cached(&path, &digest) {

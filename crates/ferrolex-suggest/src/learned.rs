@@ -1,3 +1,4 @@
+mod rules;
 use crate::error_model::Costs;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
@@ -36,6 +37,7 @@ impl Edit {
 #[derive(Debug)]
 pub struct LearnedRanker {
     locale: String,
+    rules: Option<rules::Rules>,
     tatoeba_context: bool,
     weights: [f64; 10],
     context: Option<[f64; 3]>,
@@ -226,171 +228,6 @@ fn changed(typo: &str, word: &str, typed: &str, expected: &str) -> bool {
     })
 }
 
-const DOUBLED_KEY_STRESS_BONUS: f64 = 14.;
-
-fn portuguese_context(typo: &str, word: &str, left: &str) -> f64 {
-    // Restore a vocalized final l, a reduced diphthong, or a consonant
-    // lost in a digraph or cluster. Require the rest of the word to match.
-    if changed(typo, word, "t", "nt") {
-        return 5.;
-    }
-    if changed(typo, word, "er", "eir") {
-        return 7.;
-    }
-    if typo
-        .strip_suffix('u')
-        .is_some_and(|stem| word.strip_suffix('l') == Some(stem))
-        || changed(typo, word, "h", "nh")
-        || changed(typo, word, "f", "sf")
-    {
-        return 10.;
-    }
-    // A determiner favors nouns over competing verb forms. Allow
-    // j for soft g and a repeated key alongside a missing stress mark.
-    if matches!(
-        left,
-        "o" | "a" | "um" | "uma" | "do" | "da" | "no" | "na" | "pelo" | "pela"
-    ) {
-        if (matches!(left, "o" | "um" | "do" | "no" | "pelo")
-            && word.strip_suffix('r') == Some(typo))
-            || changed(typo, word, "aji", "ági")
-            || changed(typo, word, "aje", "áge")
-        {
-            return 10.;
-        }
-        if word.ends_with(['ê', 'ô'])
-            && typo.is_ascii()
-            && typo.len() == word.chars().count() + 1
-            && typo.as_bytes().windows(2).enumerate().any(|(i, pair)| {
-                pair[0] == pair[1]
-                    && word
-                        .chars()
-                        .map(plain_vowel)
-                        .eq(typo[..i].chars().chain(typo[i + 1..].chars()))
-            })
-        {
-            return DOUBLED_KEY_STRESS_BONUS;
-        }
-    }
-    0.
-}
-
-// Use the leader before spelling bonuses. Ties keep the original order.
-fn apply_portuguese_context(
-    typo: &str,
-    left: &str,
-    head: &[String],
-    scores: &mut [f64],
-    pairs: &[u32],
-) {
-    let mut leader = 0;
-    for i in 1..head.len() {
-        if scores[i] > scores[leader] {
-            leader = i;
-        }
-    }
-    let supported = pairs[leader] >= 10;
-    for (i, word) in head.iter().enumerate() {
-        let bonus = portuguese_context(typo, word, left);
-        // Keep the separate stress restoration rule for doubled keys.
-        if !supported || pairs[i] > 0 || bonus >= DOUBLED_KEY_STRESS_BONUS {
-            scores[i] += bonus;
-        }
-    }
-}
-
-// Orthographic and agreement clues for shortlists from Romance dictionaries.
-// The signals only change ordering. Hunspell decides which forms are valid.
-fn romance_bonus(
-    language: &str,
-    typo: &str,
-    word: &str,
-    left: Option<&str>,
-    head: &[String],
-) -> f64 {
-    let plural = match (language, left) {
-        ("es", Some("las" | "los" | "unas" | "unos"))
-        | ("fr", Some("les" | "des" | "ces" | "mes" | "ses"))
-        | ("pt", Some("os" | "as" | "uns" | "umas")) => Some(true),
-        ("es", Some("el" | "la" | "un" | "una"))
-        | ("fr", Some("le" | "la" | "un" | "une" | "du" | "au"))
-        | ("pt", Some("o" | "a" | "um" | "uma" | "do" | "da")) => Some(false),
-        _ => None,
-    };
-    let mut bonus = 0.;
-    if (language == "pt" || left.is_some())
-        && !word.is_ascii()
-        && word.chars().map(plain_vowel).eq(typo.chars())
-    {
-        bonus += 5.;
-    }
-    let ending =
-        match (language, left) {
-            ("es", Some("la" | "una" | "las" | "unas"))
-            | ("pt", Some("a" | "uma" | "as" | "umas")) => Some('a'),
-            ("es", Some("el" | "un" | "los" | "unos"))
-            | ("pt", Some("o" | "um" | "os" | "uns")) => Some('o'),
-            _ => None,
-        };
-    if let Some(vowel) = ending
-        && word.trim_end_matches('s').ends_with(vowel)
-    {
-        bonus += 1.;
-    }
-    if plural == Some(word.ends_with('s')) {
-        bonus += 2.;
-    }
-    match language {
-        "es" => {
-            if let Some(stem) = typo.strip_suffix("sion")
-                && word.strip_suffix("ción") == Some(stem)
-            {
-                bonus += 16.;
-            }
-            if matches!(left, Some("he" | "has" | "ha" | "hemos" | "habéis" | "han"))
-                && (word.ends_with("ado") || word.ends_with("ido"))
-            {
-                bonus += 6.;
-            }
-        }
-        "fr" => {
-            // An extra final e can otherwise favor a plural in -s.
-            if typo.strip_suffix('e') == Some(word)
-                && plural != Some(true)
-                && head.iter().any(|w| w.strip_suffix('s') == Some(word))
-            {
-                bonus += 5.;
-            }
-        }
-        "pt" => {
-            if left.is_some() && !word.is_ascii() && word.chars().map(plain_vowel).eq(typo.chars())
-            {
-                bonus += 10.;
-            }
-            if left.is_some()
-                && (typo
-                    .strip_prefix('x')
-                    .is_some_and(|tail| word.strip_prefix("ch") == Some(tail))
-                    || typo
-                        .strip_prefix("ch")
-                        .is_some_and(|tail| word.strip_prefix('x') == Some(tail))
-                    || (typo.contains("ss") && typo.replacen("ss", "ç", 1) == word))
-            {
-                bonus += 6.;
-            }
-            if let Some(stem) = word.strip_suffix('s')
-                && typo.ends_with('s')
-                && plural != Some(false)
-                && head.iter().any(|w| w == stem)
-            {
-                bonus += 4.;
-            }
-        }
-        _ => {}
-    }
-    bonus
-}
-
 // An unobserved split competes with an existing single-word correction
 // sharing the entire first component. Keep case boundaries and known pairs.
 fn unsupported_split(typo: &str, word: &str, head: &[String]) -> bool {
@@ -461,6 +298,7 @@ impl LearnedRanker {
         }
         Some(Self {
             locale: locale.to_owned(),
+            rules: None,
             tatoeba_context: false,
             weights,
             context,
@@ -474,8 +312,10 @@ impl LearnedRanker {
     /// Languages without a calibration retain the raw pair score.
     #[must_use]
     pub fn with_tatoeba_context(mut self) -> Self {
-        self.tatoeba_context =
-            matches!(self.locale.as_str(), "de_DE" | "en_US" | "it" | "cs" | "pt");
+        self.tatoeba_context = self.rules.as_ref().map_or_else(
+            || matches!(self.locale.as_str(), "de_DE" | "en_US" | "it" | "cs" | "pt"),
+            |r| r.calibration.is_some(),
+        );
         self
     }
 
@@ -489,7 +329,10 @@ impl LearnedRanker {
         }
         // Common candidates occur in many pairs by chance. Discount them
         // before taking the log, retaining evidence for rare candidates.
-        let (weight, scale) = if self.locale == "en_US" {
+        let (weight, scale) = if let Some(params) = self.rules.as_ref().and_then(|r| r.calibration)
+        {
+            params
+        } else if self.locale == "en_US" {
             (0.25, 100.)
         } else {
             (0.75, 10.)
@@ -565,7 +408,7 @@ impl LearnedRanker {
         // or a capitalized German form with an intact ending can still be valid.
         let capitalized = leader.is_some_and(|head| head[0].starts_with(char::is_uppercase));
         let internal_gap = capitalized
-            && self.locale == "de_DE"
+            && self.noun_evidence()
             && candidate.len().abs_diff(input.len()) == 1
             && left > 0
             && right >= left
@@ -577,13 +420,16 @@ impl LearnedRanker {
             && candidate[left + 1] == input[left];
         if unseen
             && leader.is_some()
-            && matches!(self.locale.as_str(), "de_DE" | "en_US")
+            && self.policy(
+                "initial-swap",
+                matches!(self.locale.as_str(), "de_DE" | "en_US"),
+            )
             && self.weights[5] < 0.
             && (swap || internal_gap)
         {
             score -= self.weights[5];
         }
-        if self.locale == "de_DE"
+        if self.noun_evidence()
             && let Some(head) = leader
         {
             // The regional dictionary can put a contracted diminutive first.
@@ -625,7 +471,7 @@ impl LearnedRanker {
             score -= self.weights[3];
         }
         // A single repeated keystroke, including at the end of the word.
-        if self.locale == "de_DE"
+        if self.noun_evidence()
             && input.len() == candidate.len() + 1
             && left > 0
             && input[left] == input[left - 1]
@@ -636,41 +482,54 @@ impl LearnedRanker {
         score
     }
 
-    /// Keep Portuguese accent restorations within the bounded candidate list.
+    /// Attach bounded spelling rules for a matching locale.
+    pub fn load_rules(&mut self, locale: &str, text: &str) -> bool {
+        let Some(rules) = rules::Rules::parse(text, locale) else {
+            return false;
+        };
+        self.rules = Some(rules);
+        true
+    }
+
+    /// Bundle policy with a fallback for older dictionaries.
+    #[must_use]
+    pub fn policy(&self, key: &str, legacy: bool) -> bool {
+        self.rules
+            .as_ref()
+            .map_or(legacy, |r| r.options.iter().any(|k| k == key))
+    }
+
+    /// Emit possible endings. The caller must enforce dictionary restrictions.
+    pub fn alternatives(&self, typo: &str, mut emit: impl FnMut(String)) {
+        if let Some(rules) = &self.rules {
+            for (from, to) in &rules.endings {
+                if let Some(stem) = typo.strip_suffix(from)
+                    && !stem.is_empty()
+                {
+                    emit(format!("{stem}{to}"));
+                }
+            }
+        }
+    }
+
+    /// Whether a restoration should stay in the bounded shortlist.
+    #[must_use]
     pub fn restores_diacritics(&self, typo: &str, word: &str) -> bool {
-        self.locale == "pt" && !word.is_ascii() && word.chars().map(plain_vowel).eq(typo.chars())
+        self.rules.as_ref().is_some_and(|r| r.keep(typo, word))
     }
 
     pub(crate) fn shortlist_len(&self) -> usize {
         if self.context.is_some() { V2_LIMIT } else { 10 }
     }
 
-    fn penalize_split(&self, typo: &str, word: &str, head: &[String]) -> bool {
-        self.context.is_some() && self.locale == "en_US" && unsupported_split(typo, word, head)
+    fn noun_evidence(&self) -> bool {
+        self.policy("noun-evidence", self.locale == "de_DE")
     }
 
-    fn apply_agreement(
-        &self,
-        input: &[char],
-        frequency: &impl Fn(&str) -> u64,
-        typo: &str,
-        previous: Option<&str>,
-        head: &[String],
-        scores: &mut [f64],
-    ) {
-        if self.context.is_some() && matches!(self.locale.as_str(), "es" | "fr" | "pt") {
-            for (score, word) in scores.iter_mut().zip(head) {
-                // Short swaps often produce unrelated, equally common words.
-                if self.locale == "pt"
-                    && previous.is_some()
-                    && input.len() >= 6
-                    && supported_swap(input, word, frequency)
-                {
-                    *score += 6.;
-                }
-                *score += romance_bonus(&self.locale, typo, word, previous, head);
-            }
-        }
+    fn penalize_split(&self, typo: &str, word: &str, head: &[String]) -> bool {
+        self.context.is_some()
+            && self.policy("split-penalty", self.locale == "en_US")
+            && unsupported_split(typo, word, head)
     }
 
     /// Reranks the first 10 (v1) or 24 (v2) candidates in place.
@@ -713,10 +572,11 @@ impl LearnedRanker {
         let left = previous.as_deref();
 
         let costs = Costs::new(&self.locale, typo);
-        let german = self.context.is_some() && self.locale == "de_DE";
+        let german = self.context.is_some() && self.noun_evidence();
         let restoration = left
-            .filter(|_| german)
+            .filter(|_| german && self.rules.is_none())
             .and_then(|left| restored_vowel(typo, left, next, head));
+        let next_upper = next.is_some_and(|s| s.starts_with(char::is_uppercase));
         let next = next.map(normalize);
         let discount = german && supported_swap(&input, &head[0], &frequency);
         let plural = german && typo.starts_with(char::is_uppercase) && input.ends_with(&['e']);
@@ -794,12 +654,11 @@ impl LearnedRanker {
                 count == 1,
             );
         }
-        self.apply_agreement(&input, &frequency, typo, left, head, &mut scores);
-        if self.locale == "pt"
-            && self.context.is_some()
-            && let Some(left) = left
+        if self.context.is_some()
+            && let Some(rules) = &self.rules
         {
-            apply_portuguese_context(typo, left, head, &mut scores, &left_pairs);
+            let query = (typo, input.as_slice(), left, next_upper);
+            rules.apply(query, head, &mut scores, &left_pairs, &frequency);
         }
         sort_shortlist(head, &mut scores[..n]);
     }
@@ -1300,55 +1159,5 @@ mod tests {
         model.rerank("Tur", &mut words, |_| 1);
         assert_eq!(words, original);
         model.rerank(&"a".repeat(65), &mut words, |_| unreachable!());
-    }
-}
-
-#[cfg(test)]
-mod romance_tests {
-    use super::{apply_portuguese_context, portuguese_context, romance_bonus};
-
-    #[test]
-    fn frequent_left_pair_blocks_only_unseen_alternatives() {
-        let head = ["quartos".to_owned(), "quantos".to_owned()];
-        for (pairs, expected) in [([9, 0], 5.), ([10, 0], 0.), ([10, 1], 5.)] {
-            let mut scores = [1., 0.];
-            apply_portuguese_context("quatos", "os", &head, &mut scores, &pairs);
-            assert!((scores[1] - expected).abs() < f64::EPSILON);
-        }
-    }
-
-    #[test]
-    fn portuguese_changes_require_a_matching_stem_and_context() {
-        for (typo, word) in [
-            ("papeu", "papel"),
-            ("fera", "feira"),
-            ("miha", "minha"),
-            ("cato", "canto"),
-            ("abaju", "abajur"),
-            ("metrro", "metrô"),
-        ] {
-            assert!(portuguese_context(typo, word, "o") > 0., "{typo}");
-        }
-        assert!(portuguese_context("televiso", "televisor", "a").abs() < f64::EPSILON);
-        assert!(portuguese_context("mettro", "método", "o").abs() < f64::EPSILON);
-        assert!(romance_bonus("pt", "varau", "varal", None, &[]).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn agreement_depends_on_language_and_context() {
-        let bonus = |lang, typo, word, left| romance_bonus(lang, typo, word, left, &[]);
-        assert!(bonus("es", "estasion", "estación", None) > bonus("es", "estasion", "están", None));
-        assert!(bonus("es", "comio", "comido", Some("he")) > bonus("es", "comio", "comido", None));
-        assert!(
-            bonus("fr", "porte", "portes", Some("les"))
-                > bonus("fr", "porte", "portes", Some("la"))
-        );
-        assert!(
-            bonus("pt", "comoda", "cômoda", Some("a")) > bonus("pt", "comoda", "comida", Some("a"))
-        );
-        assert!(
-            bonus("pt", "passoca", "paçoca", Some("uma")) > bonus("pt", "passoca", "paçoca", None)
-        );
-        assert!(bonus("es", "gat", "gata", Some("la")) > bonus("es", "gat", "gato", Some("la")));
     }
 }
