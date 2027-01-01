@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.9.0](https://github.com/sebastian-software/ferrolex/compare/ferrolex-v0.8.0...ferrolex-v0.9.0) (2027-01-01)
+
+
+### Features
+
+* load bounded spelling and ranking rules from dictionary bundles ([#457](https://github.com/sebastian-software/ferrolex/issues/457)) ([6c6bef6](https://github.com/sebastian-software/ferrolex/commit/6c6bef6a6c1e3a063686f7b00605040da2b7f44e))
+* rank British English, Spanish, French and Portuguese suggestions in context ([#449](https://github.com/sebastian-software/ferrolex/issues/449)) ([952f9ff](https://github.com/sebastian-software/ferrolex/commit/952f9ffd01f1d9988baeead1855eca41da706495))
+
+
+### Bug Fixes
+
+* **hunspell:** do not try the same prefixes again and again ([#439](https://github.com/sebastian-software/ferrolex/issues/439)) ([ba83f73](https://github.com/sebastian-software/ferrolex/commit/ba83f7344d012830a657af3909d889886ae15b49))
+* **ranking:** preserve Austrian corrections when corpus counts become available ([#444](https://github.com/sebastian-software/ferrolex/issues/444)) ([5c96685](https://github.com/sebastian-software/ferrolex/commit/5c966859544037901db1d4eaf4231129ddabee3f))
+* retain Portuguese accent restorations and rank spelling variants in context ([#455](https://github.com/sebastian-software/ferrolex/issues/455)) ([c6e6198](https://github.com/sebastian-software/ferrolex/commit/c6e6198fc872e7ad35a29797d95e09afe1cbb457))
+* **suggestions:** find German phrases that were written as one word ([#438](https://github.com/sebastian-software/ferrolex/issues/438)) ([cd62461](https://github.com/sebastian-software/ferrolex/commit/cd6246140c16f24835db13a1bede00c0de9d1254))
+* **suggestions:** preserve leading letter swaps for rare words in v2 ranking ([#441](https://github.com/sebastian-software/ferrolex/issues/441)) ([d5cd810](https://github.com/sebastian-software/ferrolex/commit/d5cd810f7548614ce80967deeac570280a8f25d5))
+* **suggestions:** put phrases first that were written as one word ([#435](https://github.com/sebastian-software/ferrolex/issues/435)) ([9bcc814](https://github.com/sebastian-software/ferrolex/commit/9bcc814ee94e082b49f8125764002479b12c70f3))
+* **suggestions:** use German sentence context to restore missing suffix vowels ([#445](https://github.com/sebastian-software/ferrolex/issues/445)) ([51d81a2](https://github.com/sebastian-software/ferrolex/commit/51d81a2d269adfb3d57ce0e911a1d318993c99e5))
+* **suggestions:** use related German noun forms and Austrian contractions in v2 ([#443](https://github.com/sebastian-software/ferrolex/issues/443)) ([8e7f58f](https://github.com/sebastian-software/ferrolex/commit/8e7f58f2632b2b91e58ca29370a1da706cd1add6))
+* **suggestions:** weigh rare German forms, swaps and English word splits in v2 ([#442](https://github.com/sebastian-software/ferrolex/issues/442)) ([635d3f9](https://github.com/sebastian-software/ferrolex/commit/635d3f917777a74df693f3bb04c9be5e15cd8f36))
+
+
+### Performance Improvements
+
+* **cli:** analyze directories two to three times as fast ([#453](https://github.com/sebastian-software/ferrolex/issues/453)) ([172b76d](https://github.com/sebastian-software/ferrolex/commit/172b76d4c7a1ed18099a9af6db942a66aa3742b1))
+* **cli:** check words twice as fast when ranking data is installed ([#446](https://github.com/sebastian-software/ferrolex/issues/446)) ([ae73998](https://github.com/sebastian-software/ferrolex/commit/ae7399891695f53b7f0431e19eb49117d848edda))
+* **hunspell:** check text in 25 to 36% less time ([#447](https://github.com/sebastian-software/ferrolex/issues/447)) ([824d189](https://github.com/sebastian-software/ferrolex/commit/824d1891daf751ca82127428e8efc3026d98f58e))
+* **hunspell:** find suggestions up to 13 times as fast without ranking data ([#454](https://github.com/sebastian-software/ferrolex/issues/454)) ([c8cebda](https://github.com/sebastian-software/ferrolex/commit/c8cebdaa976f022282468913dee50d6e96b0d0a5))
+* **hunspell:** index large dictionaries in half the time ([#450](https://github.com/sebastian-software/ferrolex/issues/450)) ([1efbeb3](https://github.com/sebastian-software/ferrolex/commit/1efbeb37aab96fd86d4be8c6b34307148cb99fa1))
+* **hunspell:** load most dictionaries about 20% faster ([#451](https://github.com/sebastian-software/ferrolex/issues/451)) ([764b3f8](https://github.com/sebastian-software/ferrolex/commit/764b3f8f1f0460ca5b84cb59a4e8edbc993a086d))
+* **text:** check long texts in half the time ([#452](https://github.com/sebastian-software/ferrolex/issues/452)) ([a9092a7](https://github.com/sebastian-software/ferrolex/commit/a9092a76399c93a081a8fc56554ed6d52aefd731))
+
 ## [0.8.0](https://github.com/sebastian-software/ferrolex/compare/ferrolex-v0.7.0...ferrolex-v0.8.0) (2026-12-31)
 
 
