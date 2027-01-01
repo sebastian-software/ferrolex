@@ -82,11 +82,11 @@ impl SuggesterCache {
             let beginnings = background(scope, use_threads, || WordBeginnings::new(dictionary));
             let entries = background(scope, use_threads, || {
                 let mut entries = SuggestibleEntryCache::new(dictionary);
-                entries.index(dictionary, MIN_INDEXED_WORDS);
+                entries.index(dictionary, MIN_INDEXED_WORDS, use_threads);
                 entries
             });
             Self {
-                compound_starts: Some(CompoundStarts::new(dictionary)),
+                compound_starts: Some(CompoundStarts::new(dictionary, use_threads)),
                 endings: endings(),
                 entries: OnceLock::from(entries()),
                 beginnings: OnceLock::from(beginnings()),
@@ -98,7 +98,7 @@ impl SuggesterCache {
     #[cfg(test)]
     pub(crate) fn prepared_with_small_index(dictionary: &Dictionary) -> Self {
         let mut entries = SuggestibleEntryCache::new(dictionary);
-        entries.index(dictionary, 1);
+        entries.index(dictionary, 1, false);
         Self {
             entries: OnceLock::from(entries),
             ..Self::prepared(dictionary, false)

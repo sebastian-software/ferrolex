@@ -1052,7 +1052,7 @@ mod tests {
         let speller = Hunspell::new(dictionary);
         let scanned = SuggestibleEntryCache::new(dictionary);
         let mut indexed = SuggestibleEntryCache::new(dictionary);
-        indexed.index(dictionary, 1);
+        indexed.index(dictionary, 1, false);
         [&scanned, &indexed].map(|cache| {
             GeneratingSuggester::new(&speller, Some(cache))
                 .suggest(

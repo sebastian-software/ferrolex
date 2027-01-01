@@ -23,6 +23,7 @@ mod scores;
 
 use std::convert::Infallible;
 use std::ops::Range;
+use std::sync::{Mutex, PoisonError};
 
 use rustc_hash::FxHashMap;
 
@@ -32,6 +33,7 @@ use crate::chars::is_upper;
 use crate::dictionary::Dictionary;
 use crate::flag_enumerator::FlagSetId;
 use crate::generating_suggester::{MAX_ROOT_LENGTH_DIFF, longer_worse_penalty};
+use crate::ranking::background;
 use crate::suggester::MAX_WORD_LENGTH;
 use crate::trigram_scorer::{LANES, TrigramScorer};
 use crate::word_case::WordCase;
@@ -127,6 +129,9 @@ fn gram(text: &[char]) -> u64 {
 /// Longer words are too few to be worth an index. The limit also keeps all scores
 /// within a byte.
 const MAX_INDEXED_LENGTH: usize = 24;
+
+/// How many threads index the words. Eight did not load a dictionary any faster.
+const INDEXERS: usize = 4;
 
 impl Section {
     /// Sorts and indexes the words. Leaves unusually diverse alphabets to the scanner.
@@ -338,18 +343,28 @@ impl SuggestibleEntryCache {
 
     /// Index common lengths in ranked bundles, if there are enough words. Fall back to
     /// the scanner for large sections or unusually diverse alphabets.
-    pub(crate) fn index(&mut self, dictionary: &Dictionary, min_words: usize) {
-        for (length, section) in self
-            .sections
-            .iter_mut()
-            .enumerate()
-            .skip(1)
+    pub(crate) fn index(&mut self, dictionary: &Dictionary, min_words: usize, use_threads: bool) {
+        let indexed_sizes = min_words..=usize::from(u16::MAX) + 1;
+        let lengths = self.sections.iter_mut().enumerate().skip(1);
+        let mut waiting: Vec<_> = lengths
             .take(MAX_INDEXED_LENGTH)
-        {
-            if (min_words..=usize::from(u16::MAX) + 1).contains(&section.entries.len()) {
+            .filter(|(_, section)| indexed_sizes.contains(&section.entries.len()))
+            .collect();
+        // Each thread takes the largest section that is left, which is the last one.
+        waiting.sort_unstable_by_key(|(_, section)| section.roots.len());
+        let waiting = Mutex::new(waiting);
+        let next = || waiting.lock().unwrap_or_else(PoisonError::into_inner).pop();
+        let index_sections = || {
+            while let Some((length, section)) = next() {
                 section.index(dictionary, length);
             }
-        }
+        };
+        std::thread::scope(|scope| {
+            let workers = [(); INDEXERS].map(|()| background(scope, use_threads, index_sections));
+            for finish in workers {
+                finish();
+            }
+        });
     }
 
     /// Compares a word with the entries whose lengths are in the range, both ends
@@ -529,6 +544,24 @@ mod tests {
     use std::fmt::Write;
 
     #[test]
+    fn threads_build_the_same_index() {
+        let mut words = String::from("900\n");
+        for i in 0..900 {
+            writeln!(words, "{}{i:03}", "word".repeat(1 + i % 5)).unwrap();
+        }
+        let loaded = crate::import(b"SET UTF-8\n", words.as_bytes()).expect("fixture");
+        let dictionary = &loaded.dictionary;
+        let [alone, with_threads] = [false, true].map(|use_threads| {
+            let mut cache = SuggestibleEntryCache::new(dictionary);
+            cache.index(dictionary, 1, use_threads);
+            cache
+        });
+        let indexed = |section: &&Section| section.index.is_some();
+        assert_eq!(alone.sections.iter().filter(indexed).count(), 5);
+        assert_eq!(format!("{with_threads:?}"), format!("{alone:?}"));
+    }
+
+    #[test]
     fn indexed_scores_match_scanning_with_repetition_and_case_folding() {
         let mut words = String::from("300\n");
         for i in 0..300 {
@@ -537,7 +570,7 @@ mod tests {
         let loaded = crate::import(b"SET UTF-8\n", words.as_bytes()).expect("fixture");
         let dictionary = &loaded.dictionary;
         let mut cache = SuggestibleEntryCache::new(dictionary);
-        cache.index(dictionary, 256);
+        cache.index(dictionary, 256, false);
         let index = cache.sections[7].index.as_ref().expect("an index");
         assert!(!index.postings.is_empty());
         let mut rows = index.grams.values();
