@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ferralk::ferralk_glob::{Pattern, PatternError, PatternOptions, path_bytes};
 use ferralk::{ErrorPolicy, Verdict, WalkEntry, WalkEntryKind, WalkOptions, Walker};
@@ -20,6 +21,7 @@ use crate::args::{AnalyzeCommand, OutputFormat};
 use crate::commands::suggest::completeness_code;
 use crate::error::CliError;
 use crate::output::{LineIndex, Report, RunOutcome};
+use crate::parallel::{for_each_in_order, thread_count};
 use crate::sources::{Purpose, load_dictionaries};
 
 const MAX_ANALYSIS_SUGGESTION_CACHE_ENTRIES: usize = 4_096;
@@ -88,43 +90,32 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
         &exclude_patterns,
         !command.no_ignore,
     )?;
-    let mut suggestion_engine = command
-        .suggest
-        .then(|| AnalysisSuggestionEngine::new(&dictionary));
+    let files = FileAnalyzer {
+        analyzer,
+        comment_syntax,
+        suggestion_engine: command
+            .suggest
+            .then(|| AnalysisSuggestionEngine::new(&dictionary)),
+        format: command.format,
+    };
     let mut has_diagnostic = false;
     let mut stopped_searches = 0_usize;
     let mut report = Report::new(command.format);
-    for path in paths {
-        let Some(source) = read_analysis_source(&path)? else {
-            continue;
-        };
-        let line_index = LineIndex::new(&source);
-        let comment_syntax = comment_syntax
-            .clone()
-            .unwrap_or_else(|| comment_syntax_for_path(&path));
-        let document = Document::new(&source).with_comment_syntax(comment_syntax);
-        let analysis = analyzer.check(&document);
-        for finding in analysis.findings() {
-            let position = line_index.line_and_column(&source, finding.range().start);
-            let suggestions = suggestion_engine
-                .as_mut()
-                .map(|engine| engine.suggestions(finding, &source));
-            if suggestions
-                .as_ref()
-                .is_some_and(|suggestions| suggestions.completeness != Completeness::Complete)
-            {
-                stopped_searches += 1;
-            }
-            report_analysis_finding(&mut report, &path, position, finding, suggestions.as_ref())?;
-            has_diagnostic = true;
-        }
-        for diagnostic in analysis.directive_diagnostics() {
-            let position = line_index.line_and_column(&source, diagnostic.range().start);
-            report_directive_diagnostic(&mut report, &path, position, diagnostic)?;
-            has_diagnostic = true;
-        }
-        report.flush()?;
-    }
+    for_each_in_order(
+        &paths,
+        thread_count(),
+        |path| files.analyze(path),
+        |path, analysis| {
+            let Some(analysis) = analysis? else {
+                eprintln!("warning: skipping non-UTF-8 input '{}'", path.display());
+                return Ok(());
+            };
+            has_diagnostic |= analysis.has_diagnostic;
+            stopped_searches += analysis.stopped_searches;
+            report.append(&analysis.report)?;
+            report.flush()
+        },
+    )?;
     if stopped_searches > 0 && command.format == OutputFormat::Text {
         eprintln!(
             "the search for suggestions stopped at the time limit for {stopped_searches} findings; `ferrolex suggest` with a higher `--time-limit` may find more"
@@ -137,8 +128,67 @@ pub(crate) fn analyze(command: &AnalyzeCommand) -> Result<RunOutcome, CliError> 
     })
 }
 
+/// Finds the misspelled words in one file after another, also on several threads.
+struct FileAnalyzer<'dictionary> {
+    analyzer: Analyzer<'dictionary>,
+    comment_syntax: Option<CommentSyntax>,
+    suggestion_engine: Option<AnalysisSuggestionEngine<'dictionary>>,
+    format: OutputFormat,
+}
+
+struct FileAnalysis {
+    report: Report<Vec<u8>>,
+    has_diagnostic: bool,
+    /// How many searches for suggestions reached the time limit.
+    stopped_searches: usize,
+}
+
+impl FileAnalyzer<'_> {
+    /// Returns nothing if the file does not contain text.
+    fn analyze(&self, path: &Path) -> Result<Option<FileAnalysis>, CliError> {
+        let Some(source) = read_analysis_source(path)? else {
+            return Ok(None);
+        };
+        let mut report = Report::in_memory(self.format);
+        let mut has_diagnostic = false;
+        let mut stopped_searches = 0;
+        let line_index = LineIndex::new(&source);
+        let comment_syntax = self
+            .comment_syntax
+            .clone()
+            .unwrap_or_else(|| comment_syntax_for_path(path));
+        let document = Document::new(&source).with_comment_syntax(comment_syntax);
+        let analysis = self.analyzer.check(&document);
+        for finding in analysis.findings() {
+            let position = line_index.line_and_column(&source, finding.range().start);
+            let suggestions = self
+                .suggestion_engine
+                .as_ref()
+                .map(|engine| engine.suggestions(finding, &source));
+            if suggestions
+                .as_ref()
+                .is_some_and(|suggestions| suggestions.completeness != Completeness::Complete)
+            {
+                stopped_searches += 1;
+            }
+            report_analysis_finding(&mut report, path, position, finding, suggestions.as_ref())?;
+            has_diagnostic = true;
+        }
+        for diagnostic in analysis.directive_diagnostics() {
+            let position = line_index.line_and_column(&source, diagnostic.range().start);
+            report_directive_diagnostic(&mut report, path, position, diagnostic)?;
+            has_diagnostic = true;
+        }
+        Ok(Some(FileAnalysis {
+            report,
+            has_diagnostic,
+            stopped_searches,
+        }))
+    }
+}
+
 fn report_directive_diagnostic(
-    report: &mut Report,
+    report: &mut Report<Vec<u8>>,
     path: &Path,
     (line, column): (usize, usize),
     diagnostic: &DirectiveDiagnostic,
@@ -161,13 +211,11 @@ fn report_directive_diagnostic(
     }
 }
 
+/// Returns nothing if the file is not in UTF-8.
 fn read_analysis_source(path: &Path) -> Result<Option<String>, CliError> {
     match fs::read_to_string(path) {
         Ok(source) => Ok(Some(source)),
-        Err(source) if source.kind() == io::ErrorKind::InvalidData => {
-            eprintln!("warning: skipping non-UTF-8 input '{}'", path.display());
-            Ok(None)
-        }
+        Err(source) if source.kind() == io::ErrorKind::InvalidData => Ok(None),
         Err(source) => Err(CliError::read(path)(source)),
     }
 }
@@ -253,7 +301,7 @@ fn invalid_glob(pattern: &str, source: PatternError) -> CliError {
 }
 
 fn report_analysis_finding(
-    report: &mut Report,
+    report: &mut Report<Vec<u8>>,
     path: &Path,
     (line, column): (usize, usize),
     finding: &Finding<'_>,
@@ -317,8 +365,11 @@ fn neighbors(source: &str, range: std::ops::Range<usize>) -> (Option<&str>, Opti
 struct AnalysisSuggestionEngine<'dictionary> {
     suggester: Suggester<'dictionary>,
     uses_context: bool,
-    cache: HashMap<(String, Option<String>, Option<String>), Suggestions>,
+    cache: Mutex<HashMap<SuggestionKey, Suggestions>>,
 }
+
+/// A word and its neighbors.
+type SuggestionKey = (String, Option<String>, Option<String>);
 
 impl<'dictionary> AnalysisSuggestionEngine<'dictionary> {
     fn new(dictionary: &'dictionary dyn Dictionary) -> Self {
@@ -328,11 +379,11 @@ impl<'dictionary> AnalysisSuggestionEngine<'dictionary> {
             uses_context: dictionary
                 .as_suggestion_source()
                 .is_some_and(ferrolex_core::SuggestionSource::uses_context),
-            cache: HashMap::new(),
+            cache: Mutex::default(),
         }
     }
 
-    fn suggestions(&mut self, finding: &Finding<'_>, source: &str) -> Suggestions {
+    fn suggestions(&self, finding: &Finding<'_>, source: &str) -> Suggestions {
         let (previous, next) =
             if self.uses_context && finding.class() == ferrolex_code::TokenClass::NaturalWord {
                 neighbors(source, finding.range())
@@ -349,7 +400,7 @@ impl<'dictionary> AnalysisSuggestionEngine<'dictionary> {
     }
 
     fn base_suggestions(
-        &mut self,
+        &self,
         word: &str,
         previous: Option<&str>,
         next: Option<&str>,
@@ -359,14 +410,20 @@ impl<'dictionary> AnalysisSuggestionEngine<'dictionary> {
             previous.map(str::to_owned),
             next.map(str::to_owned),
         );
-        if let Some(suggestions) = self.cache.get(&key) {
+        if let Some(suggestions) = self.cache().get(&key) {
             return suggestions.clone();
         }
+        // Other threads can use the cache during the search.
         let suggestions = self.suggester.suggest_with_context(word, previous, next);
-        if self.cache.len() < MAX_ANALYSIS_SUGGESTION_CACHE_ENTRIES {
-            self.cache.insert(key, suggestions.clone());
+        let mut cache = self.cache();
+        if cache.len() < MAX_ANALYSIS_SUGGESTION_CACHE_ENTRIES {
+            cache.insert(key, suggestions.clone());
         }
         suggestions
+    }
+
+    fn cache(&self) -> MutexGuard<'_, HashMap<SuggestionKey, Suggestions>> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -447,7 +504,7 @@ mod tests {
         let dictionary = CountingDictionary {
             searches: AtomicUsize::new(0),
         };
-        let mut engine = AnalysisSuggestionEngine::new(&dictionary);
+        let engine = AnalysisSuggestionEngine::new(&dictionary);
 
         // The second answer also has to tell that the search was not complete.
         for _ in 0..2 {
@@ -468,7 +525,7 @@ mod tests {
         let analyzer = Analyzer::builder(&dictionary).build();
         let source = "OAuthAuthentcationProvider AccountAuthentcationProvider";
         let analysis = analyzer.check(&Document::new(source));
-        let mut engine = AnalysisSuggestionEngine::new(&dictionary);
+        let engine = AnalysisSuggestionEngine::new(&dictionary);
 
         assert_eq!(analysis.findings().len(), 2);
         assert_eq!(
