@@ -19,7 +19,8 @@
 
 //! Generation of corrections for misspelled words.
 
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use crate::dictionary::Dictionary;
@@ -40,6 +41,13 @@ pub(crate) const MAX_WORD_LENGTH: usize = 100;
 
 /// Fewer words of the same length are cheap to scan.
 const MIN_INDEXED_WORDS: usize = 256;
+
+/// After this number of searches, all data about the dictionary is collected. For most
+/// dictionaries, that takes as long as it saves in 20 to 40 searches.
+const FEW_SEARCHES: usize = 32;
+
+/// From this number of dictionary entries on, threads save more time than they cost.
+const MANY_ENTRIES: usize = 25_000;
 
 /// How often a word is split at its dashes, and then the parts again. They only have
 /// dashes if `ICONV` adds some.
@@ -63,13 +71,16 @@ pub(crate) struct Suggester<'d> {
     proceed_past_rep: bool,
 }
 
-/// Data about a dictionary that speeds up the search. It is collected when it is
-/// needed for the first time.
+/// Data about a dictionary that speeds up the search. The entries and beginnings are
+/// collected when they are needed for the first time, and the rest, which takes longer,
+/// only after some searches.
 #[derive(Debug, Default)]
 pub(crate) struct SuggesterCache {
-    pub(crate) compound_starts: Option<CompoundStarts>,
-    pub(crate) endings: Option<WordEndings>,
-    entries: OnceLock<SuggestibleEntryCache>,
+    searches: AtomicUsize,
+    compound_starts: OnceLock<CompoundStarts>,
+    endings: OnceLock<Option<WordEndings>>,
+    /// Those with an index replace the ones without it.
+    entries: RwLock<Option<Arc<SuggestibleEntryCache>>>,
     beginnings: OnceLock<Option<WordBeginnings>>,
 }
 
@@ -77,21 +88,9 @@ impl SuggesterCache {
     /// Collects all data at once, also what is too expensive to collect for only a few
     /// words.
     pub(crate) fn prepared(dictionary: &Dictionary, use_threads: bool) -> Self {
-        std::thread::scope(|scope| {
-            let endings = background(scope, use_threads, || WordEndings::new(dictionary));
-            let beginnings = background(scope, use_threads, || WordBeginnings::new(dictionary));
-            let entries = background(scope, use_threads, || {
-                let mut entries = SuggestibleEntryCache::new(dictionary);
-                entries.index(dictionary, MIN_INDEXED_WORDS, use_threads);
-                entries
-            });
-            Self {
-                compound_starts: Some(CompoundStarts::new(dictionary, use_threads)),
-                endings: endings(),
-                entries: OnceLock::from(entries()),
-                beginnings: OnceLock::from(beginnings()),
-            }
-        })
+        let cache = Self::default();
+        cache.prepare(dictionary, use_threads);
+        cache
     }
 
     /// Uses the index even for the few entries of a test.
@@ -99,16 +98,65 @@ impl SuggesterCache {
     pub(crate) fn prepared_with_small_index(dictionary: &Dictionary) -> Self {
         let mut entries = SuggestibleEntryCache::new(dictionary);
         entries.index(dictionary, 1, false);
-        Self {
-            entries: OnceLock::from(entries),
-            ..Self::prepared(dictionary, false)
+        let cache = Self::prepared(dictionary, false);
+        cache.replace_entries(entries);
+        cache
+    }
+
+    /// Has to be called before each search. Collects all data after the first few of them,
+    /// unless it is already there.
+    pub(crate) fn note_search(&self, dictionary: &Dictionary) {
+        // Only one search gets this number. Others can go on without the data at the same time.
+        let earlier = self.searches.fetch_add(1, Ordering::Relaxed);
+        if earlier == FEW_SEARCHES && self.compound_starts.get().is_none() {
+            self.prepare(dictionary, dictionary.words.entry_count() >= MANY_ENTRIES);
         }
     }
 
+    fn prepare(&self, dictionary: &Dictionary, use_threads: bool) {
+        std::thread::scope(|scope| {
+            let endings = background(scope, use_threads, || WordEndings::new(dictionary));
+            let beginnings = background(scope, use_threads, || {
+                self.beginnings(dictionary);
+            });
+            let entries = background(scope, use_threads, || {
+                let mut entries = SuggestibleEntryCache::new(dictionary);
+                entries.index(dictionary, MIN_INDEXED_WORDS, use_threads);
+                entries
+            });
+            let compound_starts = CompoundStarts::new(dictionary, use_threads);
+            self.compound_starts.get_or_init(|| compound_starts);
+            self.endings.get_or_init(endings);
+            self.replace_entries(entries());
+            beginnings();
+        });
+    }
+
+    /// What is known about the beginnings of compounds, if it was collected.
+    pub(crate) fn compound_starts(&self) -> Option<&CompoundStarts> {
+        self.compound_starts.get()
+    }
+
+    /// The possible endings of words, if they are known for the dictionary and were
+    /// collected.
+    pub(crate) fn endings(&self) -> Option<&WordEndings> {
+        self.endings.get()?.as_ref()
+    }
+
     /// The dictionary entries, stored as fast-to-iterate plain words.
-    fn entries(&self, dictionary: &Dictionary) -> &SuggestibleEntryCache {
-        self.entries
-            .get_or_init(|| SuggestibleEntryCache::new(dictionary))
+    fn entries(&self, dictionary: &Dictionary) -> Arc<SuggestibleEntryCache> {
+        if let Some(entries) = &*self.entries.read().unwrap_or_else(PoisonError::into_inner) {
+            return Arc::clone(entries);
+        }
+        let mut entries = self.entries.write().unwrap_or_else(PoisonError::into_inner);
+        let entries =
+            entries.get_or_insert_with(|| Arc::new(SuggestibleEntryCache::new(dictionary)));
+        Arc::clone(entries)
+    }
+
+    fn replace_entries(&self, new: SuggestibleEntryCache) {
+        let mut entries = self.entries.write().unwrap_or_else(PoisonError::into_inner);
+        *entries = Some(Arc::new(new));
     }
 
     /// The possible beginnings of words, if that is known for the dictionary.
@@ -205,7 +253,7 @@ impl<'d> Suggester<'d> {
         let speller = Hunspell::for_suggestions(
             dictionary,
             time_limit,
-            self.cache.and_then(|cache| cache.compound_starts.as_ref()),
+            self.cache.and_then(SuggesterCache::compound_starts),
         );
         let word_case = WordCase::of(word);
         if dictionary.directives.force_upper_case.is_some() && word_case == WordCase::Lower {
@@ -229,7 +277,7 @@ impl<'d> Suggester<'d> {
 
         if !has_good_suggestions && dictionary.directives.max_ngram_suggestions > 0 {
             let entries = self.cache.map(|cache| cache.entries(dictionary));
-            let generated = GeneratingSuggester::new(&speller, entries).suggest(
+            let generated = GeneratingSuggester::new(&speller, entries.as_deref()).suggest(
                 &dictionary.to_lower_case(word),
                 word_case,
                 suggestions,
@@ -325,7 +373,8 @@ mod tests {
         for use_threads in [false, true] {
             let cache = SuggesterCache::prepared(&dictionary, use_threads);
             assert!(matches!(cache.beginnings.get(), Some(Some(_))));
-            assert!(cache.entries.get().is_some() && cache.endings.is_some());
+            assert!(cache.endings().is_some() && cache.compound_starts().is_some());
+            assert!(cache.entries.read().unwrap().is_some());
         }
     }
 
@@ -363,6 +412,46 @@ mod tests {
     }
 
     #[test]
+    fn collects_all_data_after_a_few_searches() {
+        let words: Vec<_> = (0..300).map(|i| format!("word{i:03}")).collect();
+        let words = format!("300\n{}\n", words.join("\n"));
+        let affix = b"TRY abcdeorst0123456789\n";
+        let dictionary = crate::import(affix, words.as_bytes()).unwrap();
+        let cache = &dictionary.suggester_cache;
+        let entries = || {
+            cache
+                .entries
+                .read()
+                .unwrap()
+                .clone()
+                .expect("there was a search")
+        };
+        let first = dictionary.suggest_within("wrod17x", None);
+        assert_eq!(first.words[0], "word117");
+        let scanned = Arc::downgrade(&entries());
+        for _ in 1..FEW_SEARCHES {
+            assert_eq!(dictionary.suggest_within("wrod17x", None), first);
+            assert!(cache.compound_starts().is_none() && cache.endings().is_none());
+        }
+
+        // Searches on other threads can go on in the meantime.
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..10 {
+                        assert_eq!(dictionary.suggest_within("wrod17x", None), first);
+                    }
+                });
+            }
+        });
+        assert!(cache.compound_starts().is_some() && cache.endings().is_some());
+        assert!(scanned.upgrade().is_none(), "only the index needs memory");
+        let indexed = entries();
+        assert_eq!(dictionary.suggest_within("wrod17x", None), first);
+        assert!(Arc::ptr_eq(&indexed, &entries()));
+    }
+
+    #[test]
     fn builds_the_index_only_if_it_is_needed() {
         let affix = "REP 1\nREP x n\nTRY a\n";
         let dictionary = load(
@@ -376,7 +465,7 @@ mod tests {
         let suggest = |word| suggester.suggest(&to_chars(word), None).words;
 
         assert_eq!(suggest("bax"), ["ban"]);
-        assert!(cache.beginnings.get().is_none() && cache.entries.get().is_none());
+        assert!(cache.beginnings.get().is_none() && cache.entries.read().unwrap().is_none());
         assert_eq!(suggest("bn"), ["ban"]);
         assert!(cache.beginnings.get().is_some());
     }

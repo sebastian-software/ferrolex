@@ -256,7 +256,7 @@ impl<'d> EditChecker<'d> {
         let is_safe = !dictionary.needs_input_cleaning(&possible)
             && !breaks.any(|text| text.iter().all(|c| c.is_alphabetic()));
         Self {
-            speller: Hunspell::for_batch(dictionary, cache.compound_starts.as_ref()),
+            speller: Hunspell::for_batch(dictionary, cache.compound_starts()),
             cache: is_safe.then_some(cache),
         }
     }
@@ -304,7 +304,7 @@ impl<'d> EditChecker<'d> {
 fn batch_checker(dictionary: &HunspellDictionary) -> impl FnMut(&[char]) -> bool {
     let checker = Hunspell::for_batch(
         &dictionary.dictionary,
-        dictionary.suggester_cache.compound_starts.as_ref(),
+        dictionary.suggester_cache.compound_starts(),
     );
     move |word| checker.spell(word) == Ok(true)
 }
@@ -363,7 +363,7 @@ impl Condition {
 fn derivations(dictionary: &HunspellDictionary) -> Derivations<'_> {
     Derivations::new(
         &dictionary.dictionary,
-        dictionary.suggester_cache.compound_starts.as_ref(),
+        dictionary.suggester_cache.compound_starts(),
     )
 }
 

@@ -172,6 +172,9 @@ impl HunspellDictionary {
     ///
     /// The search stops after the time limit, if there is one, and returns what it
     /// has found so far. Without a limit, a few words can take seconds.
+    ///
+    /// Without ranking data, the first search and the one after 32 others take longer,
+    /// because they collect data about the dictionary that speeds up all later ones.
     #[must_use]
     pub fn suggest_within(&self, word: &str, time_limit: Option<Duration>) -> Suggestions {
         self.suggest_with_context(word, None, None, time_limit)
@@ -204,6 +207,7 @@ impl HunspellDictionary {
             };
             return Suggestions::new(words, completeness);
         }
+        self.suggester_cache.note_search(&self.dictionary);
         let mut suggester = Suggester::new(&self.dictionary).with_cache(&self.suggester_cache);
         if self.extended_suggestions {
             suggester = suggester.proceeding_past_rep();

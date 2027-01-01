@@ -143,7 +143,9 @@ FERROLEX_LUCENE_ORDER=1 reference/measure.sh target/compatibility/results/catalo
 - **Loading** happens once. Keep the dictionary instead of loading it again for every
   text. A dictionary can be used by several threads at the same time.
 - **The first suggestion** takes up to 0.2 seconds longer, because it builds an index of
-  the dictionary. For most languages, it is less than 0.05 seconds.
+  the dictionary. For most languages, it is less than 0.05 seconds. After 32 suggestions,
+  the next one takes up to 0.3 seconds longer to
+  [speed up all later ones](#suggestions-without-ranking-data).
 - **Single suggestions** can take much longer than the average, most of all for long
   words in languages with compounds, such as Dutch and German. By default, the search
   stops after 250 ms and returns what it has found. See
@@ -206,6 +208,34 @@ aff=target/bundles/de_DE/de_DE.aff
 With a TSV argument the example prints complete ordered lists without a
 timeout. Using the same driver for both revisions, the outputs matched byte
 for byte for 1,080 synthetic errors and 4,096 observed errors.
+
+## Suggestions without ranking data
+
+Dictionaries with ranking data build an index of similar words while loading. The others
+now get the same index after 32 searches. Building it takes about as long as it saves in
+20 to 40 more searches, so a program that only needs a few suggestions does not pay for it.
+The suggestions stay the same.
+
+We compared release builds of `eb5d49b` and the change, which also builds the index on
+several threads, on an Apple M1 Ultra. Each process searched suggestions for 100 synthetic
+errors without a time limit. The median covers the searches after the index was built. The
+one-time cost is that of search 33. Times are the fastest of seven processes, because the
+machine was busy with other work. Peak RSS is their median.
+
+| Dictionary | Median search (ms) | One-time cost (ms) | Peak RSS (MiB) |
+| --- | ---: | ---: | ---: |
+| `en_US` | 0.88 → 0.07 | 12 | 11 → 24 |
+| `de_DE` | 2.78 → 0.21 | 67 | 56 → 118 |
+| `cs_CZ` | 4.06 → 0.43 | 89 | 54 → 135 |
+| `fr_FR` | 1.62 → 0.37 | 30 | 23 → 47 |
+| `pl_PL` | 3.43 → 0.35 | 140 | 78 → 208 |
+| `hu_HU` | 2.79 → 1.42 | 30 | 42 → 65 |
+| `ar` | 1.94 → 1.02 | 59 | 58 → 95 |
+| `nn_NO` | 8.07 → 0.97 | 186 | 90 → 273 |
+| `nb_NO` | 9.67 → 3.77 | 228 | 128 → 328 |
+
+All 19 dictionaries that we compared returned the same suggestions as before for 150
+errors each.
 
 ## Experimental search
 

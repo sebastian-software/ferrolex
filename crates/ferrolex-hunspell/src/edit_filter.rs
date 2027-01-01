@@ -58,7 +58,7 @@ impl<'w> EditFilter<'w> {
             let next_chars = NextChars::new(dictionary, beginnings, time_limit, word, &before)?;
             result.next_chars = Some(next_chars);
         }
-        if let Some(endings) = &cache.endings {
+        if let Some(endings) = cache.endings() {
             let (tail, starts) = longest_ending(speller, word, endings)?;
             let after = starts.into_iter().map(|start| word.len() - start);
             let after: Vec<usize> = std::iter::once(0).chain(after).collect();
